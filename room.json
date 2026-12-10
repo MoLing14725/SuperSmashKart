@@ -1,0 +1,12 @@
+{
+  "mode": "realtime",
+  "seats": 2,
+  "lateJoin": false,
+  "stepMs": 50,
+  "actions": [
+    {"f":1,"b":0,"s":0,"d":false,"i":false},
+    {"f":1,"b":0,"s":0.45,"d":true,"i":false},
+    {"f":1,"b":0,"s":-0.45,"d":false,"i":true},
+    {"f":0,"b":1,"s":0,"d":false,"i":false}
+  ]
+}
