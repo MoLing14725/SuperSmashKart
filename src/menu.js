@@ -31,7 +31,7 @@ export class Menu {
   constructor(uiRoot, handlers = {}) {
     this.uiRoot = uiRoot;
     this.h = handlers; // { onStart({characterIndex, difficulty, laps}), onResume, onRestart, onQuit }
-    this.screen = null; // 'title' | 'select' | 'pause' | null
+    this.screen = null;
     this.portraitFn = null;
     this.charIndex = 0;
     this.diffIndex = 1;
@@ -49,6 +49,7 @@ export class Menu {
     } catch (e) { /* storage unavailable */ }
 
     this._buildTitle();
+    if (this.h.onOnline) this._buildModes();
     this._buildSelect();
     this._buildPause();
     this._buildLoading();
@@ -88,12 +89,36 @@ export class Menu {
         <div class="logo-line l2" data-text="${words.join(' ')}">${words.join(' ')}</div>
         <div class="logo-swoosh"></div>
       </div>
-      <div class="press-start">PRESS ENTER / CLICK TO START</div>
+      <button type="button" class="btn primary title-start">START</button>
       <div class="title-foot">
         <span>© Turbo Kart Rally · original procedural game</span>
         <span class="kc">M</span> mute
       </div>`;
-    t.addEventListener('click', () => { if (this.screen === 'title') this._toSelect(); });
+    t.addEventListener('click', () => { if (this.screen === 'title') this._startFromTitle(); });
+  }
+
+  _buildModes() {
+    const m = this.modeEl = el('div', 'screen mode-screen', this.uiRoot);
+    m.innerHTML = `
+      <section class="mode-panel" aria-labelledby="mode-title">
+        <h2 id="mode-title">CHOOSE A MODE</h2>
+        <div class="mode-options">
+          <button type="button" class="mode-option" data-mode="solo" aria-labelledby="mode-solo-label" aria-describedby="mode-solo-help"><span id="mode-solo-label">SINGLE PLAYER</span><small id="mode-solo-help">Race against the CPU</small></button>
+          <button type="button" class="mode-option" data-mode="online" aria-labelledby="mode-online-label" aria-describedby="mode-online-help"><span id="mode-online-label">ONLINE RACE</span><small id="mode-online-help">Create, join, or quick match</small></button>
+        </div>
+        <button type="button" class="mode-back">Back</button>
+      </section>`;
+    this.modeButtons = [...m.querySelectorAll('[data-mode]')];
+    this.modeBack = m.querySelector('.mode-back');
+    this.modeButtons.forEach((button, index) => {
+      button.addEventListener('focus', () => { this.modeIndex = index; });
+      button.addEventListener('click', () => {
+        if (this.screen !== 'mode') return;
+        if (button.dataset.mode === 'solo') this._toSelect();
+        else { bus.emit('ui:confirm'); this.h.onOnline(); }
+      });
+    });
+    this.modeBack.addEventListener('click', () => this._toTitle());
   }
 
   _buildSelect() {
@@ -153,7 +178,7 @@ export class Menu {
         o.addEventListener('click', () => this._start());
       }
     });
-    s.querySelector('.sel-back').addEventListener('click', () => this._toTitle());
+    s.querySelector('.sel-back').addEventListener('click', () => this._backFromSelect());
     this._refreshPreview();
     this._refreshOpts();
   }
@@ -181,9 +206,20 @@ export class Menu {
 
   // ------------------------------------------------------------------ screens
   _showOnly(elm) {
-    for (const s of [this.titleEl, this.selectEl, this.pauseEl, this.loadingEl]) s.classList.toggle('active', s === elm);
+    for (const screen of [this.titleEl, this.modeEl, this.selectEl, this.pauseEl, this.loadingEl]) {
+      if (!screen) continue;
+      screen.inert = screen !== elm;
+      screen.classList.toggle('active', screen === elm);
+    }
   }
   showTitle() { this.screen = 'title'; this._showOnly(this.titleEl); }
+  showModes(mode = 'solo') {
+    this.screen = 'mode';
+    this._showOnly(this.modeEl);
+    this.modeIndex = mode === 'online' ? 1 : 0;
+    this.modeButtons[this.modeIndex].focus();
+    this.h.onScreen?.('mode');
+  }
   showSelect() {
     this.screen = 'select'; this.zone = 'grid';
     this._showOnly(this.selectEl);
@@ -201,8 +237,23 @@ export class Menu {
     return { characterIndex: this.charIndex, difficulty: DIFFS[this.diffIndex], laps: LAPS[this.lapsIndex] };
   }
 
-  _toSelect() { bus.emit('ui:confirm'); this.showSelect(); this.h.onScreen && this.h.onScreen('select'); }
-  _toTitle() { bus.emit('ui:back'); this.showTitle(); this.h.onScreen && this.h.onScreen('title'); }
+  _startFromTitle() {
+    if (!this.modeEl) { this._toSelect(); return; }
+    bus.emit('ui:confirm');
+    this.showModes();
+  }
+  _backFromSelect() {
+    if (!this.modeEl) { this._toTitle(); return; }
+    bus.emit('ui:back');
+    this.showModes();
+  }
+  _toSelect() { bus.emit('ui:confirm'); this.showSelect(); this.h.onScreen?.('select'); }
+  _toTitle() {
+    bus.emit('ui:back');
+    this.showTitle();
+    this.titleEl.querySelector('.title-start').focus();
+    this.h.onScreen?.('title');
+  }
 
   _setChar(i, silent) {
     i = (i + CHARACTERS.length) % CHARACTERS.length;
@@ -277,7 +328,25 @@ export class Menu {
     const c = e.code;
     const isEnter = c === 'Enter' || c === 'NumpadEnter' || c === 'Space';
     if (this.screen === 'title') {
-      if ((isEnter || c === 'KeyE') && !e.repeat) { e.preventDefault(); this._toSelect(); }
+      if ((isEnter || c === 'KeyE') && !e.repeat) { e.preventDefault(); this._startFromTitle(); }
+      return;
+    }
+    if (this.screen === 'mode') {
+      const previous = c === 'ArrowLeft' || c === 'ArrowUp' || c === 'KeyA' || c === 'KeyW';
+      const next = c === 'ArrowRight' || c === 'ArrowDown' || c === 'KeyD' || c === 'KeyS';
+      if (previous || next) {
+        e.preventDefault();
+        const count = this.modeButtons.length;
+        this.modeButtons[(this.modeIndex + (next ? 1 : count - 1)) % count].focus();
+        bus.emit('ui:move');
+      } else if (isEnter && !e.repeat) {
+        e.preventDefault();
+        const button = document.activeElement === this.modeBack ? this.modeBack : this.modeButtons[this.modeIndex];
+        button.click();
+      } else if (c === 'Escape' || c === 'Backspace') {
+        e.preventDefault();
+        this._toTitle();
+      }
       return;
     }
     if (this.screen === 'select') {
@@ -286,7 +355,7 @@ export class Menu {
       if (up || down || left || right || isEnter) e.preventDefault();
       if (c === 'Escape' || c === 'Backspace') {
         if (this.zone === 'opts') { this.zone = 'grid'; this._refreshFocus(); bus.emit('ui:back'); }
-        else this._toTitle();
+        else this._backFromSelect();
         return;
       }
       if (this.zone === 'grid') {
@@ -331,7 +400,7 @@ export class Menu {
       a: b(0), b: b(1), start: b(9),
     };
     const prev = this._pad.prev;
-    const inMenu = this.screen === 'title' || this.screen === 'select' || this.screen === 'pause' || gameState === 'results';
+    const inMenu = this.screen === 'title' || this.screen === 'mode' || this.screen === 'select' || this.screen === 'pause' || gameState === 'results';
     const fire = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true }));
     if (inMenu) {
       const dirs = [['up', 'ArrowUp'], ['down', 'ArrowDown'], ['left', 'ArrowLeft'], ['right', 'ArrowRight']];
@@ -351,6 +420,6 @@ export class Menu {
 
   dispose() {
     window.removeEventListener('keydown', this._onKey);
-    for (const s of [this.titleEl, this.selectEl, this.pauseEl, this.loadingEl]) s.remove();
+    for (const s of [this.titleEl, this.modeEl, this.selectEl, this.pauseEl, this.loadingEl]) s?.remove();
   }
 }

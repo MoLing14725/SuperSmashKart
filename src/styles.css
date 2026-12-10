@@ -124,12 +124,11 @@ button { font: inherit; color: inherit; }
   transform: skewX(-20deg); border-radius: 8px;
   box-shadow: 0 0 30px rgba(255,120,40,0.6);
 }
-.press-start {
-  position: absolute; bottom: 17vh; font-family: var(--display); font-size: clamp(20px, 2.6vw, 34px);
-  letter-spacing: 2px; text-shadow: var(--outline), 0 0 20px rgba(255,210,63,0.6);
-  animation: blink 1.2s ease-in-out infinite;
+.title-screen .title-start {
+  position: absolute; bottom: clamp(64px, 16vh, 154px); min-width: clamp(168px, 26vw, 258px);
+  font-size: clamp(25px, 4vw, 42px); letter-spacing: 2px;
 }
-@keyframes blink { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.97); } }
+.title-start:focus-visible { outline: 3px solid #fff; outline-offset: 5px; }
 .title-foot { position: absolute; bottom: 18px; left: 0; right: 0; display: flex; gap: 10px; justify-content: center; align-items: center;
   font-weight: 700; font-size: 14px; opacity: 0.85; text-shadow: 0 1px 2px #000; }
 .title-foot span:first-child { margin-right: 24px; }
@@ -489,5 +488,5 @@ button { font: inherit; color: inherit; }
   .res-portrait { width: 36px; height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .logo, .press-start, .btn.focus, .item-slot.filled { animation: none !important; }
+  .logo, .btn.focus, .item-slot.filled { animation: none !important; }
 }

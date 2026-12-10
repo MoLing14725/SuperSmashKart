@@ -18,29 +18,20 @@ function getRoomCode(text) {
 }
 
 export class OnlineRace {
-  constructor(root, title, sdk, handlers) {
+  constructor(root, sdk, handlers) {
     this.sdk = sdk;
     this.h = handlers;
     this.history = [];
     this.lastSent = 0;
     this.itemPressed = false;
-    this.buildUI(root, title);
+    this.buildUI(root);
     sdk.rooms.on('state', snapshot => this.receive(snapshot));
     sdk.rooms.on('leave', room => {
       if (room.roomId === this.roomId && !this.pending) this.clear();
     });
   }
 
-  buildUI(root, title) {
-    const launch = document.createElement('button');
-    launch.className = 'btn online-entry';
-    launch.type = 'button';
-    launch.textContent = 'ONLINE RACE';
-    launch.addEventListener('keydown', event => event.stopPropagation());
-    launch.addEventListener('click', event => { event.stopPropagation(); this.open(); });
-    title.appendChild(launch);
-    this.launch = launch;
-
+  buildUI(root) {
     const overlay = document.createElement('div');
     overlay.className = 'online-overlay';
     overlay.hidden = true;
@@ -168,7 +159,7 @@ export class OnlineRace {
     if (rematch) {
       this.open();
       await this.enter('quick');
-    } else if (this.launch.closest('.screen')?.classList.contains('active')) this.launch.focus();
+    } else this.h.back?.();
   }
 
   clear() {

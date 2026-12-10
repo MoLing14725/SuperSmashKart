@@ -133,16 +133,22 @@ class FallbackCamera {
 // ---------------------------------------------------------------------------------------------
 const audio = new AudioEngine();
 const hud = new HUD(uiRoot);
+const sdk = window.ShortGame;
 const menu = new Menu(uiRoot, {
   onStart: (settings) => startRace(settings),
   onResume: () => resume(),
   onRestart: () => { menu.hideAll(); startRace(lastSettings); },
   onQuit: () => goToTitle(),
-  onScreen: (s) => { setState(s === 'select' ? 'select' : 'title'); },
+  onScreen: (s) => setState(s),
+  onOnline: sdk?.rooms ? () => {
+    menu.hideAll();
+    online.open();
+  } : null,
 });
-const online = window.ShortGame?.rooms ? new OnlineRace(uiRoot, menu.titleEl, window.ShortGame, {
+const online = sdk?.rooms ? new OnlineRace(uiRoot, sdk, {
   start: snapshot => startOnlineRace(snapshot),
   leave: () => goToTitle(),
+  back: () => { if (state === 'mode') menu.showModes('online'); },
 }) : null;
 let input = null;
 
