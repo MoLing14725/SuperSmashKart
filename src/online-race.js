@@ -51,10 +51,10 @@ export class OnlineRace {
         <button class="btn primary" type="button" data-create>Create room</button>
         <button class="btn" type="button" data-quick>Quick match</button>
       </div>
-      <form class="online-form">
-        <label><span class="online-label">Room code or invite link</span><input class="online-field" name="room" maxlength="400" required autocomplete="off" spellcheck="false"></label>
-        <button class="btn" type="submit" data-join>Join room</button>
-      </form>
+      <div class="online-form">
+        <label><span class="online-label">Room code or invite link</span><input class="online-field" name="room" maxlength="400" autocomplete="off" spellcheck="false"></label>
+        <button class="btn" type="button" data-join>Join room</button>
+      </div>
       <div class="online-code" hidden>
         <label><span class="online-label">Share this room code</span><input class="online-field" readonly></label>
         <button class="btn" type="button" data-copy>Copy code</button>
@@ -65,7 +65,7 @@ export class OnlineRace {
     root.appendChild(overlay);
     this.overlay = overlay;
     this.status = overlay.querySelector('.online-status');
-    this.form = overlay.querySelector('form');
+    this.form = overlay.querySelector('.online-form');
     this.actions = overlay.querySelector('.online-actions');
     this.roomCode = overlay.querySelector('.online-code');
     this.roomField = this.roomCode.querySelector('input');
@@ -76,11 +76,18 @@ export class OnlineRace {
     this.buttons = [create, quick, join];
     create.addEventListener('click', () => void this.enter('create'));
     quick.addEventListener('click', () => void this.enter('quick'));
-    this.form.addEventListener('submit', event => {
-      event.preventDefault();
-      const code = getRoomCode(this.form.elements.room.value);
+    const joinField = this.form.querySelector('input');
+    const joinRoom = () => {
+      const code = getRoomCode(joinField.value);
       if (code) void this.enter('join', code);
       else this.say('Enter a valid room code or invitation link.');
+    };
+    join.addEventListener('click', joinRoom);
+    joinField.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.repeat) {
+        event.preventDefault();
+        joinRoom();
+      }
     });
     overlay.querySelector('[data-copy]').addEventListener('click', async () => {
       try {
