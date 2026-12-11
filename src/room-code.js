@@ -1,13 +1,43 @@
 export const PRIVATE_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const UUID = new RegExp(`^${UUID_PATTERN}$`, 'i');
+const VERSIONED_ROOM = new RegExp(`^(${UUID_PATTERN})-([0-9a-f]{24})$`);
+const LIVE_PATH = new RegExp(`^/v/(${UUID_PATTERN})/`, 'i');
+const PREVIEW_PATH = new RegExp(`^/__upload-preview/(${UUID_PATTERN})\\.[^/]+/`, 'i');
 const SHORT_UUID = /^[A-Za-z0-9_-]{21}[AQgw]$/;
+const SHORT_VERSIONED_ROOM = /^SG-([A-Za-z0-9_-]{16})$/i;
+const PLATFORM_VERSION = platformVersionFromUrl(import.meta.url);
 
-export function displayRoomCode(id) {
-  if (!UUID.test(id)) return id;
-  const bytes = id.replaceAll('-', '').match(/../g)
+export function platformVersionFromUrl(address) {
+  try {
+    const url = new URL(address);
+    if (url.origin !== 'https://content.shortgame.ai') return null;
+    const match = LIVE_PATH.exec(url.pathname) ?? PREVIEW_PATH.exec(url.pathname);
+    return match?.[1].toLowerCase() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function encodeHex(hex) {
+  const bytes = hex.match(/../g)
     .map(hex => String.fromCharCode(parseInt(hex, 16))).join('');
-  return btoa(bytes).replaceAll('+', '-').replaceAll('/', '_').slice(0, 22);
+  return btoa(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+function decodeHex(code) {
+  const base64 = code.replaceAll('-', '+').replaceAll('_', '/');
+  const bytes = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='));
+  return Array.from(bytes, byte => byte.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+}
+
+export function displayRoomCode(id, version = PLATFORM_VERSION) {
+  // ShortGame already scopes the running game to its version. Share only the room suffix.
+  const room = VERSIONED_ROOM.exec(id);
+  if (room && room[1] === version) return `SG-${encodeHex(room[2])}`;
+  if (!UUID.test(id)) return id;
+  return encodeHex(id.replaceAll('-', ''));
 }
 
 export function roomCodeFromInput(input) {
@@ -21,11 +51,12 @@ export function roomCodeFromInput(input) {
   return '';
 }
 
-export function platformRoomId(code) {
+export function platformRoomId(code, version = PLATFORM_VERSION) {
   if (UUID.test(code)) return code.toLowerCase();
+  const room = SHORT_VERSIONED_ROOM.exec(code);
+  if (room && UUID.test(version)) return `${version.toLowerCase()}-${decodeHex(room[1])}`;
   if (!SHORT_UUID.test(code)) return code;
-  const bytes = atob(code.replaceAll('-', '+').replaceAll('_', '/') + '==');
-  const hex = Array.from(bytes, byte => byte.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+  const hex = decodeHex(code);
   return hex.replace(/^(........)(....)(....)(....)(............)$/, '$1-$2-$3-$4-$5');
 }
 
