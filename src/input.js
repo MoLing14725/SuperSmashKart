@@ -1,5 +1,5 @@
 // Player input: keyboard (KEYS from config, by event.code) + Gamepad API.
-// getInput() returns the kart.input shape; `item` is edge-triggered (true for one frame per press).
+// getInput() reports held drift and one-frame presses for hop/trick and items.
 // consumePressed(action) returns true exactly once per press (keyboard or gamepad).
 import { KEYS } from './config.js';
 
@@ -51,6 +51,7 @@ export class InputController {
     this.keys = new Set();
     this.latch = Object.create(null);      // action -> pending press for consumePressed
     this.itemEdge = false;                  // pending press for getInput().item
+    this.itemRelease = false;
     this.gpHeld = Object.create(null);      // action -> bool
     this.gpPrev = Object.create(null);
     this.gpSteer = 0;
@@ -61,7 +62,7 @@ export class InputController {
     this.steer = 0;
     this._lastTime = now();
     this._lastPoll = -1;
-    this._state = { throttle: 0, brake: 0, steer: 0, drift: false, item: false, lookBack: false };
+    this._state = { throttle: 0, brake: 0, steer: 0, drift: false, driftPressed: false, item: false, itemHeld: false, itemReleased: false, lookBack: false };
 
     this._codeToActions = new Map();
     for (const [action, codes] of Object.entries(ACTION_KEYS)) {
@@ -81,7 +82,7 @@ export class InputController {
         for (const a of actions) {
           if (!this._keyHeld(a)) {
             this.latch[a] = true;
-            if (a === 'item') this.itemEdge = true;
+            if (a === 'item' && !this.gpHeld.item) this.itemEdge = true;
           }
         }
       }
@@ -89,9 +90,13 @@ export class InputController {
     };
     this._onKeyUp = (e) => {
       if (PREVENT.has(e.code)) e.preventDefault();
-      this.keys.delete(e.code);
+      if (this.keys.delete(e.code) && KEYS.item.includes(e.code) && !this._keyHeld('item') && !this.gpHeld.item) this.itemRelease = true;
     };
-    this._onBlur = () => { this.keys.clear(); };
+    this._onBlur = () => {
+      this.keys.clear();
+      this.latch.drift = false;
+      this.itemEdge = this.itemRelease = false;
+    };
 
     if (target?.addEventListener) {
       target.addEventListener('keydown', this._onKeyDown, { passive: false });
@@ -147,10 +152,11 @@ export class InputController {
       for (const a in GP_ACTIONS) {
         if (held[a] && !this.gpPrev[a]) {
           this.latch[a] = true;
-          if (a === 'item') this.itemEdge = true;
+          if (a === 'item' && !this._keyHeld('item')) this.itemEdge = true;
           any = true;
         }
       }
+      if (!held.item && this.gpPrev.item && !this._keyHeld('item')) this.itemRelease = true;
       if (any || this.gpSteer !== 0 || this.gpThrottle > 0) this.lastDevice = 'gamepad';
     }
     for (const a in GP_ACTIONS) this.gpPrev[a] = held[a];
@@ -200,8 +206,12 @@ export class InputController {
     st.brake = Math.max(this._keyHeld('brake') ? 1 : 0, this.gpBrake);
     st.steer = Math.max(-1, Math.min(1, this.steer));
     st.drift = this._keyHeld('drift') || !!this.gpHeld.drift;
+    st.driftPressed = !!this.latch.drift;
+    this.latch.drift = false;
     st.item = this.itemEdge;
-    this.itemEdge = false;
+    st.itemHeld = this._keyHeld('item') || !!this.gpHeld.item;
+    st.itemReleased = this.itemRelease && !st.itemHeld;
+    this.itemEdge = this.itemRelease = false;
     st.lookBack = this._keyHeld('lookBack') || !!this.gpHeld.lookBack;
     // Return a fresh copy so callers can store/mutate it safely.
     return { ...st };
@@ -211,7 +221,7 @@ export class InputController {
   reset() {
     this.keys.clear();
     for (const k in this.latch) this.latch[k] = false;
-    this.itemEdge = false;
+    this.itemEdge = this.itemRelease = false;
     this.steer = 0;
   }
 

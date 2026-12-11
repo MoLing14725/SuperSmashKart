@@ -1,15 +1,19 @@
 // Turbo Kart Rally — bootstrap, renderer, post-processing, game state machine and main loop.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createRaceRenderer } from './rendering.js';
+import { DEFAULT_MATERIAL_OPTIONS, loadMaterialAssets, readMaterialOptions } from './material-options.js';
 import { bus } from './events.js';
-import { CHARACTERS, RACE, PHYSICS } from './config.js';
+import { CHARACTERS, ITEM_TRAIL_DISTANCE, ITEM_TRAIL_HEIGHT, RACE, PHYSICS } from './config.js';
 import { RaceManager } from './race.js';
 import { HUD } from './hud.js';
 import { Menu } from './menu.js';
 import { AudioEngine } from './audio.js';
+import { OnlineRace } from './online-race.js';
+import { t, language, lapCount, driveLabel } from './i18n.js';
+import { ENGINE_CLASSES } from './online-settings.js';
+import { CLASS_SPEED, RACE_RULES } from './race-rules.js';
+
+document.documentElement.lang = language;
 
 // ---------------------------------------------------------------------------------------------
 // Error isolation: one failing subsystem must never freeze the loop. Log once per error type.
@@ -29,40 +33,31 @@ function safe(tag, fn) {
 // Renderer / camera / post
 // ---------------------------------------------------------------------------------------------
 const canvas = document.getElementById('game-canvas');
+const gameRoot = document.getElementById('game-root');
 const uiRoot = document.getElementById('ui-root');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setSize(window.innerWidth, window.innerHeight, false);
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 3000);
-camera.position.set(0, 30, 60);
-
-const fallbackScene = new THREE.Scene();
-fallbackScene.background = new THREE.Color(0x2a6fdb);
-
-const composer = new EffectComposer(renderer);
-composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-composer.setSize(window.innerWidth, window.innerHeight);
-const renderPass = new RenderPass(fallbackScene, camera);
-composer.addPass(renderPass);
-const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.32, 0.45, 0.88);
-composer.addPass(bloom);
-composer.addPass(new OutputPass());
+const { renderer, camera, fallbackScene, composer, renderPass, resize } = createRaceRenderer(canvas);
+const materialOptions = readMaterialOptions() ?? DEFAULT_MATERIAL_OPTIONS;
+const materialAssets = {};
+const GROUND_WAIT_MS = 3000;
+let pausedViewDirty = true;
+let viewportWidth = 0;
+let viewportPixelRatio = 0;
 
 function onResize() {
-  const w = window.innerWidth, h = window.innerHeight;
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-  renderer.setSize(w, h, false);
-  composer.setSize(w, h);
-  bloom.setSize(w, h);
+  const { width } = gameRoot.getBoundingClientRect();
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  if (!width || (width === viewportWidth && pixelRatio === viewportPixelRatio)) return;
+  viewportWidth = width;
+  viewportPixelRatio = pixelRatio;
+  const scale = width / uiRoot.offsetWidth;
+  uiRoot.style.setProperty('--ui-scale', scale);
+  resize(width, uiRoot.offsetHeight * scale, pixelRatio);
+  pausedViewDirty = true;
 }
+onResize();
+new ResizeObserver(onResize).observe(gameRoot);
 window.addEventListener('resize', onResize);
+canvas.addEventListener('webglcontextrestored', () => { pausedViewDirty = true; });
 
 // ---------------------------------------------------------------------------------------------
 // Modules from other agents are loaded dynamically so a broken file degrades instead of killing the game.
@@ -86,8 +81,9 @@ function fallbackKartModel(character) {
   body.position.y = 0.5; body.castShadow = true; root.add(body);
   const anchors = {};
   for (const [n, x, y, z] of [['exhaustL', 0.4, 0.5, -1.3], ['exhaustR', -0.4, 0.5, -1.3], ['wheelRL', 0.8, 0.3, -0.8], ['wheelRR', -0.8, 0.3, -0.8],
-    ['wheelFL', 0.8, 0.3, 0.8], ['wheelFR', -0.8, 0.3, 0.8], ['itemHold', 0, 0.6, -1.8]]) {
+    ['wheelFL', 0.8, 0.3, 0.8], ['wheelFR', -0.8, 0.3, 0.8], ['itemHold', 0, ITEM_TRAIL_HEIGHT, -ITEM_TRAIL_DISTANCE]]) {
     const o = new THREE.Object3D(); o.position.set(x, y, z); root.add(o); anchors[n] = o;
+    if (n.startsWith('exhaust')) o.rotation.y = Math.PI;
   }
   return { root, anchors, animate() {}, setShrunk(s) { root.scale.setScalar(s); }, dispose() { body.geometry.dispose(); mat.dispose(); } };
 }
@@ -132,13 +128,33 @@ class FallbackCamera {
 // ---------------------------------------------------------------------------------------------
 const audio = new AudioEngine();
 const hud = new HUD(uiRoot);
+const sdk = window.ShortGame;
 const menu = new Menu(uiRoot, {
   onStart: (settings) => startRace(settings),
   onResume: () => resume(),
   onRestart: () => { menu.hideAll(); startRace(lastSettings); },
   onQuit: () => goToTitle(),
-  onScreen: (s) => { setState(s === 'select' ? 'select' : 'title'); },
+  onScreen: (s) => setState(s),
+  onOnline: sdk?.player?.get ? () => {
+    menu.showSelect('online');
+    setState('select');
+  } : null,
+  onOnlineStart: settings => {
+    menu.hideAll();
+    online.open(settings);
+  },
 });
+const online = sdk?.player?.get ? new OnlineRace(uiRoot, sdk, {
+  portrait: character => menu.portrait(character),
+  start: snapshot => startOnlineRace(snapshot),
+  leave: configure => goToTitle(configure),
+  back: () => menu.showSelect('online'),
+  lobby: () => {
+    if (state === 'racing') window.ShortGame?.finish();
+    hud.hide(); hud.hideResults();
+    menu.hideAll(); setState('select');
+  },
+}) : null;
 let input = null;
 
 // ---------------------------------------------------------------------------------------------
@@ -147,7 +163,7 @@ let input = null;
 let state = 'boot';
 let prevState = null;
 let world = null;
-let lastSettings = { characterIndex: 0, difficulty: 'normal', laps: RACE.laps };
+let lastSettings = { characterIndex: 0, difficulty: 'normal', laps: RACE.laps, driveMode: 'manual' };
 let introTimer = 0;
 let resultsShown = false;
 let time = 0;
@@ -168,50 +184,57 @@ const RACE_STATES = new Set(['intro', 'countdown', 'racing', 'finished']);
 // ---------------------------------------------------------------------------------------------
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
-function buildWorld({ mode, characterIndex = 0, difficulty = 'normal', laps = RACE.laps }) {
+function buildWorld({ mode, characterIndex = 0, difficulty = 'normal', laps = RACE.laps, driveMode = 'manual', room = null }) {
   if (!mods.track || !mods.track.createTrack) throw new Error('track.js unavailable');
   if (!mods.kart || !mods.kart.Kart) throw new Error('kart.js unavailable');
-  const w = { mode, difficulty, laps, karts: [], ais: [], playerAI: null, player: null, scene: new THREE.Scene() };
-  w.track = mods.track.createTrack(w.scene, renderer);
+  const w = { mode, difficulty, laps, driveMode, room, karts: [], ais: [], playerAI: null, player: null, scene: new THREE.Scene() };
+  w.track = mods.track.createTrack(w.scene, renderer, room?.data?.reversed === true);
+  w.track.setMaterials(materialOptions, materialAssets);
 
   // roster: attract mode = every character in order (kart index == character index)
   let chars;
-  if (mode === 'race') {
+  if (room) chars = room.data.racers.map(racer => CHARACTERS[racer.characterIndex]);
+  else if (mode === 'race') {
     const others = shuffle(CHARACTERS.filter((_, i) => i !== characterIndex));
     chars = [CHARACTERS[characterIndex], ...others];
   } else chars = CHARACTERS.slice();
 
   const { Kart } = mods.kart;
-  for (let i = 0; i < RACE.racers; i++) {
+  for (let i = 0; i < (room ? chars.length : RACE.racers); i++) {
     const character = chars[i % chars.length];
-    const isPlayer = mode === 'race' && i === 0;
+    const isPlayer = mode === 'race' && i === (room?.seat ?? 0);
     const model = makeKartModel(character);
-    const kart = new Kart({ scene: w.scene, track: w.track, character, isPlayer, index: i, model });
+    if (materialOptions.paint && materialAssets.paint) model.setPaintReflection?.(materialAssets.paint);
+    const kart = new Kart({ scene: w.scene, track: w.track, character, isPlayer, index: i, model, smartSteering: driveMode === 'assist' });
+    if (isPlayer) kart.maxSpeedScale = CLASS_SPEED[difficulty] ?? 1;
+    if (room) kart.onlineName = room.data.racers[i].name;
     w.karts.push(kart);
     if (isPlayer) w.player = kart;
   }
 
   // grid order: player mid-pack (slot 4 or 5), others shuffled
-  const gridOrder = new Array(RACE.racers);
-  const rest = shuffle(w.karts.filter((k) => k !== w.player));
-  if (w.player) {
-    const slot = 4 + ((Math.random() * 2) | 0);
-    gridOrder[slot] = w.player;
+  const gridOrder = room ? w.karts : new Array(RACE.racers);
+  if (!room) {
+    const rest = shuffle(w.karts.filter((k) => k !== w.player));
+    if (w.player) {
+      const slot = 4 + ((Math.random() * 2) | 0);
+      gridOrder[slot] = w.player;
+    }
+    for (let i = 0; i < gridOrder.length; i++) if (!gridOrder[i]) gridOrder[i] = rest.shift();
   }
-  for (let i = 0; i < gridOrder.length; i++) if (!gridOrder[i]) gridOrder[i] = rest.shift();
 
   w.race = new RaceManager({ track: w.track, karts: w.karts, player: w.player, laps, silent: mode !== 'race' });
   w.race.placeOnGrid(gridOrder);
 
   const AIClass = (mods.ai && mods.ai.AIDriver) || null;
-  for (const k of w.karts) {
+  for (const k of room ? [] : w.karts) {
     if (k === w.player) continue;
     let ai = null;
     if (AIClass) ai = safe('ai.ctor', () => new AIClass(k, w.track, { difficulty: mode === 'race' ? difficulty : 'hard' }));
     w.ais.push(ai || new FallbackAI(k, w.track));
   }
 
-  if (mods.items && mods.items.ItemSystem) w.items = safe('items.ctor', () => new mods.items.ItemSystem({ scene: w.scene, track: w.track, karts: w.karts }));
+  if (mods.items && mods.items.ItemSystem) w.items = safe('items.ctor', () => new mods.items.ItemSystem({ scene: w.scene, track: w.track, karts: room ? [] : w.karts }));
   if (mods.effects && mods.effects.Effects) w.effects = safe('effects.ctor', () => new mods.effects.Effects(w.scene, camera));
   w.chase = (mods.camera && mods.camera.ChaseCamera && safe('camera.ctor', () => new mods.camera.ChaseCamera(camera))) || new FallbackCamera(camera);
   w.ctx = { karts: w.karts, player: w.player || w.karts[0], itemSystem: w.items || null, time: 0 };
@@ -273,24 +296,32 @@ function buildAttract() {
   }
 }
 
-function goToTitle() {
+function goToTitle(configure = false) {
+  if (state === 'racing' || (state === 'paused' && prevState === 'racing')) window.ShortGame?.finish();
   hud.hide(); hud.hideResults();
   audio.setPaused(false);
   audio.setGameplayActive(false);
   resultsShown = false;
-  menu.showLoading('LOADING');
+  menu.showLoading();
+  setState('loading');
   setTimeout(() => {
     buildAttract();
-    menu.showTitle();
-    setState('title');
+    if (configure === true) {
+      menu.showSelect('online');
+      setState('select');
+    } else {
+      menu.showTitle();
+      setState('title');
+    }
     audio.playMusic('menu');
   }, 30);
 }
 
 function startRace(settings) {
+  if (state === 'paused' && prevState === 'racing') window.ShortGame?.finish();
   lastSettings = { ...lastSettings, ...settings };
   hud.hide(); hud.hideResults();
-  menu.showLoading('GET READY!');
+  menu.showLoading(t('getReady'));
   audio.setPaused(false);
   audio.stopMusic();
   setState('loading');
@@ -300,7 +331,7 @@ function startRace(settings) {
       world = buildWorld({ mode: 'race', ...lastSettings });
     } catch (e) {
       report('buildWorld', e);
-      menu.showLoading('RACE FAILED TO LOAD — SEE CONSOLE');
+      menu.showLoading(t('loadFailed'));
       setTimeout(goToTitle, 2500);
       return;
     }
@@ -317,13 +348,45 @@ function startRace(settings) {
   }, 40);
 }
 
+function startOnlineRace(snapshot) {
+  hud.hide(); hud.hideResults();
+  menu.showLoading(t('joiningRace'));
+  audio.setPaused(false);
+  audio.stopMusic();
+  setState('loading');
+  setTimeout(() => {
+    if (online.raceId !== snapshot.roomId) return;
+    disposeWorld();
+    try {
+      world = buildWorld({ mode: 'race', room: snapshot, ...snapshot.config });
+      world.boostCounts = [];
+      world.flightSnapshots = [];
+      resultsShown = false;
+      seenErrors.clear();
+      hud.reset({ player: world.player, track: world.track, laps: world.laps });
+      hud.show();
+      menu.hideAll();
+      audio.setGameplayActive(true);
+      uiRoot.classList.remove('no-world');
+      setState('countdown');
+      online.apply(world, 0);
+      world.chase.snap(world.player);
+    } catch (error) {
+      report('online.buildWorld', error);
+      online.open();
+      online.say(t('onlineLoadFailed'));
+    }
+  }, 40);
+}
+
 let introCard = null;
 function showIntroCard() {
   if (!introCard) introCard = Object.assign(document.createElement('div'), { className: 'intro-card' });
   uiRoot.appendChild(introCard);
-  const name = (world && world.track && world.track.name) || 'Grand Circuit';
-  const d = { easy: '50cc', normal: '100cc', hard: '150cc' }[lastSettings.difficulty] || '';
-  introCard.innerHTML = `<div class="ic-sub">${d} · ${lastSettings.laps} LAP${lastSettings.laps > 1 ? 'S' : ''}</div><div class="ic-name">${name}</div><div class="ic-skip">ENTER · SKIP</div>`;
+  const name = world.track?.name || t('grandCircuit');
+  const d = ENGINE_CLASSES[world.difficulty];
+  const assistLabel = world.driveMode === 'assist' ? ` · ${driveLabel(world.driveMode).toUpperCase()}` : '';
+  introCard.innerHTML = `<div class="ic-sub">${d} · ${lapCount(world.laps).toUpperCase()}${assistLabel}</div><div class="ic-name">${name}</div><div class="ic-skip">${t('skipIntro')}</div>`;
   introCard.classList.remove('show'); void introCard.offsetWidth; introCard.classList.add('show');
 }
 function hideIntroCard() { if (introCard) introCard.classList.remove('show'); }
@@ -337,8 +400,11 @@ function beginCountdown() {
 }
 
 function pause() {
+  if (world?.room) { if (!resultsShown) online.open(); return; }
   if (!RACE_STATES.has(state) || resultsShown) return;
+  if (world?.player?.trailingItem) world.items?.syncTrailingItem(world.player, null);
   prevState = state;
+  pausedViewDirty = true;
   setState('paused');
   menu.showPause();
   audio.setPaused(true);
@@ -348,17 +414,20 @@ function resume() {
   menu.hideAll();
   setState(prevState || 'racing');
   audio.setPaused(false);
+  hud.resetFrameSample();
   clock.getDelta();
 }
 
 bus.on('race:go', () => {
   if (state === 'countdown' || (state === 'paused' && prevState === 'countdown')) {
     if (state === 'paused') prevState = 'racing'; else setState('racing');
+    window.ShortGame?.start();
     audio.playMusic('race');
   }
 });
 bus.on('race:finish', (d) => {
-  if (!world || !d || !d.kart || !d.kart.isPlayer) return;
+  if (!world || world.room || !d?.kart?.isPlayer) return;
+  window.ShortGame?.finish();
   setState('finished');
   // hand the player's kart to an AI so it keeps cruising during the finish camera
   const AIClass = mods.ai && mods.ai.AIDriver;
@@ -386,11 +455,12 @@ bus.on('race:end', (d) => {
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && !e.repeat) {
     const muted = audio.toggleMute();
-    hud.toast(muted ? 'SOUND OFF' : 'SOUND ON');
+    hud.toast(t(muted ? 'soundOff' : 'soundOn'));
     return;
   }
   if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
-    if (state === 'paused') { if (e.code === 'Escape' || e.code === 'KeyP') { bus.emit('ui:back'); resume(); } }
+    if (world?.room && !online.overlay.hidden) online.hide();
+    else if (state === 'paused') { if (e.code === 'Escape' || e.code === 'KeyP') { bus.emit('ui:back'); resume(); } }
     else if (RACE_STATES.has(state)) pause();
     return;
   }
@@ -400,7 +470,14 @@ window.addEventListener('keydown', (e) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code) && state !== 'boot') e.preventDefault();
 });
 canvas.addEventListener('click', () => { if (state === 'intro') beginCountdown(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && (state === 'racing' || state === 'countdown')) pause(); });
+document.addEventListener('visibilitychange', () => {
+  hud.resetFrameSample();
+  if (document.hidden && !world?.room && (state === 'racing' || state === 'countdown')) pause();
+  if (!document.hidden) {
+    pausedViewDirty = true;
+    clock.getDelta();
+  }
+});
 
 // ---------------------------------------------------------------------------------------------
 // Attract-mode camera (title / select): cinematic orbit around a kart, or around the track centre
@@ -458,6 +535,42 @@ function updateAttractCamera(dt) {
 // ---------------------------------------------------------------------------------------------
 let playerInput = null;
 const debug = { autopilot: false };
+
+function simulateOnline(w, dt) {
+  if (online.current?.roomId !== w.room.roomId) return;
+  const { data, phase } = online.current;
+  if (phase === 'waiting') return;
+  playerInput = input?.getInput() || NEUTRAL;
+  online.send(playerInput);
+  online.apply(w, dt, playerInput.throttle);
+  time += dt;
+  w.track.update?.(dt, time);
+  w.track.setShadowFocus?.(w.player.position);
+  w.effects?.update(dt, w.karts);
+  if (state === 'countdown' && !data.done) {
+    if (data.elapsed > 0) bus.emit('race:go', {});
+    else {
+      const count = Math.max(1, Math.min(3, Math.ceil((RACE_RULES.countdownMs - data.clock) / 1000)));
+      if (count !== w.onlineCountdown) {
+        w.onlineCountdown = count;
+        bus.emit('race:countdown', { n: count });
+      }
+    }
+  }
+  if (phase === 'ended' && !resultsShown) {
+    if (state === 'racing') window.ShortGame?.finish();
+    setState('finished');
+    resultsShown = true;
+    audio.playMusic('menu');
+    online.hide();
+    hud.showResults(w.race.standings.map(kart => ({
+      character: kart.character, name: kart.onlineName, isPlayer: kart === w.player,
+      place: kart.place, bestLap: (data.racers[kart.index].bestLap ?? 0) / 1000, time: kart.finishTime ?? data.elapsed / 1000,
+      estimated: !kart.finished,
+    })), { laps: w.laps, onRestart: () => void online.leave(true), onMenu: () => void online.leave() });
+  }
+}
+
 function simulate(w, dt) {
   time += dt;
   w.ctx.time = time;
@@ -470,6 +583,7 @@ function simulate(w, dt) {
     if (input) raw = safe('input.getInput', () => input.getInput());
     if (input) safe('input.pause', () => input.consumePressed && input.consumePressed('pause'));
     playerInput = raw || NEUTRAL;
+    player.launchThrottle = w.race.phase === 'countdown' ? playerInput.throttle : 0;
     if (debug.autopilot && !w.playerAI && !player.controlsLocked) {
       const AIClass = mods.ai && mods.ai.AIDriver;
       w.playerAI = (AIClass && safe('ai.player', () => new AIClass(player, w.track, { difficulty: 'hard' }))) || new FallbackAI(player, w.track);
@@ -510,11 +624,15 @@ function frame() {
   const rawDt = clock.getDelta();
   const dt = Math.min(rawDt, 1 / 30);
   safe('menu.update', () => menu.update(rawDt, resultsShown ? 'results' : state));
+  if (state === 'paused' && !pausedViewDirty) return;
 
   const w = world;
   if (w) {
     const running = state !== 'paused' && state !== 'loading' && state !== 'boot';
-    if (running) simulate(w, dt);
+    if (running) {
+      if (w.room) safe('online.update', () => simulateOnline(w, dt));
+      else simulate(w, dt);
+    }
 
     if (w.mode === 'race' && w.player) {
       if (state !== 'paused') {
@@ -522,7 +640,7 @@ function frame() {
         const lookBack = !!(state === 'racing' && playerInput && playerInput.lookBack);
         safe('camera.update', () => w.chase.update(dt, w.player, { lookBack, mode }));
       }
-      safe('hud.update', () => hud.update(dt, { player: w.player, karts: w.karts, race: w.race, itemSystem: w.items, track: w.track, time }));
+      safe('hud.update', () => hud.update(dt, { player: w.player, karts: w.karts, race: w.race, itemSystem: w.items, track: w.track, time, paused: state === 'paused' }));
     } else {
       updateAttractCamera(dt);
     }
@@ -532,17 +650,40 @@ function frame() {
     safe('audio.update', () => audio.update(dt, { camera }));
   }
 
-  try { composer.render(dt); } catch (e) { report('render', e); }
+  try {
+    composer.render(dt);
+    pausedViewDirty = false;
+    if (w?.mode === 'race' && hud.active && state !== 'paused' && !document.hidden) {
+      hud.recordFrame(rawDt, w.room ? online.ping : null);
+    }
+  } catch (e) { report('render', e); }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------------------------
+function applyMaterial(key, asset) {
+  materialAssets[key] = asset;
+  if (!world) return;
+  safe('materials.apply', () => {
+    if (key === 'paint') {
+      for (const kart of world.karts) kart.model?.setPaintReflection?.(asset);
+    } else {
+      world.track.setMaterials(materialOptions, materialAssets);
+    }
+    pausedViewDirty = true;
+  });
+}
+
 async function boot() {
   document.body.dataset.state = 'boot';
-  menu.showLoading('LOADING');
+  menu.showLoading();
   requestAnimationFrame(frame);
-  await loadModules();
+  let groundTimeout;
+  const ground = loadMaterialAssets(renderer, { ground: materialOptions.ground }, applyMaterial);
+  const groundBudget = new Promise(resolve => { groundTimeout = setTimeout(resolve, GROUND_WAIT_MS); });
+  await Promise.all([loadModules(), Promise.race([ground, groundBudget])]);
+  clearTimeout(groundTimeout);
   if (mods.input && mods.input.InputController) input = safe('input.ctor', () => new mods.input.InputController());
   if (mods.models && mods.models.createCharacterPortrait) {
     const fn = (c) => mods.models.createCharacterPortrait(c);
@@ -553,6 +694,8 @@ async function boot() {
   menu.showTitle();
   setState('title');
   audio.playMusic('menu');
+  online?.ready();
+  void loadMaterialAssets(renderer, { ...materialOptions, ground: false }, applyMaterial);
 }
 boot();
 

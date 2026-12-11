@@ -1,12 +1,13 @@
-// Title screen, character select (with difficulty / laps options + controls help), pause menu, gamepad navigation.
+// Title screen, character and race settings, pause menu, gamepad navigation.
 import { bus } from './events.js';
-import { CHARACTERS, GAME_TITLE } from './config.js';
+import { CHARACTERS, GAME_TITLE, GAME_TITLE_LINES } from './config.js';
+import { t, driveLabel, lapCount } from './i18n.js';
+import { ENGINE_CLASSES } from './online-settings.js';
 
 const hex = (c) => '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6);
-const DIFFS = ['easy', 'normal', 'hard'];
-const DIFF_LABEL = { easy: '50cc · EASY', normal: '100cc · NORMAL', hard: '150cc · HARD' };
+const DIFFS = Object.keys(ENGINE_CLASSES);
 const LAPS = [1, 3, 5];
-const STAT_KEYS = [['speed', 'SPEED', 'SPD'], ['accel', 'ACCEL', 'ACC'], ['handling', 'HANDLING', 'HDL'], ['weight', 'WEIGHT', 'WGT']];
+const STAT_KEYS = [['speed', 'shortSpeed'], ['accel', 'shortAccel'], ['handling', 'shortHandling'], ['weight', 'shortWeight']];
 
 function el(tag, cls, parent, html) {
   const e = document.createElement(tag);
@@ -18,24 +19,25 @@ function el(tag, cls, parent, html) {
 const statBar = (v) => `<div class="bar">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= v ? 'on' : ''}"></i>`).join('')}</div>`;
 
 const CONTROLS_HTML = `
-  <div class="ctl"><span class="kc">↑</span><span class="kc">W</span> Accelerate</div>
-  <div class="ctl"><span class="kc">↓</span><span class="kc">S</span> Brake / Reverse</div>
-  <div class="ctl"><span class="kc">←→</span><span class="kc">A D</span> Steer</div>
-  <div class="ctl"><span class="kc wide">SPACE</span> Hop / Drift</div>
-  <div class="ctl"><span class="kc">E</span><span class="kc">X</span><span class="kc wide">L-SHIFT</span> Use item</div>
-  <div class="ctl"><span class="kc">C</span> Look back</div>
-  <div class="ctl"><span class="kc wide">ESC</span><span class="kc">P</span> Pause</div>
-  <div class="ctl"><span class="kc">M</span> Mute</div>`;
+  <div class="ctl"><span class="kc">↑</span><span class="kc">W</span> ${t('accelerate')}</div>
+  <div class="ctl"><span class="kc">↓</span><span class="kc">S</span> ${t('brake')}</div>
+  <div class="ctl"><span class="kc">←→</span><span class="kc">A D</span> ${t('steer')}</div>
+  <div class="ctl"><span class="kc wide">${t('space')}</span> ${t('driftControl')}</div>
+  <div class="ctl"><span class="kc">E</span><span class="kc">X</span><span class="kc wide">L-SHIFT</span> ${t('useItem')}</div>
+  <div class="ctl"><span class="kc">C</span> ${t('lookBack')}</div>
+  <div class="ctl"><span class="kc wide">ESC</span><span class="kc">P</span> ${t('pause')}</div>
+  <div class="ctl"><span class="kc">M</span> ${t('mute')}</div>`;
 
 export class Menu {
   constructor(uiRoot, handlers = {}) {
     this.uiRoot = uiRoot;
-    this.h = handlers; // { onStart({characterIndex, difficulty, laps}), onResume, onRestart, onQuit }
-    this.screen = null; // 'title' | 'select' | 'pause' | null
+    this.h = handlers; // { onStart({characterIndex, difficulty, laps, driveMode}), onResume, onRestart, onQuit }
+    this.screen = null;
     this.portraitFn = null;
     this.charIndex = 0;
     this.diffIndex = 1;
     this.lapsIndex = 1;
+    this.driveMode = 'manual';
     this.zone = 'grid';
     this.optIndex = 0;
     this.pauseIndex = 0;
@@ -46,9 +48,11 @@ export class Menu {
       if (s.charIndex >= 0 && s.charIndex < CHARACTERS.length) this.charIndex = s.charIndex;
       if (s.diffIndex >= 0 && s.diffIndex < DIFFS.length) this.diffIndex = s.diffIndex;
       if (s.lapsIndex >= 0 && s.lapsIndex < LAPS.length) this.lapsIndex = s.lapsIndex;
+      if (s.driveMode === 'assist') this.driveMode = s.driveMode;
     } catch (e) { /* storage unavailable */ }
 
     this._buildTitle();
+    if (this.h.onOnline) this._buildModes();
     this._buildSelect();
     this._buildPause();
     this._buildLoading();
@@ -78,28 +82,51 @@ export class Menu {
 
   // ------------------------------------------------------------------ build
   _buildTitle() {
-    const t = this.titleEl = el('div', 'screen title-screen', this.uiRoot);
-    const words = GAME_TITLE.toUpperCase().split(' ');
-    const first = words.shift();
-    t.innerHTML = `
+    const title = this.titleEl = el('div', 'screen title-screen', this.uiRoot);
+    const [first, second] = GAME_TITLE_LINES;
+    title.innerHTML = `
       <div class="title-vignette"></div>
-      <div class="logo">
-        <div class="logo-line l1" data-text="${first}">${first}</div>
-        <div class="logo-line l2" data-text="${words.join(' ')}">${words.join(' ')}</div>
-        <div class="logo-swoosh"></div>
-      </div>
-      <div class="press-start">PRESS ENTER / CLICK TO START</div>
+      <h1 class="logo" aria-label="${GAME_TITLE}">
+        <span class="logo-line l1" data-text="${first}" aria-hidden="true">${first}</span>
+        <span class="logo-line l2" data-text="${second}" aria-hidden="true">${second}</span>
+        <span class="logo-swoosh" aria-hidden="true"></span>
+      </h1>
+      <button type="button" class="btn primary title-start">${t('start')}</button>
       <div class="title-foot">
-        <span>© Turbo Kart Rally · original procedural game</span>
-        <span class="kc">M</span> mute
+        <span>© ${GAME_TITLE} · ${t('credit')}</span>
+        <span class="kc">M</span> ${t('mute')}
       </div>`;
-    t.addEventListener('click', () => { if (this.screen === 'title') this._toSelect(); });
+    title.addEventListener('click', () => { if (this.screen === 'title') this._startFromTitle(); });
+  }
+
+  _buildModes() {
+    const m = this.modeEl = el('div', 'screen mode-screen', this.uiRoot);
+    m.innerHTML = `
+      <section class="mode-panel" aria-labelledby="mode-title">
+        <h2 id="mode-title">${t('mode')}</h2>
+        <div class="mode-options">
+          <button type="button" class="mode-option" data-mode="solo" aria-labelledby="mode-solo-label" aria-describedby="mode-solo-help"><span id="mode-solo-label">${t('solo')}</span><small id="mode-solo-help">${t('soloHelp')}</small></button>
+          <button type="button" class="mode-option" data-mode="online" aria-labelledby="mode-online-label" aria-describedby="mode-online-help"><span id="mode-online-label">${t('online')}</span><small id="mode-online-help">${t('onlineHelp')}</small></button>
+        </div>
+        <button type="button" class="mode-back">${t('back')}</button>
+      </section>`;
+    this.modeButtons = [...m.querySelectorAll('[data-mode]')];
+    this.modeBack = m.querySelector('.mode-back');
+    this.modeButtons.forEach((button, index) => {
+      button.addEventListener('focus', () => { this.modeIndex = index; });
+      button.addEventListener('click', () => {
+        if (this.screen !== 'mode') return;
+        if (button.dataset.mode === 'solo') this._toSelect();
+        else { bus.emit('ui:confirm'); this.h.onOnline(); }
+      });
+    });
+    this.modeBack.addEventListener('click', () => this._toTitle());
   }
 
   _buildSelect() {
     const s = this.selectEl = el('div', 'screen select-screen', this.uiRoot);
     s.innerHTML = `
-      <div class="sel-header"><div class="sel-title">CHOOSE YOUR RACER</div><div class="sel-back">ESC · BACK</div></div>
+      <div class="sel-header"><div class="sel-title">${t('selectRacer')}</div><div class="sel-back">${t('selectBack')}</div></div>
       <div class="sel-body">
         <div class="sel-grid"></div>
         <div class="sel-side">
@@ -112,9 +139,10 @@ export class Menu {
             </div>
           </div>
           <div class="opts">
-            <div class="opt" data-i="0"><span class="opt-lbl">CLASS</span><span class="opt-arrow l">◀</span><span class="opt-val"></span><span class="opt-arrow r">▶</span></div>
-            <div class="opt" data-i="1"><span class="opt-lbl">LAPS</span><span class="opt-arrow l">◀</span><span class="opt-val"></span><span class="opt-arrow r">▶</span></div>
-            <button class="btn primary race-btn" data-i="2">RACE!</button>
+            <div class="opt" data-i="0"><span class="opt-lbl">${t('raceClass')}</span><span class="opt-arrow l">◀</span><span class="opt-val"></span><span class="opt-arrow r">▶</span></div>
+            <div class="opt" data-i="1"><span class="opt-lbl">${t('laps')}</span><span class="opt-arrow l">◀</span><span class="opt-val"></span><span class="opt-arrow r">▶</span></div>
+            <div class="opt" data-i="2"><span class="opt-lbl">${t('drive')}</span><span class="opt-arrow l">◀</span><span class="opt-val" aria-live="polite"></span><span class="opt-arrow r">▶</span></div>
+            <button class="btn primary race-btn" data-i="3">${t('race')}</button>
           </div>
         </div>
       </div>
@@ -127,9 +155,8 @@ export class Menu {
       card.innerHTML = `
         <div class="card-portrait"><img alt="" style="display:none"><span class="initial">${ch.name[0]}</span></div>
         <div class="card-name">${ch.name}</div>
-        <div class="card-stats">${STAT_KEYS.map(([k, , sh]) => `<div class="st"><span>${sh}</span>${statBar(ch.stats[k])}</div>`).join('')}</div>`;
-      card.addEventListener('mouseenter', () => { if (this.screen === 'select') { this.zone = 'grid'; this._setChar(i); } });
-      card.addEventListener('click', () => { if (this.screen === 'select') { this._setChar(i); this._confirmChar(); } });
+        <div class="card-stats">${STAT_KEYS.map(([key, short]) => `<div class="st"><span>${t(short)}</span>${statBar(ch.stats[key])}</div>`).join('')}</div>`;
+      card.addEventListener('click', () => { if (this.screen === 'select') { this._setChar(i, true); this._confirmChar(); } });
       card.addEventListener('dblclick', () => { if (this.screen === 'select') this._start(); });
       return { card, img: card.querySelector('img'), initial: card.querySelector('.initial') };
     });
@@ -143,9 +170,9 @@ export class Menu {
       stats: s.querySelector('.pv-stats'),
     };
     this.optEls = [...s.querySelectorAll('.opts [data-i]')];
+    this.raceIndex = this.optEls.length - 1;
     this.optEls.forEach((o, i) => {
-      o.addEventListener('mouseenter', () => { if (this.screen === 'select') { this.zone = 'opts'; this.optIndex = i; this._refreshFocus(); } });
-      if (i < 2) {
+      if (i < this.raceIndex) {
         o.querySelector('.l').addEventListener('click', (e) => { e.stopPropagation(); this.zone = 'opts'; this.optIndex = i; this._changeOpt(-1); });
         o.querySelector('.r').addEventListener('click', (e) => { e.stopPropagation(); this.zone = 'opts'; this.optIndex = i; this._changeOpt(1); });
         o.querySelector('.opt-val').addEventListener('click', () => { this.zone = 'opts'; this.optIndex = i; this._changeOpt(1); });
@@ -153,7 +180,7 @@ export class Menu {
         o.addEventListener('click', () => this._start());
       }
     });
-    s.querySelector('.sel-back').addEventListener('click', () => this._toTitle());
+    s.querySelector('.sel-back').addEventListener('click', () => this._backFromSelect());
     this._refreshPreview();
     this._refreshOpts();
   }
@@ -162,47 +189,75 @@ export class Menu {
     const p = this.pauseEl = el('div', 'screen pause-screen', this.uiRoot);
     p.innerHTML = `
       <div class="pause-panel">
-        <div class="pause-title">PAUSED</div>
-        <button class="btn" data-a="resume">RESUME</button>
-        <button class="btn" data-a="restart">RESTART</button>
-        <button class="btn" data-a="quit">QUIT TO MENU</button>
+        <div class="pause-title">${t('paused')}</div>
+        <button class="btn" data-a="resume">${t('resume')}</button>
+        <button class="btn" data-a="restart">${t('restart')}</button>
+        <button class="btn" data-a="quit">${t('quit')}</button>
         <div class="controls-help compact">${CONTROLS_HTML}</div>
       </div>`;
     this.pauseBtns = [...p.querySelectorAll('.btn')];
-    this.pauseBtns.forEach((b, i) => {
-      b.addEventListener('mouseenter', () => { if (this.pauseIndex !== i) { this.pauseIndex = i; this._refreshPause(); bus.emit('ui:move'); } });
+    this.pauseBtns.forEach(b => {
       b.addEventListener('click', () => this._pauseAct(b.dataset.a));
     });
   }
 
   _buildLoading() {
-    this.loadingEl = el('div', 'screen loading-screen', this.uiRoot, '<div class="spinner"></div><div class="loading-text">LOADING</div>');
+    this.loadingEl = el('div', 'screen loading-screen', this.uiRoot, '<div class="spinner"></div><div class="loading-text"></div>');
   }
 
   // ------------------------------------------------------------------ screens
   _showOnly(elm) {
-    for (const s of [this.titleEl, this.selectEl, this.pauseEl, this.loadingEl]) s.classList.toggle('active', s === elm);
+    for (const screen of [this.titleEl, this.modeEl, this.selectEl, this.pauseEl, this.loadingEl]) {
+      if (!screen) continue;
+      screen.inert = screen !== elm;
+      screen.classList.toggle('active', screen === elm);
+    }
   }
   showTitle() { this.screen = 'title'; this._showOnly(this.titleEl); }
-  showSelect() {
+  showModes(mode = 'solo') {
+    this.screen = 'mode';
+    this._showOnly(this.modeEl);
+    this.modeIndex = mode === 'online' ? 1 : 0;
+    this.modeButtons[this.modeIndex].focus();
+    this.h.onScreen?.('mode');
+  }
+  showSelect(kind = 'solo') {
     this.screen = 'select'; this.zone = 'grid';
+    this.selectionKind = kind;
+    this.selectEl.querySelector('.sel-title').textContent = t(kind === 'online' ? 'selectOnlineRacer' : 'selectRacer');
+    this.optEls[this.raceIndex].textContent = t(kind === 'online' ? 'continueOnline' : 'race');
     this._showOnly(this.selectEl);
     this._setChar(this.charIndex, true);
     this._refreshOpts();
   }
   showPause() { this.screen = 'pause'; this.pauseIndex = 0; this._refreshPause(); this._showOnly(this.pauseEl); }
-  showLoading(text = 'LOADING') {
+  showLoading(text = t('loading')) {
     this.screen = 'loading';
     this.loadingEl.querySelector('.loading-text').textContent = text;
     this._showOnly(this.loadingEl);
   }
   hideAll() { this.screen = null; this._showOnly(null); }
   get settings() {
-    return { characterIndex: this.charIndex, difficulty: DIFFS[this.diffIndex], laps: LAPS[this.lapsIndex] };
+    return { characterIndex: this.charIndex, difficulty: DIFFS[this.diffIndex], laps: LAPS[this.lapsIndex], driveMode: this.driveMode };
   }
 
-  _toSelect() { bus.emit('ui:confirm'); this.showSelect(); this.h.onScreen && this.h.onScreen('select'); }
-  _toTitle() { bus.emit('ui:back'); this.showTitle(); this.h.onScreen && this.h.onScreen('title'); }
+  _startFromTitle() {
+    if (!this.modeEl) { this._toSelect(); return; }
+    bus.emit('ui:confirm');
+    this.showModes();
+  }
+  _backFromSelect() {
+    if (!this.modeEl) { this._toTitle(); return; }
+    bus.emit('ui:back');
+    this.showModes(this.selectionKind);
+  }
+  _toSelect() { bus.emit('ui:confirm'); this.showSelect(); this.h.onScreen?.('select'); }
+  _toTitle() {
+    bus.emit('ui:back');
+    this.showTitle();
+    this.titleEl.querySelector('.title-start').focus();
+    this.h.onScreen?.('title');
+  }
 
   _setChar(i, silent) {
     i = (i + CHARACTERS.length) % CHARACTERS.length;
@@ -214,7 +269,7 @@ export class Menu {
   }
   _confirmChar() {
     bus.emit('ui:confirm');
-    this.zone = 'opts'; this.optIndex = 2;
+    this.zone = 'opts'; this.optIndex = this.raceIndex;
     const c = this.cards[this.charIndex].card;
     c.classList.remove('picked'); void c.offsetWidth; c.classList.add('picked');
     this._refreshFocus();
@@ -226,16 +281,18 @@ export class Menu {
     if (url) { this.pv.img.src = url; this.pv.img.style.display = ''; this.pv.initial.style.display = 'none'; }
     else { this.pv.img.style.display = 'none'; this.pv.initial.style.display = ''; this.pv.initial.textContent = ch.name[0]; }
     this.pv.portrait.style.setProperty('--kc', hex(ch.color));
-    this.pv.name.textContent = ch.name.toUpperCase();
+    this.pv.name.textContent = ch.name;
     this.pv.swatch.style.background = `linear-gradient(135deg, ${hex(ch.color)} 60%, ${hex(ch.accent)} 60%)`;
-    this.pv.kartLbl.textContent = `${ch.hat.toUpperCase()} · KART`;
-    this.pv.stats.innerHTML = STAT_KEYS.map(([k, l]) => `<div class="st big"><span>${l}</span>${statBar(ch.stats[k])}</div>`).join('');
+    this.pv.kartLbl.textContent = t(ch.hat + 'Kart');
+    this.pv.stats.innerHTML = STAT_KEYS.map(([key]) => `<div class="st big"><span>${t(key)}</span>${statBar(ch.stats[key])}</div>`).join('');
     this.pv.portrait.classList.remove('pop'); void this.pv.portrait.offsetWidth; this.pv.portrait.classList.add('pop');
   }
   _refreshOpts() {
     if (!this.optEls) return;
-    this.optEls[0].querySelector('.opt-val').textContent = DIFF_LABEL[DIFFS[this.diffIndex]];
-    this.optEls[1].querySelector('.opt-val').textContent = `${LAPS[this.lapsIndex]} LAP${LAPS[this.lapsIndex] > 1 ? 'S' : ''}`;
+    const difficulty = DIFFS[this.diffIndex];
+    this.optEls[0].querySelector('.opt-val').textContent = `${ENGINE_CLASSES[difficulty]} · ${t(difficulty)}`;
+    this.optEls[1].querySelector('.opt-val').textContent = lapCount(LAPS[this.lapsIndex]).toUpperCase();
+    this.optEls[2].querySelector('.opt-val').textContent = driveLabel(this.driveMode).toUpperCase();
   }
   _refreshFocus() {
     this.cards.forEach((c, j) => c.card.classList.toggle('focus', this.zone === 'grid' && j === this.charIndex));
@@ -244,6 +301,7 @@ export class Menu {
   _changeOpt(d) {
     if (this.optIndex === 0) this.diffIndex = (this.diffIndex + d + DIFFS.length) % DIFFS.length;
     else if (this.optIndex === 1) this.lapsIndex = (this.lapsIndex + d + LAPS.length) % LAPS.length;
+    else if (this.optIndex === 2) this.driveMode = this.driveMode === 'manual' ? 'assist' : 'manual';
     else return;
     bus.emit('ui:move');
     this._refreshOpts(); this._refreshFocus();
@@ -252,9 +310,14 @@ export class Menu {
   }
   _start() {
     if (this.screen !== 'select') return;
-    try { localStorage.setItem('tkr-settings', JSON.stringify({ charIndex: this.charIndex, diffIndex: this.diffIndex, lapsIndex: this.lapsIndex })); } catch (e) { /* ignore */ }
+    try {
+      localStorage.setItem('tkr-settings', JSON.stringify({
+        charIndex: this.charIndex, diffIndex: this.diffIndex, lapsIndex: this.lapsIndex, driveMode: this.driveMode,
+      }));
+    } catch (e) { /* ignore */ }
     bus.emit('ui:confirm');
-    this.h.onStart && this.h.onStart(this.settings);
+    if (this.selectionKind === 'online') this.h.onOnlineStart?.(this.settings);
+    else this.h.onStart?.(this.settings);
   }
   _gridCols() {
     try {
@@ -277,7 +340,25 @@ export class Menu {
     const c = e.code;
     const isEnter = c === 'Enter' || c === 'NumpadEnter' || c === 'Space';
     if (this.screen === 'title') {
-      if ((isEnter || c === 'KeyE') && !e.repeat) { e.preventDefault(); this._toSelect(); }
+      if ((isEnter || c === 'KeyE') && !e.repeat) { e.preventDefault(); this._startFromTitle(); }
+      return;
+    }
+    if (this.screen === 'mode') {
+      const previous = c === 'ArrowLeft' || c === 'ArrowUp' || c === 'KeyA' || c === 'KeyW';
+      const next = c === 'ArrowRight' || c === 'ArrowDown' || c === 'KeyD' || c === 'KeyS';
+      if (previous || next) {
+        e.preventDefault();
+        const count = this.modeButtons.length;
+        this.modeButtons[(this.modeIndex + (next ? 1 : count - 1)) % count].focus();
+        bus.emit('ui:move');
+      } else if (isEnter && !e.repeat) {
+        e.preventDefault();
+        const button = document.activeElement === this.modeBack ? this.modeBack : this.modeButtons[this.modeIndex];
+        button.click();
+      } else if (c === 'Escape' || c === 'Backspace') {
+        e.preventDefault();
+        this._toTitle();
+      }
       return;
     }
     if (this.screen === 'select') {
@@ -286,7 +367,7 @@ export class Menu {
       if (up || down || left || right || isEnter) e.preventDefault();
       if (c === 'Escape' || c === 'Backspace') {
         if (this.zone === 'opts') { this.zone = 'grid'; this._refreshFocus(); bus.emit('ui:back'); }
-        else this._toTitle();
+        else this._backFromSelect();
         return;
       }
       if (this.zone === 'grid') {
@@ -302,11 +383,11 @@ export class Menu {
         if (up) {
           if (this.optIndex === 0) { this.zone = 'grid'; } else this.optIndex--;
           bus.emit('ui:move'); this._refreshFocus();
-        } else if (down) { this.optIndex = Math.min(2, this.optIndex + 1); bus.emit('ui:move'); this._refreshFocus(); }
+        } else if (down) { this.optIndex = Math.min(this.raceIndex, this.optIndex + 1); bus.emit('ui:move'); this._refreshFocus(); }
         else if (left) {
-          if (this.optIndex === 2) { this.zone = 'grid'; bus.emit('ui:move'); this._refreshFocus(); } else this._changeOpt(-1);
-        } else if (right) { if (this.optIndex < 2) this._changeOpt(1); }
-        else if (isEnter && !e.repeat) { if (this.optIndex === 2) this._start(); else this._changeOpt(1); }
+          if (this.optIndex === this.raceIndex) { this.zone = 'grid'; bus.emit('ui:move'); this._refreshFocus(); } else this._changeOpt(-1);
+        } else if (right) { if (this.optIndex < this.raceIndex) this._changeOpt(1); }
+        else if (isEnter && !e.repeat) { if (this.optIndex === this.raceIndex) this._start(); else this._changeOpt(1); }
       }
       return;
     }
@@ -331,7 +412,7 @@ export class Menu {
       a: b(0), b: b(1), start: b(9),
     };
     const prev = this._pad.prev;
-    const inMenu = this.screen === 'title' || this.screen === 'select' || this.screen === 'pause' || gameState === 'results';
+    const inMenu = this.screen === 'title' || this.screen === 'mode' || this.screen === 'select' || this.screen === 'pause' || gameState === 'results';
     const fire = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true }));
     if (inMenu) {
       const dirs = [['up', 'ArrowUp'], ['down', 'ArrowDown'], ['left', 'ArrowLeft'], ['right', 'ArrowRight']];
@@ -351,6 +432,6 @@ export class Menu {
 
   dispose() {
     window.removeEventListener('keydown', this._onKey);
-    for (const s of [this.titleEl, this.selectEl, this.pauseEl, this.loadingEl]) s.remove();
+    for (const s of [this.titleEl, this.modeEl, this.selectEl, this.pauseEl, this.loadingEl]) s?.remove();
   }
 }

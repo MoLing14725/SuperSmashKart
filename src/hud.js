@@ -1,15 +1,24 @@
 // In-race HUD: DOM/CSS overlay in #ui-root plus a couple of small canvases (minimap, speedometer, item icons).
 import { bus } from './events.js';
-import { ITEMS, CHARACTERS } from './config.js';
+import { ITEMS, CHARACTERS, PHYSICS } from './config.js';
 import { formatTime } from './race.js';
+import { t } from './i18n.js';
 
 const hex = (c) => '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6);
+const escapeHtml = value => String(value).replace(/[&<>]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]);
 export const ordinal = (n) => {
   const s = ['th', 'st', 'nd', 'rd'];
   const v = n % 100;
   return s[(v - 20) % 10] || s[v] || s[0];
 };
 export const PLACE_COLORS = ['#ffd23f', '#e3ecf5', '#f0a162', '#8fdcff', '#8fdcff', '#8fdcff', '#ff8a8a', '#ff6b6b'];
+
+const DRIFT_THRESHOLDS = PHYSICS.driftChargeThresholds;
+const DRIFT_ARC_COLORS = ['#67c2ff', '#ffad62', '#daa6ff'];
+const DRIFT_READY_LABELS = ['charging', 'miniReady', 'superReady', 'ultraReady'].map(key => t(key));
+const resultRank = place => `${place}<small>${ordinal(place)}</small>`;
+const SPEEDO_START = Math.PI * 0.75;
+const SPEEDO_SWEEP = Math.PI * 1.5;
 
 function el(tag, cls, parent, html) {
   const e = document.createElement(tag);
@@ -179,29 +188,40 @@ export class HUD {
     this._last = {};
     this._rouletteTimer = 0;
     this._rouletteIdx = 0;
-    this._lastItemKey = '';
     this._standKey = '';
     this.active = false;
 
     const r = this.root;
-    // top-left: lap + timer + splits
+    // top-left: performance + lap + timer + splits
     this.tl = el('div', 'hud-tl', r);
-    this.lapEl = el('div', 'hud-lap', this.tl, '<span class="lbl">LAP</span><span class="val">1</span><span class="of">/3</span>');
+    this.performanceEl = el('div', 'hud-performance', this.tl,
+      '<span>FPS <b class="hud-fps">—</b></span><span>Ping <b class="hud-ping">—</b></span>');
+    this.fpsEl = this.performanceEl.querySelector('.hud-fps');
+    this.pingEl = this.performanceEl.querySelector('.hud-ping');
+    this.resetFrameSample();
+    this.lapEl = el('div', 'hud-lap', this.tl, `<span class="lbl">${t('lap')}</span><span class="val">1</span><span class="of">/3</span>`);
     this.lapVal = this.lapEl.querySelector('.val');
     this.lapOf = this.lapEl.querySelector('.of');
     this.timerEl = el('div', 'hud-timer', this.tl, '0:00.00');
     this.splitsEl = el('div', 'hud-splits', this.tl);
 
-    // top-centre item slot
+    // top-right item slots
     this.itemWrap = el('div', 'hud-item', r);
-    this.itemSlot = el('div', 'item-slot', this.itemWrap);
-    this.itemImg = el('img', 'item-img', this.itemSlot);
-    this.itemImg.alt = '';
-    this.itemCount = el('div', 'item-count', this.itemSlot);
-    this.itemHint = el('div', 'item-hint', this.itemWrap, 'E / SHIFT');
+    const rack = el('div', 'item-rack', this.itemWrap);
+    this.itemSlots = ['activeItem', 'reserveItem'].map((label, i) => {
+      const slot = el('div', i === 0 ? 'item-slot' : 'item-slot reserve', rack);
+      slot.setAttribute('role', 'group');
+      slot.setAttribute('aria-label', t(label));
+      const image = el('img', 'item-img', slot);
+      image.alt = '';
+      image.style.visibility = 'hidden';
+      const count = el('span', 'item-count', slot);
+      return { slot, image, count, key: '' };
+    });
+    this.itemHint = el('div', 'item-hint', this.itemWrap, t('itemHint'));
 
-    // right side standings
-    this.standEl = el('div', 'hud-standings', r);
+    // standings sit between the lap timer and the minimap
+    this.standEl = el('div', 'hud-standings', this.tl);
     this.standRows = [];
     for (let i = 0; i < 8; i++) {
       const row = el('div', 'st-row', this.standEl, '<span class="st-pos"></span><span class="st-chip"></span><span class="st-name"></span>');
@@ -221,17 +241,29 @@ export class HUD {
     this.speedCanvas = el('canvas', '', this.speedo);
     this.speedCanvas.width = this.speedCanvas.height = 320;
     this.speedCtx = this.speedCanvas.getContext('2d');
+    this._buildSpeedo();
     this.speedText = el('div', 'speed-val', this.speedo, '0');
-    el('div', 'speed-unit', this.speedo, 'km/h');
-    this.driftPill = el('div', 'drift-pill', this.speedo, 'DRIFT');
-    this.placeEl = el('div', 'hud-place', this.br, '<span class="num">1</span><span class="suf">st</span>');
+    el('div', 'speed-unit', this.speedo, t('speedUnit'));
+    this.steeringLamp = el('span', 'steering-lamp', this.speedo);
+    this.steeringLamp.hidden = true;
+    this.steeringLamp.setAttribute('role', 'img');
+    this.steeringLamp.setAttribute('aria-label', t('smartEnabled'));
+    this.placeEl = el('div', 'hud-place', this.br, `<span class="num">1</span><span class="suf">${ordinal(1)}</span>`);
     this.placeNum = this.placeEl.querySelector('.num');
     this.placeSuf = this.placeEl.querySelector('.suf');
+
+    this.driftMeter = el('div', 'drift-sr-meter', this.speedo);
+    this.driftMeter.hidden = true;
+    this.driftMeter.setAttribute('role', 'meter');
+    this.driftMeter.setAttribute('aria-label', t('driftCharge'));
+    this.driftMeter.setAttribute('aria-valuemin', '0');
+    this.driftMeter.setAttribute('aria-valuemax', '100');
+    this.driftMeter.setAttribute('aria-valuenow', '0');
 
     // overlays
     this.countEl = el('div', 'hud-countdown', r);
     this.bannerEl = el('div', 'hud-banner', r);
-    this.wrongEl = el('div', 'hud-wrongway', r, '<div class="ww-arrow"></div><div class="ww-text">WRONG WAY</div>');
+    this.wrongEl = el('div', 'hud-wrongway', r, `<div class="ww-arrow"></div><div class="ww-text">${t('wrongWay')}</div>`);
     this.flashEl = el('div', 'hud-flash', uiRoot);
     this.finishEl = el('div', 'hud-finish', r);
     this.lapPop = el('div', 'hud-lappop', r);
@@ -261,7 +293,7 @@ export class HUD {
     const on = (n, f) => this._offs.push(bus.on(n, (d) => { if (this.active) f(d || {}); }));
     on('race:countdown', (d) => this.showCount(String(d.n), 'n' + d.n));
     on('race:go', () => { this.showCount('GO!', 'go'); clearTimeout(this._cdT); this._cdT = setTimeout(() => this.countEl.classList.remove('show'), 1100); });
-    on('race:finalLap', () => this.banner('FINAL LAP!', 'final'));
+    on('race:finalLap', () => this.banner(t('finalLap'), 'final'));
     on('race:lap', (d) => {
       if (d.kart && d.kart.isPlayer) {
         restartAnim(this.lapEl, 'pulse');
@@ -272,27 +304,90 @@ export class HUD {
     on('item:lightning', (d) => { if (!(d.by && d.by.isPlayer)) restartAnim(this.flashEl, 'flash'); else restartAnim(this.flashEl, 'flash-soft'); });
     on('race:finish', (d) => {
       if (d.kart && d.kart.isPlayer) {
+        this.driftMeter.hidden = true;
         const p = d.place || 1;
-        this.finishEl.innerHTML = `<div class="fin-title">FINISH!</div><div class="fin-place" style="color:${PLACE_COLORS[p - 1] || '#fff'}">${p}<small>${ordinal(p)}</small></div>`;
+        this.finishEl.innerHTML = `<div class="fin-title">FINISH!</div><div class="fin-place" style="color:${PLACE_COLORS[p - 1] || '#fff'}">${resultRank(p)}</div>`;
         restartAnim(this.finishEl, 'show');
         this.wrongEl.classList.remove('show');
       }
     });
-    on('item:got', (d) => { if (d.kart && d.kart.isPlayer) restartAnim(this.itemSlot, 'got'); });
+    on('item:got', ({ kart, slot }) => {
+      if (kart === this.player) restartAnim(this.itemSlots[slot === 1 ? 1 : 0].slot, 'got');
+    });
     on('kart:hit', (d) => { if (d.kart && d.kart.isPlayer) restartAnim(this.root, 'shake'); });
+    on('kart:driftStart', ({ kart }) => {
+      if (kart !== this.player || kart.finished) return;
+      this._setDriftLevel(0);
+      this._updateDriftCharge(0);
+      this.driftMeter.hidden = false;
+    });
+    on('kart:driftLevel', ({ kart, level }) => {
+      if (kart === this.player && !this.driftMeter.hidden) this._setDriftLevel(level);
+    });
+    on('kart:driftEnd', ({ kart }) => {
+      if (kart === this.player) this.driftMeter.hidden = true;
+    });
+  }
+
+  _setDriftLevel(level) {
+    this.driftMeter.setAttribute('aria-valuetext', DRIFT_READY_LABELS[level]);
+  }
+
+  _updateDriftCharge(charge) {
+    const max = (this.player?.driftChargeThresholds ?? DRIFT_THRESHOLDS).at(-1);
+    const value = Math.min(max, Math.max(0, charge));
+    const percent = Math.round(value / max * 100);
+    if (percent !== this._last.driftPercent) {
+      this._last.driftPercent = percent;
+      this.driftMeter.setAttribute('aria-valuenow', percent);
+    }
+    return value;
   }
 
   // ------------------------------------------------------------------ lifecycle
   show() { this.active = true; this.root.classList.remove('hidden'); }
-  hide() { this.active = false; this.root.classList.add('hidden'); }
+  hide() { this.active = false; this.driftMeter.hidden = true; this.root.classList.add('hidden'); }
+
+  resetFrameSample() {
+    this.frameSampleSeconds = 0;
+    this.frameSampleCount = 0;
+  }
+
+  recordFrame(seconds, ping) {
+    this.frameSampleSeconds += seconds;
+    this.frameSampleCount++;
+    if (this.frameSampleSeconds < 0.5) return;
+
+    const fps = Math.round(this.frameSampleCount / this.frameSampleSeconds);
+    if (fps !== this._last.fps) {
+      this._last.fps = fps;
+      this.fpsEl.textContent = String(fps);
+    }
+    if (ping !== this._last.ping) {
+      this._last.ping = ping;
+      this.pingEl.textContent = ping === null ? '—' : `${ping} ms`;
+    }
+    this.resetFrameSample();
+  }
 
   reset({ player, track, laps }) {
     this.player = player;
     this.track = track;
     this.laps = laps;
     this._last = {};
+    this.resetFrameSample();
+    this.fpsEl.textContent = this.pingEl.textContent = '—';
+    this.driftMeter.hidden = true;
+    this.steeringLamp.hidden = !player?.smartSteering;
+    this.steeringLamp.classList.remove('correcting');
     this._standKey = '';
-    this._lastItemKey = '';
+    this._rouletteTimer = 0;
+    for (const item of this.itemSlots) {
+      item.slot.classList.remove('got', 'trailing');
+      this._drawItemSlot(item, null, 0, false);
+    }
+    this.itemHint.style.opacity = 0;
+    this.itemWrap.classList.remove('blocked');
     this.splitsEl.innerHTML = '';
     this.countEl.className = 'hud-countdown';
     this.bannerEl.className = 'hud-banner';
@@ -356,6 +451,11 @@ export class HUD {
       g.fillRect(j * 5 - 5, i * (rw / 6), 5, rw / 6);
     }
     g.restore();
+    g.fillStyle = 'rgba(255,215,64,0.85)';
+    for (const p of track.itemBoxPositions || []) {
+      const [x, y] = this._mp(p.x, p.z);
+      g.fillRect(x - 3, y - 3, 6, 6);
+    }
     this.mapBg = c;
   }
   _bounds(pts) {
@@ -373,10 +473,6 @@ export class HUD {
     const g = this.mapCtx, W = this.mapCanvas.width;
     g.clearRect(0, 0, W, W);
     g.drawImage(this.mapBg, 0, 0);
-    if (this.track && this.track.itemBoxPositions) {
-      g.fillStyle = 'rgba(255,215,64,0.85)';
-      for (const p of this.track.itemBoxPositions) { const [x, y] = this._mp(p.x, p.z); g.fillRect(x - 3, y - 3, 6, 6); }
-    }
     if (itemSystem && typeof itemSystem.getHazards === 'function') {
       let hz = null;
       try { hz = itemSystem.getHazards(); } catch (e) { hz = null; }
@@ -415,30 +511,103 @@ export class HUD {
   }
 
   // ------------------------------------------------------------------ speedometer
-  _drawSpeedo(speed, boosting, maxShown = 60) {
+  _buildSpeedo() {
+    const g = this.speedCtx, W = this.speedCanvas.width, center = W / 2, radius = W * 0.4;
+    this.speedTrack = new Path2D();
+    this.speedTrack.arc(center, center, radius, SPEEDO_START, SPEEDO_START + SPEEDO_SWEEP);
+    this.speedTicks = new Path2D();
+    for (let i = 0; i <= 10; i++) {
+      const angle = SPEEDO_START + SPEEDO_SWEEP * i / 10;
+      const x = Math.cos(angle), y = Math.sin(angle);
+      const inner = radius - (i % 5 === 0 ? 44 : 36);
+      this.speedTicks.moveTo(center + x * (radius - 26), center + y * (radius - 26));
+      this.speedTicks.lineTo(center + x * inner, center + y * inner);
+    }
+    this.speedGradient = g.createLinearGradient(0, W, W, 0);
+    this.speedGradient.addColorStop(0, '#40c4ff');
+    this.speedGradient.addColorStop(0.7, '#69f0ae');
+    this.speedGradient.addColorStop(1, '#eeff41');
+    this.boostGradient = g.createLinearGradient(0, W, W, 0);
+    this.boostGradient.addColorStop(0, '#ff9100');
+    this.boostGradient.addColorStop(1, '#ffea00');
+  }
+
+  _drawSpeedo(speed, boosting, driftCharge) {
     const g = this.speedCtx, W = this.speedCanvas.width, cx = W / 2, cy = W / 2, r = W * 0.4;
     g.clearRect(0, 0, W, W);
-    const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
     g.lineCap = 'round';
     g.lineWidth = 26; g.strokeStyle = 'rgba(0,0,0,0.45)';
-    g.beginPath(); g.arc(cx, cy, r, a0, a1); g.stroke();
-    const f = Math.min(1, Math.abs(speed) / maxShown);
-    const grd = g.createLinearGradient(0, W, W, 0);
-    if (boosting) { grd.addColorStop(0, '#ff9100'); grd.addColorStop(1, '#ffea00'); }
-    else { grd.addColorStop(0, '#40c4ff'); grd.addColorStop(0.7, '#69f0ae'); grd.addColorStop(1, '#eeff41'); }
-    g.strokeStyle = grd; g.lineWidth = 18;
-    if (f > 0.005) { g.beginPath(); g.arc(cx, cy, r, a0, a0 + (a1 - a0) * f); g.stroke(); }
-    // ticks
+    g.stroke(this.speedTrack);
+    const f = Math.min(1, Math.abs(speed) / 60);
+    g.strokeStyle = boosting ? this.boostGradient : this.speedGradient;
+    g.lineWidth = 18;
+    if (f > 0.005) { g.beginPath(); g.arc(cx, cy, r, SPEEDO_START, SPEEDO_START + SPEEDO_SWEEP * f); g.stroke(); }
     g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 4;
-    for (let i = 0; i <= 10; i++) {
-      const a = a0 + (a1 - a0) * i / 10;
-      const r1 = r - 26, r2 = r - (i % 5 === 0 ? 44 : 36);
-      g.beginPath(); g.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); g.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2); g.stroke();
+    g.stroke(this.speedTicks);
+    // The charging track follows the same sweep and centre as the speed gauge.
+    if (driftCharge !== null) {
+      const thresholds = this.player?.driftChargeThresholds ?? DRIFT_THRESHOLDS;
+      const outer = W * 0.466;
+      const gap = 0.115;
+      const sweep = SPEEDO_SWEEP - gap * (thresholds.length - 1);
+      const max = thresholds.at(-1);
+      g.lineWidth = 10;
+      for (const [i, threshold] of thresholds.entries()) {
+        const lower = thresholds[i - 1] ?? 0;
+        const start = SPEEDO_START + (lower / max) * sweep + gap * i;
+        const span = ((threshold - lower) / max) * sweep;
+        g.strokeStyle = '#111a31a8';
+        g.beginPath(); g.arc(cx, cy, outer, start, start + span); g.stroke();
+        const fill = Math.min(driftCharge, threshold) - lower;
+        if (fill > 0) {
+          g.strokeStyle = DRIFT_ARC_COLORS[i];
+          g.beginPath(); g.arc(cx, cy, outer, start, start + (fill / max) * sweep); g.stroke();
+        }
+      }
+    }
+  }
+
+  _drawItemSlot(view, item, count, spinning) {
+    const key = `${item ?? ''}:${count}:${spinning}`;
+    if (view.key === key) return;
+    view.key = key;
+    if (item) view.image.src = itemIcon(item);
+    view.image.alt = item && !spinning ? t(item) ?? '' : '';
+    view.image.style.visibility = item ? 'visible' : 'hidden';
+    view.count.textContent = item && !spinning && count > 1 ? '×' + count : '';
+    view.slot.classList.toggle('spinning', spinning);
+    view.slot.classList.toggle('filled', !!item && !spinning);
+  }
+
+  _updateItems(dt, player, itemSystem) {
+    const roulette = itemSystem?.rouletteState?.(player);
+    const spinningSlot = roulette?.spinning ? roulette.slot ?? 0 : -1;
+    let rollingItem = null;
+    if (spinningSlot !== -1) {
+      this._rouletteTimer -= dt;
+      if (this._rouletteTimer <= 0) {
+        this._rouletteTimer = 0.07;
+        this._rouletteIdx = (this._rouletteIdx + 1) % ITEMS.length;
+      }
+      rollingItem = ITEMS.includes(roulette.displayItem) ? roulette.displayItem : ITEMS[this._rouletteIdx];
+    }
+    this._drawItemSlot(this.itemSlots[0], spinningSlot === 0 ? rollingItem : player.item, player.itemCount ?? 0, spinningSlot === 0);
+    this._drawItemSlot(this.itemSlots[1], spinningSlot === 1 ? rollingItem : player.reserveItem, player.reserveItemCount ?? 0, spinningSlot === 1);
+    const trailing = !!player.trailingItem;
+    if (trailing !== this._last.trailingItem) {
+      this._last.trailingItem = trailing;
+      this.itemSlots[0].slot.classList.toggle('trailing', trailing);
+    }
+    const hint = player.item && spinningSlot !== 0 ? (player.itemUseBlocked ? 0.42 : 1) : 0;
+    if (hint !== this._last.itemHint) {
+      this._last.itemHint = hint;
+      this.itemHint.style.opacity = hint;
+      this.itemWrap.classList.toggle('blocked', hint === 0.42);
     }
   }
 
   // ------------------------------------------------------------------ per-frame
-  update(dt, { player, karts, race, itemSystem, time = 0 } = {}) {
+  update(dt, { player, karts, race, itemSystem, time = 0, paused = false } = {}) {
     if (!this.active || !player) return;
     const L = this._last;
 
@@ -462,7 +631,7 @@ export class HUD {
     if (L.splits !== lt.length) {
       L.splits = lt.length;
       const best = lt.length ? Math.min(...lt) : 0;
-      this.splitsEl.innerHTML = lt.map((t, i) => `<div class="split${t === best && lt.length > 1 ? ' best' : ''}"><span>L${i + 1}</span>${formatTime(t)}</div>`).join('');
+      this.splitsEl.innerHTML = lt.map((time, i) => `<div class="split${time === best && lt.length > 1 ? ' best' : ''}"><span>${t('splitLap', { n: i + 1 })}</span>${formatTime(time)}</div>`).join('');
     }
 
     // place
@@ -475,55 +644,29 @@ export class HUD {
       restartAnim(this.placeEl, 'bump');
     }
 
-    // item slot
-    let spinning = false, display = null;
-    if (itemSystem && typeof itemSystem.rouletteState === 'function') {
-      try { const rs = itemSystem.rouletteState(player); if (rs) { spinning = !!rs.spinning; display = rs.displayItem || null; } } catch (e) { /* ignore */ }
-    }
-    let key;
-    if (spinning) {
-      this._rouletteTimer -= dt;
-      if (this._rouletteTimer <= 0) { this._rouletteTimer = 0.07; this._rouletteIdx = (this._rouletteIdx + 1) % ITEMS.length; }
-      const shown = display && ITEMS.includes(display) ? display : ITEMS[this._rouletteIdx];
-      key = 'spin:' + shown;
-      if (key !== this._lastItemKey) this.itemImg.src = itemIcon(shown);
-    } else if (player.item) {
-      const count = player.itemCount || 1;
-      key = 'item:' + player.item + ':' + count;
-      if (key !== this._lastItemKey) {
-        this.itemImg.src = itemIcon(player.item);
-        this.itemCount.textContent = count > 1 ? '×' + count : '';
-      }
-    } else {
-      key = 'none';
-    }
-    if (key !== this._lastItemKey) {
-      this._lastItemKey = key;
-      const has = key !== 'none';
-      this.itemImg.style.visibility = has ? 'visible' : 'hidden';
-      this.itemSlot.classList.toggle('spinning', spinning);
-      this.itemSlot.classList.toggle('filled', has && !spinning);
-      if (!player.item || spinning) this.itemCount.textContent = '';
-      this.itemHint.style.opacity = has && !spinning ? 1 : 0;
-    }
+    this._updateItems(dt, player, itemSystem);
 
     // speedometer (km/h-ish: units/s * 3.6)
     const sp = Math.abs(player.speed || 0);
     const boosting = player.boostTimer > 0 || player.starTimer > 0;
-    this._drawSpeedo(sp, boosting);
+    const charge = this.driftMeter.hidden || paused ? null : this._updateDriftCharge(player.driftCharge);
+    if (L.gaugeSpeed !== sp || L.boost !== boosting || L.gaugeCharge !== charge) {
+      this._drawSpeedo(sp, boosting, charge);
+      L.gaugeSpeed = sp;
+      L.gaugeCharge = charge;
+    }
+    const correcting = !!player.steeringAssist && !paused;
+    if (L.correcting !== correcting) {
+      L.correcting = correcting;
+      this.steeringLamp.classList.toggle('correcting', correcting);
+    }
     const kmh = Math.round(sp * 3.6);
     if (L.kmh !== kmh) { L.kmh = kmh; this.speedText.textContent = kmh; }
     if (L.boost !== boosting) { L.boost = boosting; this.speedo.classList.toggle('boost', boosting); }
-    const dl = player.drifting ? (player.driftLevel || 0) : -1;
-    if (L.dl !== dl) {
-      L.dl = dl;
-      this.driftPill.className = 'drift-pill' + (dl >= 0 ? ' show lvl' + dl : '');
-      this.driftPill.textContent = dl >= 3 ? 'ULTRA' : dl === 2 ? 'SUPER' : dl === 1 ? 'MINI' : 'DRIFT';
-    }
 
     // standings
     const standings = (race && race.standings) || karts || [];
-    const sk = standings.map((k) => k.index).join(',');
+    const sk = JSON.stringify(standings.map((k) => [k.index, k.onlineName]));
     if (sk !== this._standKey) {
       this._standKey = sk;
       for (let i = 0; i < this.standRows.length; i++) {
@@ -532,7 +675,7 @@ export class HUD {
         row.row.style.display = '';
         row.pos.textContent = i + 1;
         row.chip.style.background = k.character ? hex(k.character.color) : '#888';
-        row.name.textContent = k.character ? k.character.name : '?';
+        row.name.textContent = k.onlineName ?? k.character?.name ?? '?';
         row.row.classList.toggle('me', k === player);
       }
     }
@@ -548,23 +691,23 @@ export class HUD {
       const col = r.character ? hex(r.character.color) : '#888';
       const pc = PLACE_COLORS[r.place - 1] || '#fff';
       return `<div class="res-row${r.isPlayer ? ' me' : ''}" style="--d:${0.25 + i * 0.07}s">
-        <div class="res-place" style="color:${pc}">${r.place}<small>${ordinal(r.place)}</small></div>
-        <div class="res-portrait" style="--kc:${col}">${img ? `<img src="${img}" alt="">` : `<span>${(r.name || '?')[0]}</span>`}</div>
-        <div class="res-name">${r.name}${r.isPlayer ? ' <em>YOU</em>' : ''}</div>
-        <div class="res-best">${r.bestLap ? 'BEST ' + formatTime(r.bestLap) : ''}</div>
+        <div class="res-place" style="color:${pc}">${resultRank(r.place)}</div>
+        <div class="res-portrait" style="--kc:${col}">${img ? `<img src="${img}" alt="">` : `<span>${escapeHtml((r.name || '?')[0])}</span>`}</div>
+        <div class="res-name">${escapeHtml(r.name)}${r.isPlayer ? ` <em>${t('you')}</em>` : ''}</div>
+        <div class="res-best">${r.bestLap ? t('best', { time: formatTime(r.bestLap) }) : ''}</div>
         <div class="res-time">${r.estimated ? '~' : ''}${formatTime(r.time)}</div>
       </div>`;
     }).join('');
     const me = results.find((r) => r.isPlayer);
-    const title = me ? (me.place === 1 ? 'VICTORY!' : me.place <= 3 ? 'PODIUM FINISH!' : 'RACE COMPLETE') : 'RESULTS';
+    const title = t(me ? (me.place === 1 ? 'victory' : me.place <= 3 ? 'podium' : 'complete') : 'results');
     R.innerHTML = `
       <div class="res-panel">
         <div class="res-title">${title}</div>
-        <div class="res-sub">${laps || ''} LAP RACE · FINAL STANDINGS</div>
-        <div class="res-table">${rows}</div>
+        <div class="res-sub">${laps ? t('finalStandings', { n: laps }) : t('results')}</div>
+        <div class="res-table"><div class="res-rows">${rows}</div></div>
         <div class="res-buttons">
-          <button class="btn primary" data-act="restart">RACE AGAIN</button>
-          <button class="btn" data-act="menu">MAIN MENU</button>
+          <button class="btn primary" data-act="restart">${t('raceAgain')}</button>
+          <button class="btn" data-act="menu">${t('mainMenu')}</button>
         </div>
       </div>`;
     R.classList.remove('hidden');
@@ -578,9 +721,8 @@ export class HUD {
       bus.emit('ui:confirm');
       if (a === 'restart') onRestart && onRestart(); else onMenu && onMenu();
     };
-    btns.forEach((b, i) => {
+    btns.forEach(b => {
       b.addEventListener('click', () => act(b.dataset.act));
-      b.addEventListener('mouseenter', () => { if (sel !== i) { sel = i; focus(); bus.emit('ui:move'); } });
     });
     this._resKey = (e) => {
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD'].includes(e.code)) {

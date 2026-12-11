@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Three in a row</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#f1f4e9;color:#20392d;font:16px system-ui,sans-serif}
+main{width:min(90vw,380px);padding:12px}h1{font-size:clamp(22px,5vh,36px);margin:0}p{margin:12px 0;min-height:1.5em}
+#board{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}button{background:white;color:inherit;border:1px solid #889a8e;border-radius:10px;font:inherit;cursor:pointer;touch-action:manipulation;padding:8px 12px}
+#board button{height:min(16vh,88px);font-size:38px}button:disabled{color:inherit;cursor:default}#online{background:#cde4a5}button:focus-visible{outline:3px solid #2358ab}
+</style>
+</head>
+<body>
+<main>
+<h1>Three in a row</h1>
+<p id="status" role="status">Get three marks in a row to win.</p>
+<div id="board" aria-label="Game board"></div>
+<button id="local">Play on this device</button>
+<button id="online" hidden>Create invite</button>
+</main>
+<script type="module" src="./game.js"></script>
+</body>
+</html>

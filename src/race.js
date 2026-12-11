@@ -2,8 +2,11 @@
 import * as THREE from 'three';
 import { bus } from './events.js';
 import { RACE } from './config.js';
+import { RACE_RULES } from './race-rules.js';
 
 const _fwd = new THREE.Vector3();
+const goAt = RACE_RULES.countdownMs / 1000;
+const countdownMarks = [goAt - 3, goAt - 2, goAt - 1, goAt];
 
 export class RaceManager {
   /**
@@ -95,8 +98,7 @@ export class RaceManager {
     if (this.phase === 'countdown') {
       this.countdownTime += dt;
       // lead-in 0.5 s, then 3, 2, 1 at 1 s intervals, then GO
-      const marks = [0.5, 1.5, 2.5, 3.5];
-      while (this._cdIndex < marks.length && this.countdownTime >= marks[this._cdIndex]) {
+      while (this._cdIndex < countdownMarks.length && this.countdownTime >= countdownMarks[this._cdIndex]) {
         const i = this._cdIndex++;
         if (i < 3) { this.countdownValue = 3 - i; this._emit('race:countdown', { n: 3 - i }); }
         else {
@@ -117,13 +119,38 @@ export class RaceManager {
     for (const k of this.karts) this._updateLaps(k);
     this._updateProgress();
     this._sortPlaces();
-    if (this.player && !this.player.finished && this.phase === 'racing') this._updateWrongWay(dt);
-    else if (this.wrongWay) this._setWrongWay(false);
+    this._updateRaceFeedback(dt);
 
     if (this.endTimer >= 0) {
       this.endTimer -= dt;
       if (this.endTimer < 0 && !this.ended) this._end();
     }
+  }
+
+  // The room owns lap and finish state. The same race feedback consumes its transitions.
+  presentOnlineRace(racer, dt) {
+    const previous = this._onlineRacer;
+    this._onlineRacer = racer;
+    this.playerFinished = this.player.finished;
+    if (previous && racer !== previous) {
+      if (racer.lap > previous.lap) this._emitLap(this.player, (racer.lapStarted - previous.lapStarted) / 1000);
+      if (racer.finish !== null && previous.finish === null) this._emitFinish(this.player);
+    }
+    this._updateRaceFeedback(dt);
+  }
+
+  _updateRaceFeedback(dt) {
+    if (this.player && !this.player.finished && this.phase === 'racing') this._updateWrongWay(dt);
+    else if (this.wrongWay) this._setWrongWay(false);
+  }
+
+  _emitLap(kart, lapTime) {
+    this._emit('race:lap', { kart, lap: kart.lap, lapTime });
+    if (kart === this.player && kart.lap === this.laps && this.laps > 1) this._emit('race:finalLap', {});
+  }
+
+  _emitFinish(kart) {
+    this._emit('race:finish', { kart, place: kart.place, time: kart.finishTime });
   }
 
   _updateLaps(k) {
@@ -143,8 +170,7 @@ export class RaceManager {
           k._lapStart = this.raceTime;
           if (k._lapCount > this.laps) { this._finish(k); return; }
           k.lap = k._lapCount;
-          this._emit('race:lap', { kart: k, lap: k.lap, lapTime });
-          if (k === this.player && k.lap === this.laps && this.laps > 1) this._emit('race:finalLap', {});
+          this._emitLap(k, lapTime);
         }
       }
     } else if (d > 0.5) {
@@ -165,8 +191,7 @@ export class RaceManager {
     this._finishCount++;
     k._finishOrder = this._finishCount;
     this._sortPlaces();
-    const place = k.place;
-    this._emit('race:finish', { kart: k, place, time: k.finishTime });
+    this._emitFinish(k);
     if (k === this.player) {
       this.playerFinished = true;
       this.endTimer = 3.8;
@@ -254,7 +279,7 @@ export class RaceManager {
       place: i + 1,
       kart: r.kart,
       character: r.kart.character,
-      name: r.kart.character ? r.kart.character.name : `Racer ${i + 1}`,
+      name: r.kart.character?.name ?? `Racer ${i + 1}`,
       isPlayer: !!r.kart.isPlayer,
       time: r.time,
       estimated: r.estimated,

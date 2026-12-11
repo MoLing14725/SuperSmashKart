@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>材质试车间 · SuperSmashKart</title>
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&display=swap">
+  <link rel="stylesheet" href="src/material-preview.css">
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="checkers" aria-hidden="true"></span>SuperSmashKart</div>
+    <a class="game-link" href="./">打开游戏 <span aria-hidden="true">↗</span></a>
+  </header>
+  <main class="lab">
+    <div class="intro">
+      <h1>材质试车间</h1>
+      <p>拖动分割线，在同一机位对比原版和试用材质。</p>
+    </div>
+    <div class="layout">
+      <section class="comparison" aria-label="赛道画面对比">
+        <div class="viewbar" role="group" aria-label="预览机位">
+          <button type="button" data-view="road" aria-pressed="true" disabled>发车直道</button>
+          <button type="button" data-view="lagoon" aria-pressed="false" disabled>泻湖大桥</button>
+          <button type="button" data-view="kart" aria-pressed="false" disabled>车辆特写</button>
+          <button type="button" data-view="boost" aria-pressed="false" disabled>加速带</button>
+        </div>
+        <div class="stage" id="stage" aria-busy="true">
+          <canvas id="baseline" aria-hidden="true"></canvas>
+          <canvas id="candidate" aria-hidden="true"></canvas>
+          <span class="stamp stamp-original">原版</span>
+          <span class="stamp stamp-trial">试用方案</span>
+          <div class="divider" aria-hidden="true"><span>‹ ›</span></div>
+          <input id="split" type="range" min="0" max="100" value="50" aria-label="对比分割线" disabled>
+          <p id="stage-status" role="status">正在渲染赛道…</p>
+        </div>
+      </section>
+      <aside class="settings" aria-labelledby="settings-heading">
+        <h2 id="settings-heading">试用效果</h2>
+        <label class="option">
+          <span class="sample sample-road" aria-hidden="true"></span>
+          <span class="option-text"><strong>细颗粒沥青</strong><small>法线与粗糙度贴图</small></span>
+          <input id="asphalt" class="switch" type="checkbox" disabled>
+        </label>
+        <label class="option">
+          <span class="sample sample-water" aria-hidden="true"></span>
+          <span class="option-text"><strong>卡通水纹</strong><small>浅色波纹与岸边泡沫</small></span>
+          <input id="water" class="switch" type="checkbox" disabled>
+        </label>
+        <label class="option">
+          <span class="sample sample-ground" aria-hidden="true"></span>
+          <span class="option-text"><strong>手绘地表</strong><small>草地与沙岸笔触</small></span>
+          <input id="ground" class="switch" type="checkbox" disabled>
+        </label>
+        <label class="option">
+          <span class="sample sample-paint" aria-hidden="true"></span>
+          <span class="option-text"><strong>亮面车漆</strong><small>晴空反射与清漆高光</small></span>
+          <input id="paint" class="switch" type="checkbox" disabled>
+        </label>
+        <label class="option">
+          <span class="sample sample-sunset" aria-hidden="true"></span>
+          <span class="option-text"><strong>金色夕照</strong><small>暖色天空与低角度阳光</small></span>
+          <input id="sunset" class="switch" type="checkbox" disabled>
+        </label>
+        <label class="option">
+          <span class="sample sample-boost" aria-hidden="true"></span>
+          <span class="option-text"><strong>强化加速光效</strong><small>更亮的箭头与脉动光晕</small></span>
+          <input id="boost" class="switch" type="checkbox" disabled>
+        </label>
+        <div class="actions">
+          <button class="apply" id="apply" type="button" disabled>应用到游戏 <span aria-hidden="true">→</span></button>
+          <button class="reset" id="reset" type="button" disabled>预览原版</button>
+        </div>
+        <p class="status" id="save-status" role="status">试用选项应用后才会保存。</p>
+      </aside>
+    </div>
+    <footer>材质来源 <a href="https://polyhaven.com/a/asphalt_track">Poly Haven · CC0</a><span aria-hidden="true">/</span><a href="https://opengameart.org/content/4-hand-painted-ground-textures">Drummyfish · CC0</a><span aria-hidden="true">/</span><a href="https://github.com/cortiz2894/stylized-components">Cortiz · MIT</a></footer>
+  </main>
+  <script type="module">
+    import('./src/material-preview.js').then(({ start }) => start()).catch((error) => {
+      console.error(error);
+      document.getElementById('stage').setAttribute('aria-busy', 'false');
+      document.getElementById('stage-status').textContent = '预览加载失败。请检查网络和浏览器的 WebGL2 支持后刷新。';
+    });
+  </script>
+</body>
+</html>

@@ -2,9 +2,13 @@
 // vegetation, grandstands + crowd, waving flags, lighthouse, boats.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { waterCellPattern } from './water-cell-pattern.js';
 
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
+const DAY_SKY = { top: 0x4292c9, horizon: 0xb1d6e5, bottom: 0x9ccbdc, sun: 0xffefd0 };
+const DAY_HEMI = { sky: 0xdeebf2, ground: 0xbfb6a6, intensity: 1.34 };
+const DAY_SUN = { color: 0xfff4db, intensity: 2.32 };
 
 function hash(ix, iz) {
   let h = Math.imul(ix | 0, 374761393) ^ Math.imul(iz | 0, 668265263);
@@ -46,18 +50,53 @@ function paint(geo, color) {
 }
 const stripUV = (g) => { g.deleteAttribute('uv'); return g; };
 
+function terrainTiles(geometry, segments, material) {
+  const tileSize = 70, stride = segments + 1;
+  const indices = geometry.index.array;
+  const positions = geometry.attributes.position;
+  const vertex = new THREE.Vector3();
+  const tiles = [];
+  // Retain the original grid's normals and UVs across tile edges.
+  for (let row = 0; row < segments; row += tileSize) {
+    const endRow = Math.min(row + tileSize, segments);
+    for (let col = 0; col < segments; col += tileSize) {
+      const endCol = Math.min(col + tileSize, segments);
+      const rowIndices = (endCol - col) * 6;
+      const tileIndices = new Uint32Array((endRow - row) * rowIndices);
+      for (let y = row; y < endRow; y++) {
+        const start = (y * segments + col) * 6;
+        tileIndices.set(indices.subarray(start, start + rowIndices), (y - row) * rowIndices);
+      }
+      const bounds = new THREE.Box3();
+      for (let y = row; y <= endRow; y++) {
+        for (let x = col; x <= endCol; x++) bounds.expandByPoint(vertex.fromBufferAttribute(positions, y * stride + x));
+      }
+      const tile = new THREE.BufferGeometry();
+      for (const [name, attribute] of Object.entries(geometry.attributes)) tile.setAttribute(name, attribute);
+      tile.setIndex(new THREE.BufferAttribute(tileIndices, 1));
+      tile.boundingBox = bounds;
+      tile.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+      const mesh = new THREE.Mesh(tile, material);
+      mesh.receiveShadow = true;
+      mesh.name = 'terrain';
+      tiles.push(mesh);
+    }
+  }
+  return tiles;
+}
+
 export function createEnvironment(scene, renderer, root, L) {
   const disposables = [];
   const keep = (x) => { disposables.push(x); return x; };
   const uniforms = { uTime: { value: 0 } };
   const WATER = L.waterLevel;
 
-  const SUN_DIR = new THREE.Vector3(0.32, 0.78, -0.54).normalize();
+  const SUN_DIR = new THREE.Vector3(0.48, 0.82, -0.31).normalize();
   const COL = {
-    top: new THREE.Color(0x2f7fe0),
-    horizon: new THREE.Color(0xcfe8fb),
-    bottom: new THREE.Color(0x9cc9ea),
-    sun: new THREE.Color(0xfff2cf),
+    top: new THREE.Color(DAY_SKY.top),
+    horizon: new THREE.Color(DAY_SKY.horizon),
+    bottom: new THREE.Color(DAY_SKY.bottom),
+    sun: new THREE.Color(DAY_SKY.sun),
   };
 
   // island centre
@@ -82,10 +121,11 @@ export function createEnvironment(scene, renderer, root, L) {
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
-        float y = d.y;
-        vec3 col = y > 0.0 ? mix(uHorizon, uTop, pow(smoothstep(0.0, 0.55, y), 0.75)) : mix(uHorizon, uBottom, smoothstep(0.0, -0.15, y));
+        float skyGradient = 1.0 - exp(-max(d.y, 0.0) * 6.0);
+        vec3 col = mix(uHorizon, uTop, skyGradient);
+        col = mix(col, uBottom, smoothstep(0.0, 0.22, -d.y));
         float sd = max(dot(d, uSunDir), 0.0);
-        col += uSunColor * (smoothstep(0.9993, 0.9996, sd) * 4.0 + pow(sd, 60.0) * 0.45 + pow(sd, 6.0) * 0.12);
+        col += uSunColor * (smoothstep(0.9993, 0.9996, sd) * 3.2 + pow(sd, 70.0) * 0.38);
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -108,7 +148,7 @@ export function createEnvironment(scene, renderer, root, L) {
       const pmrem = new THREE.PMREMGenerator(renderer);
       const envScene = new THREE.Scene();
       envScene.add(makeSky());
-      const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x5d9a44 }));
+      const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x748b58 }));
       ground.position.y = -20; envScene.add(ground);
       envRT = pmrem.fromScene(envScene, 0.02, 0.1, 2000);
       ground.geometry.dispose(); ground.material.dispose();
@@ -118,13 +158,14 @@ export function createEnvironment(scene, renderer, root, L) {
     }
   } catch (e) { envRT = null; }
   scene.background = COL.horizon.clone();
-  scene.fog = new THREE.Fog(COL.horizon.clone(), 380, 1550);
+  scene.fog = new THREE.Fog(COL.horizon.clone(), 200, 1240);
 
   // ------------------------------------------------------------------ lights
-  const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x7aa05a, 1.25);
+  const hemi = new THREE.HemisphereLight(DAY_HEMI.sky, DAY_HEMI.ground, DAY_HEMI.intensity);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff0d8, 2.8);
+  const sun = new THREE.DirectionalLight(DAY_SUN.color, DAY_SUN.intensity);
   sun.castShadow = true;
+  sun.shadow.intensity = 0.84;
   sun.shadow.mapSize.set(2048, 2048);
   const SH = 75;
   Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH, near: 1, far: 600 });
@@ -175,10 +216,11 @@ export function createEnvironment(scene, renderer, root, L) {
   }
 
   const T_SIZE = 1900, T_SEG = 280;
-  const tGeo = keep(new THREE.PlaneGeometry(T_SIZE, T_SIZE, T_SEG, T_SEG).rotateX(-Math.PI / 2));
+  const tGeo = new THREE.PlaneGeometry(T_SIZE, T_SIZE, T_SEG, T_SEG).rotateX(-Math.PI / 2);
   tGeo.translate(cx, 0, cz);
   const tPos = tGeo.attributes.position;
   const tCol = new Float32Array(tPos.count * 3);
+  const sandMask = new Float32Array(tPos.count);
   const near = new Float32Array(tPos.count);
   const res = T_SEG + 1;
   const depthData = new Uint8Array(res * res * 4);
@@ -191,8 +233,8 @@ export function createEnvironment(scene, renderer, root, L) {
   tGeo.computeVertexNormals();
   {
     const c = new THREE.Color();
-    const sandWet = new THREE.Color(0xcdb277), sand = new THREE.Color(0xf1dca0);
-    const g1 = new THREE.Color(0x58ad37), g2 = new THREE.Color(0x8fd352), g3 = new THREE.Color(0x3f8a2e);
+    const sandWet = new THREE.Color(0xb9aa7e), sand = new THREE.Color(0xe8d5a5);
+    const g1 = new THREE.Color(0x72954f), g2 = new THREE.Color(0xa1b869), g3 = new THREE.Color(0x537d54);
     const rock = new THREE.Color(0x9c9588), under = new THREE.Color(0x8fae8f);
     const nrm = tGeo.attributes.normal;
     for (let k = 0; k < tPos.count; k++) {
@@ -204,6 +246,7 @@ export function createEnvironment(scene, renderer, root, L) {
       const slope = 1 - nrm.getY(k);
       c.lerp(rock, smoothstep(0.22, 0.4, slope));
       const beach = (1 - smoothstep(WATER + 1.6, WATER + 3.2, y)) * (1 - smoothstep(0.02, 0.2, near[k]));
+      sandMask[k] = beach;
       c.lerp(sand, beach);
       c.lerp(sandWet, (1 - smoothstep(WATER - 0.5, WATER + 0.6, y)) * (1 - near[k]));
       c.lerp(under, smoothstep(WATER - 1, WATER - 8, y) * 0.5);
@@ -221,13 +264,14 @@ export function createEnvironment(scene, renderer, root, L) {
     }
   }
   tGeo.setAttribute('color', new THREE.BufferAttribute(tCol, 3));
+  tGeo.setAttribute('sandMask', new THREE.BufferAttribute(sandMask, 1));
   const detail = (() => {
     const c = document.createElement('canvas'); c.width = c.height = 256;
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#e8e8e8'; ctx.fillRect(0, 0, 256, 256);
     const rnd = mulberry(7);
     for (let i = 0; i < 7000; i++) {
-      ctx.fillStyle = ['#d2d2d2', '#f6f6f6', '#dcdcdc', '#c4c4c4'][(rnd() * 4) | 0];
+      ctx.fillStyle = ['#e0e0e0', '#f0f0f0', '#e3e3e3', '#dbdbdb'][(rnd() * 4) | 0];
       ctx.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2, 1 + rnd() * 2.5);
     }
     const t = new THREE.CanvasTexture(c);
@@ -236,9 +280,38 @@ export function createEnvironment(scene, renderer, root, L) {
     return keep(t);
   })();
   const terrainMat = keep(new THREE.MeshLambertMaterial({ vertexColors: true, map: detail }));
-  const terrain = new THREE.Mesh(tGeo, terrainMat);
-  terrain.receiveShadow = true; terrain.name = 'terrain';
-  root.add(terrain);
+  const terrain = terrainTiles(tGeo, T_SEG, terrainMat);
+  for (const tile of terrain) keep(tile.geometry);
+  root.add(...terrain);
+
+  let paintedTerrain;
+  function setPaintedGround(textures) {
+    if (!textures) {
+      for (const tile of terrain) tile.material = terrainMat;
+      return;
+    }
+    if (!paintedTerrain) {
+      paintedTerrain = keep(terrainMat.clone());
+      paintedTerrain.name = 'handpaintedGround';
+      paintedTerrain.onBeforeCompile = (shader) => {
+        shader.uniforms.paintedGrass = { value: textures.grass };
+        shader.uniforms.paintedSand = { value: textures.sand };
+        shader.vertexShader = `attribute float sandMask; varying vec3 artworkUV;\n${shader.vertexShader}`
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nartworkUV = vec3(position.xz / 9.0, sandMask);');
+        shader.fragmentShader = `uniform sampler2D paintedGrass, paintedSand; varying vec3 artworkUV;\n${shader.fragmentShader}`
+          .replace('#include <map_fragment>', /* glsl */`
+            #include <map_fragment>
+            vec3 grassArt = texture2D(paintedGrass, artworkUV.xy).rgb;
+            vec3 sandArt = texture2D(paintedSand, artworkUV.xy * 0.75).rgb;
+            float grassTone = dot(grassArt, vec3(0.2126, 0.7152, 0.0722));
+            vec3 grassGrade = vec3(clamp(0.67 + grassTone * 1.48, 0.70, 1.19));
+            vec3 sandGrade = clamp(sandArt * 0.84 + 0.57, 0.62, 1.33);
+            diffuseColor.rgb *= mix(grassGrade, sandGrade, artworkUV.z);
+          `);
+      };
+    }
+    for (const tile of terrain) tile.material = paintedTerrain;
+  }
 
   // ------------------------------------------------------------------ water
   const depthTex = keep(new THREE.DataTexture(depthData, res, res, THREE.RGBAFormat));
@@ -247,10 +320,11 @@ export function createEnvironment(scene, renderer, root, L) {
   const waterMat = keep(new THREE.ShaderMaterial({
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
       uTime: { value: 0 },
+      uStylized: { value: false },
       uSunDir: { value: SUN_DIR.clone() },
-      uDeep: { value: new THREE.Color(0x0f6fb3) },
-      uShallow: { value: new THREE.Color(0x3fd6d0) },
-      uSky: { value: new THREE.Color(0xc4e6ff) },
+      uDeep: { value: new THREE.Color(0x2677a7) },
+      uShallow: { value: new THREE.Color(0x62c7ba) },
+      uSky: { value: new THREE.Color(0x8bc4e4) },
       uFoam: { value: new THREE.Color(0xffffff) },
       uDepth: { value: null },
       uBounds: { value: new THREE.Vector3(cx - T_SIZE / 2, cz - T_SIZE / 2, T_SIZE) },
@@ -268,11 +342,13 @@ export function createEnvironment(scene, renderer, root, L) {
     fragmentShader: /* glsl */`
       uniform float uTime; uniform vec3 uSunDir; uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uSky; uniform vec3 uFoam;
       uniform sampler2D uDepth; uniform vec3 uBounds;
+      uniform bool uStylized;
       varying vec3 vWorld;
       #include <fog_pars_fragment>
       float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+      ${waterCellPattern}
       vec2 waveGrad(vec2 p, float t) {
         vec2 g = vec2(0.0);
         vec2 d1 = normalize(vec2(0.7, 0.4)), d2 = normalize(vec2(-0.3, 0.9)), d3 = normalize(vec2(0.9, -0.5)), d4 = normalize(vec2(-0.8, -0.3));
@@ -296,13 +372,26 @@ export function createEnvironment(scene, renderer, root, L) {
         float depth = 1.0;
         if (duv.x > 0.0 && duv.x < 1.0 && duv.y > 0.0 && duv.y < 1.0) depth = texture2D(uDepth, duv).r;
         vec3 col = mix(uShallow, uDeep, smoothstep(0.02, 0.55, depth));
-        col = mix(col, uSky, clamp(fres * 0.75, 0.0, 0.75));
+        col = mix(col, uSky, fres * 0.62);
         vec3 H = normalize(uSunDir + V);
-        float spec = pow(max(dot(n, H), 0.0), 260.0) * 3.0;
-        float sparkle = step(0.985, vn(p * 1.7 + uTime * 0.8)) * pow(max(dot(n, H), 0.0), 20.0) * 1.5;
-        float foamBand = smoothstep(0.1, 0.0, depth);
-        float foamWave = 0.55 + 0.45 * sin(depth * 70.0 - uTime * 2.2 + vn(p * 0.25) * 6.0);
-        float foam = clamp(foamBand * foamWave + smoothstep(0.03, 0.0, depth), 0.0, 1.0) * step(0.001, depth + 0.001);
+        float glint = max(dot(n, H), 0.0);
+        float spec = pow(glint, 130.0) * 1.6 + pow(glint, 26.0) * 0.14;
+        float sparkle = smoothstep(0.92, 1.0, vn(p * 0.82 + uTime * 0.4)) * pow(glint, 18.0) * 0.65;
+        float foamBand = 1.0 - smoothstep(0.025, 0.16, depth);
+        float foamWave = 0.5 + 0.5 * sin(depth * 85.0 - uTime * 2.2 + vn(p * 0.22) * 6.0);
+        float foam = max(1.0 - smoothstep(0.008, 0.035, depth), foamBand * smoothstep(0.45, 0.95, foamWave));
+        if (uStylized) {
+          float distanceFade = 1.0 - smoothstep(170.0, 430.0, length(cameraPosition - vWorld));
+          if (distanceFade > 0.0) {
+            vec2 uv = p * vec2(0.23, 0.30) + g * 0.75 + uTime * vec2(0.08, -0.04);
+            float edge = waterCellEdge(uv, uTime * 0.62);
+            float crease = smoothstep(0.025, 0.062, edge) * distanceFade;
+            vec3 waveColor = mix(uShallow, uSky, smoothstep(0.05, 0.72, depth));
+            col = mix(col, waveColor, crease * 0.60);
+            foam = max(foam, crease * (1.0 - smoothstep(0.04, 0.24, depth)) * 0.42);
+            spec *= 0.48;
+          }
+        }
         col = mix(col, uFoam, foam * 0.9);
         col += (spec + sparkle) * vec3(1.0, 0.96, 0.85);
         float alpha = mix(0.62, 0.96, smoothstep(0.0, 0.35, depth));
@@ -322,49 +411,65 @@ export function createEnvironment(scene, renderer, root, L) {
   water.renderOrder = 1;
   root.add(water);
 
-  // ------------------------------------------------------------------ mountains (distant, own haze)
+  let warmLighting = false;
+  function setSunset(enabled) {
+    if (warmLighting === enabled) return;
+    warmLighting = enabled;
+    COL.top.setHex(enabled ? 0x7776b5 : DAY_SKY.top);
+    COL.horizon.setHex(enabled ? 0xffba86 : DAY_SKY.horizon);
+    COL.bottom.setHex(enabled ? 0xe5a096 : DAY_SKY.bottom);
+    COL.sun.setHex(enabled ? 0xffbb70 : DAY_SKY.sun);
+    SUN_DIR.set(...(enabled ? [-0.57, 0.25, -0.71] : [0.48, 0.82, -0.31])).normalize();
+    scene.fog.color.copy(COL.horizon);
+    scene.background.copy(COL.horizon);
+    sun.color.setHex(enabled ? 0xffbd78 : DAY_SUN.color);
+    sun.intensity = enabled ? 2.85 : DAY_SUN.intensity;
+    hemi.color.setHex(enabled ? 0xd5c8fa : DAY_HEMI.sky);
+    hemi.groundColor.setHex(enabled ? 0xc29b74 : DAY_HEMI.ground);
+    hemi.intensity = enabled ? 1.38 : DAY_HEMI.intensity;
+    waterMat.uniforms.uSunDir.value.copy(SUN_DIR);
+    waterMat.uniforms.uSky.value.setHex(enabled ? 0xba9ec9 : 0x8bc4e4);
+    setShadowFocus(sun.target.position);
+  }
+
+  // ------------------------------------------------------------------ distant island ridges with baked atmospheric color
   {
     const rnd = mulberry(99);
     const geos = [];
     const haze = COL.horizon.clone();
-    const grass = new THREE.Color(0x4f8f45), rockC = new THREE.Color(0x8b8f9c), snow = new THREE.Color(0xf6f9ff);
+    const foothill = new THREE.Color(0x438b68), ridge = new THREE.Color(0x8bb9ab);
     const count = 22;
     for (let m = 0; m < count; m++) {
       const ang = (m / count) * Math.PI * 2 + rnd() * 0.2;
       const dist = 1080 + rnd() * 380;
-      const rad = 140 + rnd() * 170, hgt = 170 + rnd() * 260;
-      const g = new THREE.ConeGeometry(rad, hgt, 11, 6).toNonIndexed();
+      const rad = 155 + rnd() * 180, hgt = 95 + rnd() * 180;
+      const g = new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2);
       const pos = g.attributes.position;
       const seed = rnd() * 100;
       const colors = new Float32Array(pos.count * 3);
       const c = new THREE.Color();
       for (let k = 0; k < pos.count; k++) {
-        let x = pos.getX(k), y = pos.getY(k), z = pos.getZ(k);
-        const hr = (y + hgt / 2) / hgt;
-        const a = Math.atan2(z, x);
-        const nn = fbm(Math.cos(a) * 2 + seed, Math.sin(a) * 2 + hr * 3, 3);
-        const s = 1 + (nn - 0.5) * 0.7 * (1 - hr);
-        x *= s; z *= s; y += (nn - 0.5) * hgt * 0.12 * (1 - hr) * hr * 4;
-        pos.setXYZ(k, x, y, z);
-      }
-      // colours by height of each triangle (flat)
-      for (let k = 0; k < pos.count; k += 3) {
-        const yy = (pos.getY(k) + pos.getY(k + 1) + pos.getY(k + 2)) / 3;
-        const hr = (yy + hgt / 2) / hgt + (rnd() - 0.5) * 0.08;
-        c.copy(hr < 0.45 ? grass : hr < 0.74 ? rockC : snow);
-        if (hr >= 0.45 && hr < 0.74) c.lerp(grass, (0.74 - hr) * 1.2);
-        c.lerp(haze, 0.3 + 0.15 * (dist - 1080) / 380);
-        for (let j = 0; j < 3; j++) { colors[(k + j) * 3] = c.r; colors[(k + j) * 3 + 1] = c.g; colors[(k + j) * 3 + 2] = c.b; }
+        const x = pos.getX(k), y = pos.getY(k), z = pos.getZ(k);
+        const variation = fbm(x * 2.4 + seed, z * 2.4 + y * 2.4, 3) - 0.5;
+        const width = rad * (1 + variation * 0.42 - y * 0.31);
+        pos.setXYZ(k, x * width + y * y * rad * 0.25, y * hgt * (0.92 + variation * 0.35), z * width);
+        c.copy(foothill).lerp(ridge, smoothstep(0.27, 0.96, y + variation * 0.58));
+        c.lerp(haze, 0.28 + 0.27 * (dist - 1080) / 380);
+        c.toArray(colors, k * 3);
       }
       g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       g.deleteAttribute('uv');
       g.computeVertexNormals();
-      g.translate(cx + Math.cos(ang) * dist, hgt / 2 - 25, cz + Math.sin(ang) * dist);
+      g.rotateY(ang);
+      g.translate(cx + Math.cos(ang) * dist, WATER - 18, cz + Math.sin(ang) * dist);
       geos.push(g);
     }
     const mg = keep(mergeGeometries(geos));
     geos.forEach((g) => g.dispose());
-    const mm = new THREE.Mesh(mg, keep(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, fog: false })));
+    const ridgeMat = keep(new THREE.MeshLambertMaterial({
+      vertexColors: true, emissive: haze, emissiveIntensity: 0.18, fog: false,
+    }));
+    const mm = new THREE.Mesh(mg, ridgeMat);
     mm.name = 'mountains';
     root.add(mm);
   }
@@ -378,14 +483,14 @@ export function createEnvironment(scene, renderer, root, L) {
     const parts = [];
     for (let k = 0; k < 7; k++) {
       const s = 7 + rnd() * 7;
-      const g = new THREE.IcosahedronGeometry(s, 1);
-      g.scale(1, 0.72, 1);
+      const g = new THREE.IcosahedronGeometry(s, 2);
+      g.scale(1.12, 0.68, 1);
       g.translate((k - 3) * 7 + rnd() * 4, (3 - Math.abs(k - 3)) * 2.5 + rnd() * 3, rnd() * 10 - 5);
       parts.push(stripUV(g));
     }
     const cg = keep(mergeGeometries(parts));
     parts.forEach((g) => g.dispose());
-    const cm = keep(new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x9aa8bb, flatShading: true, fog: false }));
+    const cm = keep(new THREE.MeshLambertMaterial({ color: 0xf2f9ff, emissive: 0xaec9e9, emissiveIntensity: 0.66, fog: false }));
     const COUNT = 34;
     const im = new THREE.InstancedMesh(cg, cm, COUNT);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
@@ -440,7 +545,7 @@ export function createEnvironment(scene, renderer, root, L) {
     ];
     const standGeos = [];
     const crowd = [];
-    const seatCols = [0x1e6fe8, 0xf7f7f7, 0xe8322f, 0xffd21f];
+    const seatCols = [0x9e564c, 0xded9cb, 0x527287, 0xb99d6a];
     const SEG_LEN = 10;
     for (const def of defs) {
       const i0 = ((nSteps(def.from) % L.N) + L.N) % L.N, i1 = ((nSteps(def.to) % L.N) + L.N) % L.N;
@@ -481,7 +586,7 @@ export function createEnvironment(scene, renderer, root, L) {
         const roofY = 1 + def.tiers * 0.85 + 4.2;
         standGeos.push(place(paint(stripUV(new THREE.BoxGeometry(SEG_LEN + 0.05, roofY + 3, 0.6)), 0xcfcac0), 0, (roofY - 3) / 2, backZ));
         // roof (sloped canopy) + pillars
-        const roof = paint(stripUV(new THREE.BoxGeometry(SEG_LEN + 0.1, 0.4, def.tiers * 1.6 + 3)), (k / segSamples | 0) % 2 ? 0xe8322f : 0xffffff);
+        const roof = paint(stripUV(new THREE.BoxGeometry(SEG_LEN + 0.1, 0.4, def.tiers * 1.6 + 3)), (k / segSamples | 0) % 2 ? 0xb65d51 : 0xeae4d8);
         roof.rotateX(-0.08);
         standGeos.push(place(roof, 0, roofY, backZ - (def.tiers * 1.6 + 3) / 2 + 0.3));
         standGeos.push(place(paint(stripUV(new THREE.CylinderGeometry(0.18, 0.18, roofY - 1, 6)), 0x9aa0a8), -SEG_LEN / 2 + 0.3, (roofY - 1) / 2 + 1, 0.5));
@@ -506,7 +611,7 @@ export function createEnvironment(scene, renderer, root, L) {
     const headMat = keep(withTime(new THREE.MeshLambertMaterial(), bounce));
     const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, crowd.length);
     const heads = new THREE.InstancedMesh(headGeo, headMat, crowd.length);
-    const shirt = [0xe53935, 0x43a047, 0x1e88e5, 0xfdd835, 0x8e24aa, 0xff7043, 0x00acc1, 0xf06292, 0xffffff];
+    const shirt = [0xbb5b50, 0x648862, 0x4d7f9d, 0xd0aa5f, 0x977aa6, 0xcb8a66, 0x599493, 0xc1899a, 0xe9e3d8];
     const skin = [0xffd2a6, 0xf1c08b, 0xc68a5a, 0x8d5a3b, 0xffe0bd];
     const m4 = new THREE.Matrix4(), c = new THREE.Color();
     crowd.forEach((cr, k) => {
@@ -570,19 +675,29 @@ export function createEnvironment(scene, renderer, root, L) {
   // ------------------------------------------------------------------ vegetation & rocks
   const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3(), tmpP = new THREE.Vector3();
   const upAxis = new THREE.Vector3(0, 1, 0);
-  function instanced(geo, material, list, { cast = true, colors = null } = {}) {
-    const im = new THREE.InstancedMesh(geo, material, Math.max(1, list.length));
-    list.forEach((it, k) => {
-      tmpQ.setFromAxisAngle(upAxis, it.r);
-      if (it.tilt) tmpQ.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(it.tilt, 0, it.tilt2 || 0)));
-      tmpS.set(it.s * (it.sx || 1), it.s * (it.sy || 1), it.s * (it.sz || 1));
-      im.setMatrixAt(k, tmpM.compose(tmpP.set(it.x, it.y, it.z), tmpQ, tmpS));
-      if (colors) im.setColorAt(k, colors(it, k));
+  function instanced(geo, material, list, { cast = true, colors = null, tiled = false } = {}) {
+    const tileWidth = 360;
+    const batches = new Map();
+    list.forEach((it, i) => {
+      const tile = tiled ? `${Math.floor((it.x - cx) / tileWidth)},${Math.floor((it.z - cz) / tileWidth)}` : '';
+      if (!batches.has(tile)) batches.set(tile, []);
+      batches.get(tile).push(i);
     });
-    im.count = list.length;
-    im.castShadow = cast; im.receiveShadow = true;
-    root.add(im);
-    return im;
+    // Each tile has independent bounds for the race camera and the sun's shadow camera.
+    for (const batch of batches.values()) {
+      const im = new THREE.InstancedMesh(geo, material, batch.length);
+      batch.forEach((i, k) => {
+        const it = list[i];
+        tmpQ.setFromAxisAngle(upAxis, it.r);
+        if (it.tilt) tmpQ.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(it.tilt, 0, it.tilt2 || 0)));
+        tmpS.set(it.s * (it.sx || 1), it.s * (it.sy || 1), it.s * (it.sz || 1));
+        im.setMatrixAt(k, tmpM.compose(tmpP.set(it.x, it.y, it.z), tmpQ, tmpS));
+        if (colors) im.setColorAt(k, colors(it, i));
+      });
+      im.castShadow = cast; im.receiveShadow = true;
+      im.computeBoundingSphere();
+      root.add(im);
+    }
   }
   {
     const rnd = mulberry(2024);
@@ -652,30 +767,29 @@ export function createEnvironment(scene, renderer, root, L) {
     // round tree
     const trunkGeo = keep(stripUV(new THREE.CylinderGeometry(0.32, 0.5, 3.4, 6).translate(0, 1.7, 0)));
     const canopyParts = [
-      stripUV(new THREE.IcosahedronGeometry(2.6, 0).translate(0, 4.6, 0)),
-      stripUV(new THREE.IcosahedronGeometry(1.9, 0).translate(1.3, 4.0, 0.6)),
-      stripUV(new THREE.IcosahedronGeometry(1.7, 0).translate(-1.1, 4.2, -0.8)),
-      stripUV(new THREE.IcosahedronGeometry(1.5, 0).translate(0.2, 6.1, 0.2)),
+      stripUV(new THREE.IcosahedronGeometry(2.6, 1).translate(0, 4.6, 0)),
+      stripUV(new THREE.IcosahedronGeometry(1.9, 1).translate(1.3, 4.0, 0.6)),
+      stripUV(new THREE.IcosahedronGeometry(1.7, 1).translate(-1.1, 4.2, -0.8)),
+      stripUV(new THREE.IcosahedronGeometry(1.5, 1).translate(0.2, 6.1, 0.2)),
     ];
     const canopyGeo = keep(mergeGeometries(canopyParts)); canopyParts.forEach((g) => g.dispose());
     const trunkMat = flat({ color: 0x8a5a36 });
-    const leafMat = flat({ color: 0xffffff });
-    const greens = [0x5cb338, 0x76c442, 0x4a9e31, 0x8fd14f, 0x6bbf3d, 0xa5d65a];
+    const roundedLeafMat = keep(new THREE.MeshLambertMaterial());
+    const greens = [0x739653, 0x8ba55b, 0x5b8755, 0x9eb362, 0x769c59, 0xa7b76a];
     const c = new THREE.Color();
-    const allTrees = [...round];
-    instanced(trunkGeo, trunkMat, allTrees);
-    instanced(canopyGeo, leafMat, round, { colors: (it) => c.setHex(greens[(it.hue * greens.length) | 0]) });
+    instanced(trunkGeo, trunkMat, round);
+    instanced(canopyGeo, roundedLeafMat, round, { tiled: true, colors: (it) => c.setHex(greens[(it.hue * greens.length) | 0]) });
     // pines
     const pineTrunk = keep(stripUV(new THREE.CylinderGeometry(0.25, 0.4, 2.2, 5).translate(0, 1.1, 0)));
     const pineParts = [
-      stripUV(new THREE.ConeGeometry(2.8, 3.6, 7).translate(0, 3.4, 0)),
-      stripUV(new THREE.ConeGeometry(2.2, 3.2, 7).translate(0, 5.2, 0)),
-      stripUV(new THREE.ConeGeometry(1.5, 2.8, 7).translate(0, 6.9, 0)),
+      stripUV(new THREE.ConeGeometry(2.8, 3.6, 12).translate(0, 3.4, 0)),
+      stripUV(new THREE.ConeGeometry(2.2, 3.2, 12).translate(0, 5.2, 0)),
+      stripUV(new THREE.ConeGeometry(1.5, 2.8, 12).translate(0, 6.9, 0)),
     ];
     const pineGeo = keep(mergeGeometries(pineParts)); pineParts.forEach((g) => g.dispose());
-    const pineGreens = [0x2f7d3a, 0x3a8f44, 0x286e34, 0x44a04c];
+    const pineGreens = [0x3f754f, 0x52845a, 0x416d4d, 0x568b60];
     instanced(pineTrunk, trunkMat, pines);
-    instanced(pineGeo, leafMat, pines, { colors: (it, k) => c.setHex(pineGreens[k % pineGreens.length]) });
+    instanced(pineGeo, roundedLeafMat, pines, { tiled: true, colors: (it, k) => c.setHex(pineGreens[k % pineGreens.length]) });
     // palms: curved trunk + drooping fronds
     const palmTrunkParts = [];
     for (let k = 0; k < 6; k++) {
@@ -687,21 +801,21 @@ export function createEnvironment(scene, renderer, root, L) {
     const topX = 25 * 0.035, topY = 0.65 + 5 * 1.25 + 0.6;
     const frondParts = [];
     for (let k = 0; k < 8; k++) {
-      const f = stripUV(new THREE.BoxGeometry(3.8, 0.08, 0.9, 4, 1, 1));
+      const f = stripUV(new THREE.BoxGeometry(3.8, 0.08, 0.9, 7, 1, 1));
       const p = f.attributes.position;
       for (let v = 0; v < p.count; v++) { const xx = p.getX(v) + 1.9; p.setX(v, xx); p.setY(v, p.getY(v) - 0.09 * xx * xx); p.setZ(v, p.getZ(v) * (1 - xx / 4.5)); }
+      f.computeVertexNormals();
       f.rotateY((k / 8) * Math.PI * 2 + (k % 2) * 0.2);
       f.translate(topX, topY, 0);
       frondParts.push(f.toNonIndexed()); f.dispose();
     }
     frondParts.push(stripUV(new THREE.IcosahedronGeometry(0.45, 0).translate(topX, topY - 0.3, 0)));
     const frondGeo = keep(mergeGeometries(frondParts)); frondParts.forEach((g) => g.dispose());
-    frondGeo.computeVertexNormals();
     instanced(palmTrunkGeo, flat({ color: 0xa8804f }), palms);
-    instanced(frondGeo, keep(new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })), palms, { colors: (it, k) => c.setHex([0x3fa34d, 0x52b35a, 0x359447][k % 3]) });
+    instanced(frondGeo, keep(new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })), palms, { tiled: true, colors: (it, k) => c.setHex([0x3fa34d, 0x52b35a, 0x359447][k % 3]) });
     // bushes
-    const bushGeo = keep(stripUV(new THREE.IcosahedronGeometry(1.3, 0)));
-    instanced(bushGeo, leafMat, bushes, { colors: (it, k) => c.setHex(greens[(k * 7) % greens.length]).multiplyScalar(0.85) });
+    const bushGeo = keep(stripUV(new THREE.IcosahedronGeometry(1.3, 1)));
+    instanced(bushGeo, roundedLeafMat, bushes, { colors: (it, k) => c.setHex(greens[(k * 7) % greens.length]).multiplyScalar(0.85) });
     // rocks
     const rockGeo = keep(stripUV(new THREE.DodecahedronGeometry(1, 0)));
     instanced(rockGeo, flat({ color: 0xffffff }), rocks, { colors: (it, k) => c.setHex([0x9a968d, 0xb3aea3, 0x85817a, 0xa7a197][k % 4]) });
@@ -769,6 +883,9 @@ export function createEnvironment(scene, renderer, root, L) {
     hemiLight: hemi,
     heightAt,
     setShadowFocus,
+    setStylizedWater(enabled) { waterMat.uniforms.uStylized.value = enabled; },
+    setPaintedGround,
+    setSunset,
     update(dt, time) {
       uniforms.uTime.value = time;
       waterMat.uniforms.uTime.value = time;

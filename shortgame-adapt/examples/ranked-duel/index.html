@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ranked Duel</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #151821; color: #f3f5fa }
+  * { box-sizing: border-box }
+  body { margin: 0; padding: 20px; }
+  main { margin: auto; max-width: 560px; display: grid; gap: 16px; }
+  h1, h2, p { margin: 0; }
+  h2 { font-size: 1.1rem; }
+  section { display: grid; gap: 12px; background: #202633; padding: 16px; border-radius: 12px; }
+  button { font: inherit; color: inherit; background: #313c53; border: 1px solid #7b8aaa; border-radius: 8px; padding: 8px 12px; }
+  button:disabled { opacity: .55; }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+</style>
+<script src="game.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>Ranked Duel</h1>
+  <section aria-labelledby="duel-title">
+    <h2 id="duel-title">Duel</h2>
+    <p id="status" role="status">Opening ShortGame…</p>
+    <p id="health" hidden></p>
+    <div class="actions">
+      <button id="rank" type="button" disabled>Play ranked</button>
+      <button id="cancel" type="button" hidden>Cancel queue</button>
+    </div>
+    <div class="actions" id="hand"></div>
+  </section>
+  <section aria-labelledby="deck-title">
+    <h2 id="deck-title">Deck and shop</h2>
+    <p id="inventory"></p>
+    <div class="actions"><button id="buy" type="button" disabled>Buy Ward — 100 coins</button></div>
+    <p id="shop-status" role="status"></p>
+  </section>
+  <section aria-labelledby="season-title">
+    <h2 id="season-title">Season S1</h2>
+    <p id="rank-position">Play a ranked duel to earn points.</p>
+    <ol id="board" hidden></ol>
+  </section>
+</main>
+</body>
+</html>

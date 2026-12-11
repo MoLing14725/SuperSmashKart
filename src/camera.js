@@ -19,12 +19,12 @@ export class ChaseCamera {
     this.target = null;
 
     // tuning
-    this.baseFov = 70;
+    this.baseFov = 64;
     this.maxFov = 84;
-    this.distance = 6.5;
-    this.height = 2.6;
-    this.lookAhead = 3.0;
-    this.lookHeight = 0.55;
+    this.distance = 6.0;
+    this.height = 2.45;
+    this.lookAhead = 4.2;
+    this.lookHeight = 0.68;
 
     // state
     this.yaw = 0;

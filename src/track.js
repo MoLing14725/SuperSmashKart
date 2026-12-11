@@ -2,13 +2,15 @@
 // createTrack(scene, renderer) -> Track
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GAME_TITLE } from './config.js';
+import { t } from './i18n.js';
 import { bus } from './events.js';
 import * as TX from './track-textures.js';
 import { createEnvironment } from './environment.js';
+import { RACE_RULES, RAMP_LAYOUT, RAMP_SAMPLES, kartWallReach, rampSampleCount } from './race-rules.js';
 
-const TRACK_NAME = 'Palm Cove Circuit';
 const SCALE = 1.15;
-const N = 2000;                 // centerline samples
+const N = RAMP_SAMPLES;           // centerline samples
 const HALF_W = 12;              // road half width (roadWidth = 24)
 const GRID_CELL = 40;
 
@@ -65,8 +67,10 @@ function smoothCircular(arr, radius, passes = 1) {
   return src;
 }
 
-export function createTrack(scene, renderer) {
+export function createTrack(scene, renderer, reversed = false) {
   const root = new THREE.Group();
+  const alongCourse = reversed ? -1 : 1;
+  const toTrackT = position => (((position * alongCourse) % 1) + 1) % 1;
   root.name = 'track';
   scene.add(root);
   const disposables = [];
@@ -253,11 +257,8 @@ export function createTrack(scene, renderer) {
   }
 
   // Jump ramps
-  const RAMP_LEN = Math.max(4, Math.round(9 / ds));
-  const ramps = [];
-  const addRamp = (sIdx, hw = 10, h = 1.7) => ramps.push({ s0: ((sIdx % N) + N) % N, len: RAMP_LEN, hw, h });
-  addRamp(nearestToCP(14.35));                // downhill after the bridge
-  addRamp(nearestToCP(4.65), 9, 1.5);         // top of the big sweeper
+  const rampLength = rampSampleCount(ds);
+  const ramps = RAMP_LAYOUT.map(([t, hw, h]) => ({ s0: Math.round(t * N), len: rampLength, hw, h }));
 
   // Item box rows
   const itemBoxPositions = [];
@@ -273,9 +274,9 @@ export function createTrack(scene, renderer) {
 
   function getSurfaceInfo(pos, hintT) {
     if (!pos || !isFinite(pos.x) || !isFinite(pos.z)) {
-      return { height: 0, normal: new THREE.Vector3(0, 1, 0), surface: 'road', t: 0, lateral: 0, onRoad: true };
+      return { height: 0, baseHeight: 0, normal: new THREE.Vector3(0, 1, 0), surface: 'road', t: 0, lateral: 0, onRoad: true };
     }
-    const pr = project(pos.x, pos.z, hintT);
+    const pr = project(pos.x, pos.z, Number.isFinite(hintT) ? toTrackT(hintT) : hintT);
     const { a, b, f } = pr;
     const lat = pr.lat;
     const t = (pr.s / N) % 1;
@@ -290,8 +291,9 @@ export function createTrack(scene, renderer) {
         const r = ramps[k];
         const d = wrapDelta(pr.s, r.s0);
         if (d <= r.len && Math.abs(lat) <= r.hw) {
-          const slope = r.h / (r.len * ds);
-          height += slope * d * ds;
+          const rise = r.h / (r.len * ds);
+          const slope = rise * alongCourse;
+          height += rise * (reversed ? r.len - d : d) * ds;
           surface = 'jump';
           normal.set(normal.x - Tx * slope, normal.y - Ty * slope, normal.z - Tz * slope).normalize();
           break;
@@ -304,26 +306,28 @@ export function createTrack(scene, renderer) {
         }
       }
     }
-    return { height, normal, surface, t, lateral: lat, onRoad };
+    return { height, baseHeight: pr.y, normal, surface, t: reversed ? toTrackT(t) : t, lateral: lat * alongCourse, onRoad };
   }
 
-  function resolveWall(pos, radius = 1.3) {
+  function resolveWall(pos, radius = RACE_RULES.kartRadius, heading) {
     if (!pos || !isFinite(pos.x) || !isFinite(pos.z)) return null;
     const pr = project(pos.x, pos.z);
     const wr = lerpArr(wallR, pr.a, pr.b, pr.f), wl = lerpArr(wallL, pr.a, pr.b, pr.f);
-    if (pr.lat + radius > wr) {
-      return { normal: new THREE.Vector3(-pr.rx, 0, -pr.rz), depth: pr.lat + radius - wr };
+    const reach = Number.isFinite(heading)
+      ? kartWallReach(Math.sin(heading) * pr.rx + Math.cos(heading) * pr.rz) * radius / RACE_RULES.kartRadius : radius;
+    if (pr.lat + reach > wr) {
+      return { normal: new THREE.Vector3(-pr.rx, 0, -pr.rz), depth: pr.lat + reach - wr };
     }
-    if (-pr.lat + radius > wl) {
-      return { normal: new THREE.Vector3(pr.rx, 0, pr.rz), depth: -pr.lat + radius - wl };
+    if (-pr.lat + reach > wl) {
+      return { normal: new THREE.Vector3(pr.rx, 0, pr.rz), depth: -pr.lat + reach - wl };
     }
     return null;
   }
 
-  const getPointAt = (t) => curve.getPointAt((((t % 1) + 1) % 1));
-  const getTangentAt = (t) => curve.getTangentAt((((t % 1) + 1) % 1)).normalize();
+  const getPointAt = (t) => curve.getPointAt(toTrackT(t));
+  const getTangentAt = (t) => curve.getTangentAt(toTrackT(t)).normalize().multiplyScalar(alongCourse);
   function getRacingLine(t) {
-    const s = (((t % 1) + 1) % 1) * N;
+    const s = toTrackT(t) * N;
     const a = Math.floor(s) % N, b = (a + 1) % N, f = s - Math.floor(s);
     const off = race[a] + (race[b] - race[a]) * f;
     const x = lerpArr(px, a, b, f), y = lerpArr(py, a, b, f), z = lerpArr(pz, a, b, f);
@@ -335,15 +339,15 @@ export function createTrack(scene, renderer) {
   // Start grid: staggered 2-wide, pole (index 0) nearest the line.
   const startPositions = [];
   for (let k = 0; k < 8; k++) {
-    const back = 8 + k * 5.2;
-    const s = idxAtDist(length - back);
+    const back = 8 + (reversed ? Math.floor(k / 2) : k) * 5.2;
+    const s = idxAtDist(reversed ? back : length - back);
     const a = Math.floor(s) % N, b = (a + 1) % N, f = s - Math.floor(s);
-    const lat = k % 2 === 0 ? -4.5 : 4.5;
+    const lat = (k % 2 === 0 ? -4.5 : 4.5) * alongCourse;
     const x = lerpArr(px, a, b, f) + lerpArr(rx, a, b, f) * lat;
     const z = lerpArr(pz, a, b, f) + lerpArr(rz, a, b, f) * lat;
     startPositions.push({
       position: new THREE.Vector3(x, lerpArr(py, a, b, f), z),
-      heading: Math.atan2(lerpArr(tx, a, b, f), lerpArr(tz, a, b, f)),
+      heading: Math.atan2(lerpArr(tx, a, b, f) * alongCourse, lerpArr(tz, a, b, f) * alongCourse),
     });
   }
 
@@ -419,14 +423,23 @@ export function createTrack(scene, renderer) {
     return mesh;
   };
   const mat = (m) => { disposables.push(m); if (m.map) disposables.push(m.map); return m; };
+  const mattePaint = (opts) => {
+    const material = mat(new THREE.MeshStandardMaterial(opts));
+    material.onBeforeCompile = (shader) => {
+      // Keep ordinary paint in display range before the HDR bloom pass samples it.
+      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>',
+        'outgoingLight = min(outgoingLight, vec3(1.0));\n#include <opaque_fragment>');
+    };
+    return material;
+  };
 
   // ------------------------------------------------------------------ road surface
   const asphaltTex = TX.makeAsphaltTexture();
-  const roadMat = mat(new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.88, metalness: 0.0 }));
+  const roadMat = mattePaint({ map: asphaltTex, roughness: 0.88, metalness: 0.0 });
   addMesh(extrude(0, N, () => [[-HALF_W, 0], [0, 0], [HALF_W, 0]], { across: [0, 0.5, 1], alongScale: 22, step: 1 }), roadMat, { name: 'road' });
 
   // Curbs through corners (raised red/white rumble strips)
-  const curbMat = mat(new THREE.MeshStandardMaterial({ map: TX.makeCurbTexture(), roughness: 0.6 }));
+  const curbMat = mattePaint({ map: TX.makeCurbTexture(), roughness: 0.6 });
   const curbMask = new Uint8Array(N);
   for (let i = 0; i < N; i++) if (Math.abs(kS[i]) > 1 / 240 && bridge[i] < 0.2) {
     for (let k = -30; k <= 30; k++) curbMask[(i + k + N) % N] = 1;
@@ -443,6 +456,7 @@ export function createTrack(scene, renderer) {
   // Offroad bands (grass) + bridge deck edge (concrete)
   const grassMat = mat(new THREE.MeshStandardMaterial({ map: TX.makeGrassTexture(), roughness: 1 }));
   grassMat.map.repeat.set(1, 1);
+  const originalGrass = grassMat.map;
   const concreteMat = mat(new THREE.MeshStandardMaterial({ map: TX.makeConcreteTexture(), roughness: 0.9 }));
   const bandGeos = [], deckGeos = [];
   for (const [a, b] of runs((i) => bridge[i] < 0.5, 5)) {
@@ -483,22 +497,42 @@ export function createTrack(scene, renderer) {
   const WALL_H = 1.25, WALL_T = 0.7, TEX_LEN = 9.6;
   const vMap = (y) => (y + 0.05) / (WALL_H + 0.05);
   const wallFaces = [], wallTops = [], railFaces = [];
+  const sectionStarts = [0, nearestToCP(2.15), nearestToCP(10.35), nearestToCP(14.7), nearestToCP(21.65)];
+  const sectionRows = [0, 1, 2, 3, 0];
+  const sectionCuts = [...sectionStarts, ...sectionStarts.map((i) => i + N)];
+  function addBarrierFace(kind, a, b, profile, across, alongSign = 1) {
+    const opts = { across, alongScale: TEX_LEN, alongSign, swap: true };
+    if (kind === 'rail') {
+      railFaces.push(extrude(a, b, profile, opts));
+      return;
+    }
+    // Duplicate the UV seam at each palette boundary, keeping the same triangles and one wall draw.
+    const cuts = [a, ...sectionCuts.filter((i) => i > a && i < b), b];
+    for (let j = 1; j < cuts.length; j++) {
+      const start = cuts[j - 1];
+      const index = (start % N + N) % N;
+      let section = sectionStarts.length - 1;
+      while (index < sectionStarts[section]) section--;
+      const row = TX.BARRIER_ROWS - 1 - sectionRows[section];
+      const uv = across.map((v) => (row + 0.075 + clamp(v, 0, 1) * 0.85) / TX.BARRIER_ROWS);
+      wallFaces.push(extrude(start, cuts[j], profile, { ...opts, across: uv }));
+    }
+  }
   for (const side of [1, -1]) {
     const typ = side > 0 ? typeR : typeL;
     const W = side > 0 ? wallR : wallL;
     for (const kind of ['wall', 'rail']) {
-      const faces = kind === 'wall' ? wallFaces : railFaces;
       const bottom = kind === 'rail' ? -2.4 : -1.5;
       const h = kind === 'rail' ? 1.1 : WALL_H;
       for (const [a, b] of runs((i) => typ[i] === kind, 4)) {
         if (side > 0) {
-          faces.push(extrude(a, b, (i) => [[W[i], bottom], [W[i], h]], { across: [vMap(bottom), vMap(h)], alongScale: TEX_LEN, alongSign: -1, swap: true }));
+          addBarrierFace(kind, a, b, (i) => [[W[i], bottom], [W[i], h]], [vMap(bottom), vMap(h)], -1);
           wallTops.push(extrude(a, b, (i) => [[W[i], h], [W[i] + WALL_T, h]], { across: [0, 1], alongScale: TEX_LEN }));
-          faces.push(extrude(a, b, (i) => [[W[i] + WALL_T, h], [W[i] + WALL_T, bottom]], { across: [vMap(h), vMap(bottom)], alongScale: TEX_LEN, swap: true }));
+          addBarrierFace(kind, a, b, (i) => [[W[i] + WALL_T, h], [W[i] + WALL_T, bottom]], [vMap(h), vMap(bottom)]);
         } else {
-          faces.push(extrude(a, b, (i) => [[-W[i] - WALL_T, bottom], [-W[i] - WALL_T, h]], { across: [vMap(bottom), vMap(h)], alongScale: TEX_LEN, alongSign: -1, swap: true }));
+          addBarrierFace(kind, a, b, (i) => [[-W[i] - WALL_T, bottom], [-W[i] - WALL_T, h]], [vMap(bottom), vMap(h)], -1);
           wallTops.push(extrude(a, b, (i) => [[-W[i] - WALL_T, h], [-W[i], h]], { across: [0, 1], alongScale: TEX_LEN }));
-          faces.push(extrude(a, b, (i) => [[-W[i], h], [-W[i], bottom]], { across: [vMap(h), vMap(bottom)], alongScale: TEX_LEN, swap: true }));
+          addBarrierFace(kind, a, b, (i) => [[-W[i], h], [-W[i], bottom]], [vMap(h), vMap(bottom)]);
         }
       }
     }
@@ -531,7 +565,7 @@ export function createTrack(scene, renderer) {
         }
       }
     }
-    const colors = [new THREE.Color(0xe8322f), new THREE.Color(0xf7f7f7), new THREE.Color(0x1e6fe8), new THREE.Color(0xf7f7f7)];
+    const colors = [new THREE.Color(0xb65a4e), new THREE.Color(0xede9df), new THREE.Color(0x4a778e), new THREE.Color(0xede9df)];
     const dark = new THREE.Color(0x2a2c31);
     const im = new THREE.InstancedMesh(tireGeo, tireMat, places.length * 3);
     const m4 = new THREE.Matrix4();
@@ -584,21 +618,41 @@ export function createTrack(scene, renderer) {
     map: boostTex, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   }));
   boostMat.color.setScalar(1.25);
+  let boostGlowing = false;
+  let boostHalo;
   {
-    const geos = boostPads.map((p) => extrude(p.s0, p.s0 + p.len, () => [[p.lat - p.hw, 0.04], [p.lat + p.hw, 0.04]], { across: [0, 1], alongScale: p.len * ds / 2 }));
+    const geos = boostPads.map((p) => extrude(p.s0, p.s0 + p.len, () => [[p.lat - p.hw, 0.04], [p.lat + p.hw, 0.04]], { across: [0, 1], alongScale: p.len * ds / 2, alongSign: alongCourse }));
     addMesh(mergeGeometries(geos), boostMat, { name: 'boostPads' });
     geos.forEach((g) => g.dispose());
   }
+  function setBoostGlow(enabled) {
+    if (boostGlowing === enabled) return;
+    boostGlowing = enabled;
+    if (enabled && !boostHalo) {
+      const haloMaterial = mat(new THREE.MeshBasicMaterial({
+        map: TX.makeBoostHaloTexture(), color: new THREE.Color(2.0, 0.77, 0.12),
+        transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+      }));
+      const geos = boostPads.map((p) => extrude(p.s0 - 6, p.s0 + p.len + 6,
+        () => [[p.lat - p.hw - 4.5, 0.08], [p.lat + p.hw + 4.5, 0.08]],
+        { across: [0, 1], alongScale: (p.len + 12) * ds }));
+      boostHalo = addMesh(mergeGeometries(geos), haloMaterial, { name: 'boostGlow', receive: false });
+      boostHalo.renderOrder = 2;
+      geos.forEach((g) => g.dispose());
+    }
+    if (boostHalo) boostHalo.visible = enabled;
+    boostMat.color.setScalar(enabled ? 2.85 : 1.25);
+  }
   {
-    const rampMat = mat(new THREE.MeshStandardMaterial({ map: TX.makeRampTexture(), roughness: 0.5, side: THREE.DoubleSide }));
+    const rampMat = mattePaint({ map: TX.makeRampTexture(), roughness: 0.5, side: THREE.DoubleSide });
     const sideMat = mat(new THREE.MeshStandardMaterial({ color: 0xffc21a, roughness: 0.6, side: THREE.DoubleSide }));
     const tops = [], sides = [];
     for (const r of ramps) {
-      const hAt = (ii) => r.h * clamp((ii - r.s0) / r.len, 0, 1);
+      const hAt = (ii) => r.h * clamp(reversed ? (r.s0 + r.len - ii) / r.len : (ii - r.s0) / r.len, 0, 1);
       tops.push(extrude(r.s0, r.s0 + r.len, (i, ii) => [[-r.hw, hAt(ii) + 0.03], [r.hw, hAt(ii) + 0.03]], { across: [0, 1], alongScale: r.len * ds }));
       sides.push(extrude(r.s0, r.s0 + r.len, (i, ii) => [[r.hw, hAt(ii) + 0.03], [r.hw, -0.1]], { across: [0, 1] }));
       sides.push(extrude(r.s0, r.s0 + r.len, (i, ii) => [[-r.hw, -0.1], [-r.hw, hAt(ii) + 0.03]], { across: [0, 1] }));
-      const e = (r.s0 + r.len) % N;
+      const e = (r.s0 + (reversed ? 0 : r.len)) % N;
       sides.push(extrude(e, e + 0.001, (i, ii) => ii === e ? [[-r.hw, r.h + 0.03], [r.hw, r.h + 0.03]] : [[-r.hw, -0.1], [r.hw, -0.1]], { across: [0, 1] }));
     }
     addMesh(mergeGeometries(tops), rampMat, { cast: true, name: 'ramps' });
@@ -607,7 +661,7 @@ export function createTrack(scene, renderer) {
   }
 
   // ------------------------------------------------------------------ start line, grid, gantry
-  const decalMat = (opts) => mat(new THREE.MeshStandardMaterial({ roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...opts }));
+  const decalMat = (opts) => mattePaint({ roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...opts });
   {
     const chk = TX.makeCheckerTexture(12, 2);
     const w = Math.max(2, Math.round(1.5 / ds));
@@ -637,9 +691,9 @@ export function createTrack(scene, renderer) {
   {
     const g = new THREE.Group();
     g.position.set(px[0], py[0], pz[0]);
-    g.rotation.y = head[0];
+    g.rotation.y = head[0] + (reversed ? Math.PI : 0);
     // local frame: +Z forward, +X = left (right is -X)
-    const xL = wallL[0] + 2.2, xR = -(wallR[0] + 2.2);
+    const xL = (reversed ? wallR[0] : wallL[0]) + 2.2, xR = -((reversed ? wallL[0] : wallR[0]) + 2.2);
     const pillarMat = mat(new THREE.MeshStandardMaterial({ map: TX.makeStripeTexture('#ffffff', '#e8322f', 10), roughness: 0.5 }));
     pillarMat.map.rotation = Math.PI / 2;
     const pGeo = new THREE.CylinderGeometry(0.9, 1.1, 12, 16);
@@ -649,7 +703,7 @@ export function createTrack(scene, renderer) {
       p.position.set(x, 6, 0); p.castShadow = true; g.add(p);
     }
     const span = xL - xR + 2.5;
-    const bannerTex = TX.makeBannerTexture('TURBO KART RALLY');
+    const bannerTex = TX.makeBannerTexture(GAME_TITLE);
     disposables.push(bannerTex);
     const beamSide = mat(new THREE.MeshStandardMaterial({ color: 0xc81e1e, roughness: 0.5 }));
     const bannerMat = mat(new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.5, emissive: 0x220000 }));
@@ -708,7 +762,7 @@ export function createTrack(scene, renderer) {
 
   // ------------------------------------------------------------------ Track object
   Object.assign(track, {
-    name: TRACK_NAME,
+    name: t(reversed ? 'trackReverse' : 'track'),
     curve,
     length,
     roadWidth: HALF_W * 2,
@@ -721,19 +775,42 @@ export function createTrack(scene, renderer) {
     getTangentAt,
     getRacingLine,
     // extras
-    boostPads: boostPads.map((p) => ({ t: p.s0 / N, lateral: p.lat, length: p.len * ds, halfWidth: p.hw })),
-    jumpRamps: ramps.map((r) => ({ t: r.s0 / N, length: r.len * ds, halfWidth: r.hw, height: r.h })),
+    boostPads: boostPads.map((p) => ({ t: toTrackT((p.s0 + (reversed ? p.len : 0)) / N), lateral: p.lat * alongCourse, length: p.len * ds, halfWidth: p.hw })),
+    jumpRamps: ramps.map((r) => ({ t: toTrackT((r.s0 + (reversed ? r.len : 0)) / N), length: r.len * ds, halfWidth: r.hw, height: r.h })),
     waterLevel: WATER_LEVEL,
     sunLight: env.sunLight,
     getWallOffsets(t) {
-      const s = (((t % 1) + 1) % 1) * N, a = Math.floor(s) % N, b = (a + 1) % N, f = s - Math.floor(s);
-      return { left: lerpArr(wallL, a, b, f), right: lerpArr(wallR, a, b, f) };
+      const s = toTrackT(t) * N, a = Math.floor(s) % N, b = (a + 1) % N, f = s - Math.floor(s);
+      return { left: lerpArr(reversed ? wallR : wallL, a, b, f), right: lerpArr(reversed ? wallL : wallR, a, b, f) };
     },
     setShadowFocus(v) { env.setShadowFocus(v); },
+    setMaterials(options = {}, assets = {}) {
+      const asphaltMaps = options.asphalt ? assets.asphalt : null;
+      const normalMap = asphaltMaps?.normalMap ?? null;
+      if (roadMat.normalMap !== normalMap) {
+        roadMat.normalMap = normalMap;
+        roadMat.roughnessMap = asphaltMaps?.roughnessMap ?? null;
+        roadMat.color.setHex(asphaltMaps ? 0xe5edf7 : 0xffffff);
+        roadMat.normalScale.setScalar(asphaltMaps ? 0.72 : 1);
+        roadMat.roughness = asphaltMaps ? 0.75 : 0.88;
+        roadMat.needsUpdate = true;
+      }
+      const paintedGround = options.ground ? assets.ground : null;
+      const grassMap = paintedGround?.grass ?? originalGrass;
+      if (grassMat.map !== grassMap) {
+        grassMat.map = grassMap;
+        grassMat.needsUpdate = true;
+      }
+      env.setPaintedGround(paintedGround);
+      env.setStylizedWater(options.water === true);
+      env.setSunset(options.sunset === true);
+      setBoostGlow(options.boost === true);
+    },
     update(dt, time) {
       try {
         const tt = typeof time === 'number' ? time : 0;
-        boostTex.offset.y = -((tt * 1.6) % 1);
+        boostTex.offset.y = -alongCourse * ((tt * 1.6) % 1);
+        if (boostGlowing) boostHalo.material.opacity = 0.57 + Math.sin(tt * 6) * 0.14;
         if (lampTimer > 0) { lampTimer -= dt || 0; if (lampTimer <= 0) setLamps(0, 0); }
         env.update(dt || 0, tt);
       } catch (e) { /* never throw in the frame loop */ }

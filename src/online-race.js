@@ -1,0 +1,839 @@
+import { bus } from './events.js';
+import { CHARACTERS, ITEM_TRAIL_DISTANCE, ITEM_TRAIL_HEIGHT, TRAILABLE_ITEMS } from './config.js';
+import { CIRCUITS, DEFAULT_CIRCUIT, ENGINE_CLASSES, MIN_PRIVATE_SEATS, ONLINE_SEATS, PLATFORM_MATCH_LAPS, onlineSettings, platformQueue, rulesLabel } from './online-settings.js';
+import { t } from './i18n.js';
+import { OnlineMotion } from './online-motion.js';
+import { OnlineRoster } from './online-roster.js';
+import { displayRoomCode, platformRoomId, roomCodeFromInput } from './room-code.js';
+import { RACE_RULES, hopHeight } from './race-rules.js';
+
+const HOLD_INTERVAL = 100;
+const CONTROL_EDGE_MAX_AGE = 200;
+const HOP_DURATION = 2 * RACE_RULES.hopVelocity / RACE_RULES.hopGravity;
+const PING_INTERVAL = 1000;
+const PING_TIMEOUT = 4000;
+const MATCH_ROOM_KEY = 'tkr-match-room';
+const LINEUP_FLASH_MS = 950;
+const LINEUP_CLEAR_CLOCK = 2000;
+const NEUTRAL = { f: 0, b: 0, s: 0, d: false, h: false, l: false };
+const mix = (a, b, t) => a + (b - a) * t;
+const wrap = t => ((t % 1) + 1) % 1;
+const timerAt = (value, age) => value > 0 ? Math.max(0, value - age) : 0;
+const itemKind = item => item === true || item === 'mushroom' ? 'mushroom' : TRAILABLE_ITEMS.includes(item) ? item : null;
+const canUseItem = (data, seat) => {
+  const racer = data?.racers?.[seat];
+  return data?.elapsed > 0 && racer?.finish === null && !racer.abandoned && !!racer.item &&
+    !(racer.spin > 0 || racer.respawn > 0 || racer.itemCooldown > 0);
+};
+
+function serviceOrigin(bridge) {
+  try {
+    const url = new URL(bridge?.endpoint);
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) return url.origin;
+  } catch { /* The game can still be played solo. */ }
+  return null;
+}
+
+function trackItemPosition(track, length, distance, lateral) {
+  const t = wrap(distance / length);
+  const point = track.getPointAt(t), tangent = track.getTangentAt(t);
+  const xz = Math.hypot(tangent.x, tangent.z) || 1;
+  point.x -= tangent.z * lateral / xz;
+  point.z += tangent.x * lateral / xz;
+  point.y = track.getSurfaceInfo(point, t).height;
+  return point;
+}
+
+export class OnlineRace {
+  constructor(root, sdk, handlers) {
+    this.sdk = sdk;
+    this.h = handlers;
+    this.bridge = window.TurboKartOnline;
+    this.origin = serviceOrigin(this.bridge);
+    this.platform = this.origin && this.bridge?.token ? null : sdk.rooms;
+    this.matchmaking = false;
+    this.motion = new OnlineMotion();
+    this.lastSent = 0;
+    this.seq = 0;
+    this.pingSequence = Math.floor(Math.random() * 2 ** 32);
+    this.resetPing();
+    this.itemPressedAt = null;
+    this.itemReleasedAt = null;
+    this.driftPressedAt = null;
+    this.buildUI(root);
+    this.platform?.on('state', snapshot => this.receivePlatform(snapshot));
+    this.platform?.on('leave', ({ roomId }) => {
+      if (roomId !== this.roomId || this.pending) return;
+      const racing = !!this.raceId;
+      this.clear();
+      if (racing) this.h.leave(false);
+      else this.h.back?.();
+    });
+  }
+
+  buildUI(root) {
+    const overlay = document.createElement('div');
+    overlay.className = 'online-overlay';
+    overlay.hidden = true;
+    overlay.innerHTML = `<section class="online-panel" role="dialog" aria-modal="true" aria-labelledby="online-title">
+      <header class="online-heading">
+        <h2 id="online-title">${t('online')}</h2>
+        <p class="online-rules"></p>
+      </header>
+      ${this.platform ? `<p class="online-platform-rules">${t('platformLobbyRules')}</p>` : ''}
+      <div class="online-actions">
+        <button class="btn primary" type="button" data-create>${t('create')}</button>
+        <button class="btn" type="button" data-quick>${t('quick')}</button>
+      </div>
+      <div class="online-form">
+        <label class="online-label" for="online-join-code">${t('roomInput')}</label>
+        <input class="online-field" id="online-join-code" name="room" maxlength="400" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button class="btn" type="button" data-join>${t('join')}</button>
+      </div>
+      <ol class="online-roster" aria-label="${t('racerSeats')}" hidden></ol>
+      <div class="online-code" hidden>
+        <label class="online-label" for="online-share-code">${t('shareCode')}</label>
+        <input id="online-share-code" class="online-field" readonly>
+        <button class="btn" type="button" data-copy>${t('copyCode')}</button>
+        <p class="online-copy-status" role="status" hidden></p>
+      </div>
+      <footer class="online-footer">
+        <p class="online-status" role="status" aria-live="polite"></p>
+        ${this.platform && this.sdk.player.login ? `<button class="btn primary" type="button" data-sign-in hidden>${t('platformSignIn')}</button>` : ''}
+        <button class="btn online-back" type="button">${t('back')}</button>
+      </footer>
+      <fieldset class="online-room-options" aria-label="${t('roomOptions')}" hidden>
+        <label><span>${t('roomCapacity')}</span><select name="capacity">
+          ${Array.from({ length: ONLINE_SEATS - MIN_PRIVATE_SEATS + 1 }, (_, index) => {
+            const capacity = index + MIN_PRIVATE_SEATS;
+            return `<option value="${capacity}">${capacity}</option>`;
+          }).join('')}
+        </select></label>
+        <label><span>${t('roomCircuit')}</span><select name="map">
+          ${Object.entries(CIRCUITS).map(([id, label]) => `<option value="${id}">${t(label)}</option>`).join('')}
+        </select></label>
+        <label><span>${t('roomEngineClass')}</span><select name="difficulty">
+          ${Object.entries(ENGINE_CLASSES).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}
+        </select></label>
+        <label><span>${t('roomLaps')}</span><select name="laps">
+          ${[1, 3, 5].map(laps => `<option value="${laps}">${laps}</option>`).join('')}
+        </select></label>
+        <p class="online-options-error" role="status" hidden></p>
+      </fieldset>
+    </section>`;
+    root.appendChild(overlay);
+    this.overlay = overlay;
+    this.panel = overlay.querySelector('.online-panel');
+    this.rosterList = overlay.querySelector('.online-roster');
+    this.roster = new OnlineRoster(this.rosterList, this.h.portrait);
+    this.rosterList.addEventListener('click', event => {
+      const control = event.target.closest('[data-seat-action]');
+      if (!control) return;
+      void this.updateHostedRoom('room-seat', {
+        seat: Number(control.dataset.seat),
+        action: control.dataset.seatAction,
+        settingsVersion: this.current?.settingsVersion,
+      });
+    });
+    this.title = overlay.querySelector('#online-title');
+    this.status = overlay.querySelector('.online-status');
+    this.rules = overlay.querySelector('.online-rules');
+    this.platformRules = overlay.querySelector('.online-platform-rules');
+    this.signInButton = overlay.querySelector('[data-sign-in]');
+    this.form = overlay.querySelector('.online-form');
+    this.actions = overlay.querySelector('.online-actions');
+    this.roomOptions = overlay.querySelector('.online-room-options');
+    this.capacity = this.roomOptions.querySelector('[name="capacity"]');
+    this.roomMap = this.roomOptions.querySelector('[name="map"]');
+    this.roomDifficulty = this.roomOptions.querySelector('[name="difficulty"]');
+    this.roomLaps = this.roomOptions.querySelector('[name="laps"]');
+    this.roomOptionsError = this.roomOptions.querySelector('.online-options-error');
+    this.roomOptions.addEventListener('change', () => void this.updateRoomOptions());
+    this.roomCode = overlay.querySelector('.online-code');
+    this.roomField = this.roomCode.querySelector('input');
+    this.copyStatus = this.roomCode.querySelector('.online-copy-status');
+    this.back = overlay.querySelector('.online-back');
+    const create = overlay.querySelector('[data-create]');
+    const quick = overlay.querySelector('[data-quick]');
+    this.quickButton = quick;
+    const join = overlay.querySelector('[data-join]');
+    this.buttons = [create, quick, join];
+    this.signInButton?.addEventListener('click', () => void this.signIn());
+    create.addEventListener('click', () => void this.enter('create'));
+    quick.addEventListener('click', () => void this.enter('queue'));
+    const joinField = this.form.querySelector('input');
+    if (this.bridge?.room) joinField.value = this.bridge.room;
+    const joinRoom = () => {
+      const code = roomCodeFromInput(joinField.value);
+      if (code) void this.enter('join', code);
+      else this.say(t('codeInvalid'));
+    };
+    join.addEventListener('click', joinRoom);
+    joinField.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.repeat) {
+        event.preventDefault();
+        joinRoom();
+      }
+    });
+    this.roomCode.querySelector('[data-copy]').addEventListener('click', event => void this.copyRoomCode(event.currentTarget));
+    this.back.addEventListener('click', () => void this.leave());
+    overlay.addEventListener('keydown', event => {
+      event.stopPropagation();
+      if (event.code === 'Escape' && !event.repeat) {
+        event.preventDefault();
+        if (this.raceId) this.hide();
+        else void this.leave();
+      }
+    });
+    overlay.addEventListener('keyup', event => event.stopPropagation());
+  }
+
+  say(text) { this.status.textContent = text; }
+
+  async copyRoomCode(button) {
+    const code = this.roomField.value;
+    if (!code) return;
+
+    let copied = false;
+    const policy = document.permissionsPolicy ?? document.featurePolicy;
+    if (navigator.clipboard?.writeText && policy?.allowsFeature?.('clipboard-write') !== false) {
+      try {
+        await navigator.clipboard.writeText(code);
+        copied = true;
+      } catch { /* Try copying from the selected field if the browser rejects clipboard access. */ }
+    }
+    if (this.roomField.value !== code || this.roomCode.hidden || this.overlay.hidden) return;
+
+    if (!copied) {
+      // The ShortGame iframe may restrict the asynchronous API. Copy the selected field in this click.
+      this.roomField.focus({ preventScroll: true });
+      this.roomField.select();
+      try { copied = document.execCommand('copy'); } catch { /* Leave the code selected for manual copy. */ }
+      if (copied) button.focus({ preventScroll: true });
+    }
+    this.copyStatus.hidden = false;
+    this.copyStatus.textContent = t(copied ? 'copied' : 'copyManually');
+  }
+
+  renderLobby() {
+    const waitingForMatch = this.matchmaking && (!this.raceId || !!this.lineupTimer);
+    const waitingInRoom = !!this.roomId && !this.raceId && !waitingForMatch;
+    this.title.textContent = t(waitingForMatch ? 'quick' : waitingInRoom ? 'privateRaceRoom' : 'online');
+    this.panel.dataset.lobby = waitingForMatch ? 'match' : waitingInRoom ? 'private' : 'menu';
+    this.roomOptions.hidden = !waitingInRoom || this.platform || !this.current?.canConfigure;
+    if (!this.roomOptions.hidden) {
+      this.roomOptions.disabled = !!this.pending;
+      if (!this.pending) {
+        this.capacity.value = this.current.capacity;
+        this.roomMap.value = this.current.config.map ?? DEFAULT_CIRCUIT;
+        this.roomDifficulty.value = this.current.config.difficulty;
+        this.roomLaps.value = this.current.config.laps;
+        const humans = this.current.roster.filter(racer => !racer.bot).length;
+        for (const option of this.capacity.options) option.disabled = Number(option.value) < humans;
+      }
+    }
+    this.rosterList.hidden = !waitingForMatch && !waitingInRoom;
+    if (!this.rosterList.hidden) {
+      this.roster.render(this.current, {
+        settings: this.settings, player: this.identity, matchmaking: waitingForMatch,
+        manageSeats: !this.roomOptions.hidden, pending: this.pending,
+      });
+    }
+    this.form.hidden = this.actions.hidden = !!this.roomId || waitingForMatch;
+    this.rules.hidden = waitingForMatch;
+    this.roomCode.hidden = !this.roomId || !!this.raceId || this.matchmaking;
+    const code = this.roomCode.hidden ? '' : displayRoomCode(this.roomId);
+    if (this.roomField.value !== code) {
+      this.roomField.value = code;
+      this.copyStatus.textContent = '';
+      this.copyStatus.hidden = true;
+    }
+    this.back.textContent = t(waitingForMatch ? 'cancelMatch' : this.roomId ? 'leave' : 'back');
+    this.back.hidden = !!this.lineupTimer;
+    this.back.disabled = !!this.pending;
+    for (const button of this.buttons) button.disabled = !!this.pending || !this.identity || !this.settings;
+    if (this.platformRules) {
+      this.platformRules.hidden = !!this.roomId || waitingForMatch;
+      this.quickButton.disabled ||= this.settings?.laps !== PLATFORM_MATCH_LAPS;
+    }
+    if (this.signInButton) {
+      this.signInButton.hidden = !this.isGuest || waitingForMatch;
+      this.signInButton.disabled = !!this.pending;
+    }
+    const mapName = t(CIRCUITS[this.current?.config?.map ?? DEFAULT_CIRCUIT]);
+    this.rules.textContent = this.settings
+      ? `${CHARACTERS[this.settings.characterIndex].name} · ${rulesLabel(this.settings)}${waitingInRoom ? ` · ${mapName}` : ''}`
+      : t('onlineTrack');
+  }
+
+  async request(path, payload) {
+    const response = await fetch(`${this.origin}/api/${path}`, {
+      method: payload === undefined ? 'GET' : 'POST', credentials: 'omit', cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
+      headers: { Authorization: `Bearer ${this.bridge.token}`, 'Content-Type': 'application/json' },
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+    }).catch(() => { throw new Error(t('connectFailed')); });
+    const data = await response.json().catch(() => undefined);
+    if (!response.ok || data === undefined) throw new Error(t(data?.code) ?? t('serviceUnavailable'));
+    return data;
+  }
+
+  updateRoomOptions() {
+    return this.updateHostedRoom('room-settings', {
+      capacity: Number(this.capacity.value), map: this.roomMap.value,
+      difficulty: this.roomDifficulty.value, laps: Number(this.roomLaps.value),
+    });
+  }
+
+  async updateHostedRoom(path, options) {
+    if (this.pending || this.roomOptions.hidden || !this.current?.canConfigure) return;
+    const roomId = this.roomId;
+    this.pending = true;
+    this.roomOptionsError.hidden = true;
+    this.renderLobby();
+    try {
+      const snapshot = await this.request(path, { ...options, roomId });
+      if (this.roomId === roomId) this.receive(snapshot);
+    } catch (error) {
+      this.roomOptionsError.textContent = error.message;
+      this.roomOptionsError.hidden = false;
+    } finally {
+      this.pending = false;
+      this.renderLobby();
+    }
+  }
+
+  async authenticate() {
+    const player = await this.sdk.player.get().catch(() => { throw new Error(t('connectFailed')); });
+    this.isGuest = player?.guest === true;
+    if (player?.guest !== false || !player.id || !player.name) throw new Error(t('guestSolo'));
+    if (this.platform) return player;
+    if (!this.origin || !this.bridge?.token) throw new Error(t('verifiedSession'));
+    const verified = await this.request('profile');
+    if (verified?.id !== player.id) throw new Error(t('accountMismatch'));
+    return verified;
+  }
+
+  open(settings) {
+    if (settings) this.settings = onlineSettings(settings);
+    if (this.lineupTimer) this.hide();
+    this.overlay.hidden = false;
+    this.renderLobby();
+    this.say(this.raceId ? t('onlineLive') : this.matchmaking ? t('finding') : this.roomId ? t('waiting') :
+      this.identity ? t('signedIn', this.identity) : t('checkingAccount'));
+    (this.roomId || !this.identity ? this.back : this.buttons[0]).focus();
+    if (!this.identity) void this.checkAccount();
+  }
+
+  async checkAccount() {
+    try {
+      this.identity = await this.authenticate();
+      if (!this.roomId && !this.matchmaking) this.say(t('signedIn', this.identity));
+    } catch (error) {
+      this.identity = null;
+      this.say(error.message);
+    } finally {
+      this.renderLobby();
+    }
+  }
+
+  async signIn() {
+    if (this.pending) return;
+    this.pending = true;
+    this.renderLobby();
+    try {
+      await this.sdk.player.login();
+      await this.checkAccount();
+    } catch {
+      this.say(t('guestSolo'));
+    } finally {
+      this.pending = false;
+      this.renderLobby();
+    }
+  }
+
+  hide() {
+    clearTimeout(this.lineupTimer);
+    this.lineupTimer = null;
+    this.overlay.inert = false;
+    if (this.overlay.contains(document.activeElement)) document.activeElement.blur();
+    this.overlay.hidden = true;
+  }
+
+  async enter(operation, code) {
+    if (this.pending || !this.identity || !this.settings) return;
+    if (this.platform && operation === 'queue' && this.settings.laps !== PLATFORM_MATCH_LAPS) return;
+    this.matchmaking = operation === 'queue';
+    this.pending = true;
+    this.renderLobby();
+    this.say(t(operation === 'queue' ? 'finding' : operation === 'create' ? 'creatingRoom' : 'joiningRoom'));
+    try {
+      if (this.platform) {
+        const settings = this.settings;
+        await this.sdk.account.call('select-race', settings);
+        const room = operation === 'queue' ? await this.platform.queue(platformQueue(settings))
+          : operation === 'create' ? await this.platform.create() : await this.platform.join(platformRoomId(code));
+        this.roomId ||= room.roomId;
+        if (this.matchmaking) {
+          try { localStorage.setItem(MATCH_ROOM_KEY, room.roomId); } catch { /* Storage is optional in the iframe. */ }
+        }
+      } else {
+        const snapshot = await this.request(operation, { settings: this.settings, code });
+        this.receive(snapshot);
+        this.schedulePoll();
+      }
+    } catch (error) {
+      if (!this.roomId) this.matchmaking = false;
+      this.say(error?.message || t('connectFailed'));
+    } finally {
+      this.pending = false;
+      this.renderLobby();
+      if (this.matchmaking && !this.overlay.hidden) this.back.focus();
+    }
+  }
+
+  async leave(rematch = false) {
+    if (this.pending) return;
+    this.pending = true;
+    this.renderLobby();
+    try {
+      if (this.roomId) {
+        if (this.platform) await this.platform.leave();
+        else await this.request('leave', {});
+      }
+      const racing = !!this.raceId;
+      this.clear();
+      if (racing) this.h.leave(rematch);
+      else this.h.back?.();
+    } catch (error) {
+      this.say(error?.message || t('leaveFailed'));
+      return;
+    } finally {
+      this.pending = false;
+      this.renderLobby();
+    }
+  }
+
+  clear() {
+    clearTimeout(this.poll);
+    if (this.platform && this.roomId) {
+      try {
+        if (localStorage.getItem(MATCH_ROOM_KEY) === this.roomId) localStorage.removeItem(MATCH_ROOM_KEY);
+      } catch { /* Storage is optional in the iframe. */ }
+    }
+    this.roomId = this.raceId = this.current = null;
+    this.roomOptionsError.hidden = true;
+    this.matchmaking = false;
+    this.motion.reset();
+    this.outgoing = null;
+    this.itemPressedAt = null;
+    this.itemReleasedAt = null;
+    this.driftPressedAt = null;
+    this.resetPing();
+    this.hide();
+  }
+
+  resetPing() {
+    this.pingProbe = null;
+    this.pingMs = null;
+    this.lastPingSent = -Infinity;
+    this.lastPingReceived = -Infinity;
+  }
+
+  get ping() {
+    return this.current?.phase === 'playing' && performance.now() - this.lastPingReceived <= PING_TIMEOUT
+      ? Math.round(this.pingMs) : null;
+  }
+
+  schedulePoll(startedAt) {
+    const id = this.roomId;
+    clearTimeout(this.poll);
+    if (!id) return;
+    const delay = this.current?.phase !== 'playing' ? 400 : Math.max(15, 85 - (performance.now() - (startedAt ?? performance.now())));
+    this.poll = setTimeout(async () => {
+      const requestStart = performance.now();
+      try {
+        const snapshot = await this.request('match');
+        if (id !== this.roomId) return;
+        if (!snapshot) {
+          const racing = !!this.raceId;
+          this.clear();
+          if (racing) this.h.leave(false);
+          else this.h.back?.();
+          return;
+        }
+        this.receive(snapshot);
+      } catch {
+        if (id === this.roomId && this.current?.phase === 'waiting') this.say(t('reconnecting'));
+      } finally {
+        if (id === this.roomId) this.schedulePoll(requestStart);
+      }
+    }, delay);
+  }
+
+  receivePlatform(snapshot) {
+    const data = snapshot?.data;
+    if (!snapshot || (snapshot.phase !== 'waiting' && data?.racers?.length !== ONLINE_SEATS)) return;
+    const roster = data?.racers?.flatMap((racer, seat) => racer.name === null ? [] :
+      [{ seat, name: racer.name, characterIndex: racer.characterIndex, bot: racer.bot }]) ?? [];
+    const config = data && { difficulty: data.difficulty, driveMode: data.driveMode, laps: data.laps };
+    this.receive({ ...snapshot, config, roster });
+  }
+
+  receive(snapshot) {
+    if (typeof snapshot?.roomId !== 'string') return;
+    if (this.current?.roomId === snapshot.roomId && snapshot.settingsVersion < this.current.settingsVersion) return;
+    if (this.roomId !== snapshot.roomId || this.current?.seat !== snapshot.seat || this.current?.phase === 'waiting') {
+      this.resetPing();
+    }
+    if (this.roomId !== snapshot.roomId || this.current?.seat !== snapshot.seat || this.current?.phase === 'waiting') {
+      this.motion.reset();
+      this.outgoing = null;
+    }
+    if (this.roomId !== snapshot.roomId) {
+      this.seq = 0;
+      if (this.platform) {
+        try { this.matchmaking ||= localStorage.getItem(MATCH_ROOM_KEY) === snapshot.roomId; }
+        catch { /* Storage is optional in the iframe. */ }
+      }
+    }
+    if (typeof snapshot.private === 'boolean') this.matchmaking = !snapshot.private;
+    this.roomId = snapshot.roomId;
+    this.seq = Math.max(this.seq, snapshot.ack);
+    this.lastReceived = performance.now();
+    if (this.current?.roomId === snapshot.roomId && snapshot.frame < this.current.frame && snapshot.phase !== 'waiting') return;
+    this.current = snapshot;
+    const probe = this.pingProbe;
+    if (probe && snapshot.data?.racers?.[snapshot.seat]?.ping === probe.id) {
+      const elapsed = this.lastReceived - probe.sentAt;
+      this.pingProbe = null;
+      if (!document.hidden && elapsed <= PING_TIMEOUT) {
+        this.pingMs = this.lastReceived - this.lastPingReceived > PING_TIMEOUT
+          ? elapsed : mix(this.pingMs, elapsed, 0.35);
+        this.lastPingReceived = this.lastReceived;
+      }
+    }
+    const member = snapshot.roster.find(racer => racer.seat === snapshot.seat);
+    if (member && (!this.platform || snapshot.phase !== 'waiting')) {
+      this.settings = onlineSettings({ ...snapshot.config, characterIndex: member.characterIndex });
+    }
+    this.motion.receive(snapshot.data, this.lastReceived);
+    if (snapshot.phase === 'waiting' && this.booted) {
+      const alreadyOpen = !this.overlay.hidden;
+      if (this.platform && (this.raceId || !alreadyOpen)) {
+        this.raceId = null;
+        this.h.lobby?.();
+      }
+      if (!alreadyOpen) this.open();
+      this.renderLobby();
+      const racers = snapshot.roster.length;
+      const label = this.matchmaking ? t('finding') : this.platform
+        ? t('platformWaiting', { players: snapshot.connections?.length ?? racers, total: ONLINE_SEATS })
+        : t('privateWaiting', { racers, total: snapshot.capacity ?? ONLINE_SEATS });
+      if (this.status.textContent !== label) this.say(label);
+    } else {
+      if (this.lineupTimer && (snapshot.phase !== 'playing' || snapshot.data.clock >= LINEUP_CLEAR_CLOCK)) this.hide();
+      this.begin();
+    }
+  }
+
+  async ready() {
+    this.booted = true;
+    if (this.platform) {
+      if (this.current) this.receive(this.current);
+      return;
+    }
+    if (!this.bridge?.token) return;
+    try {
+      this.identity = await this.authenticate();
+      const snapshot = await this.request('match');
+      if (snapshot) {
+        if (snapshot.phase === 'waiting') this.h.lobby?.();
+        this.receive(snapshot);
+        this.schedulePoll();
+      }
+    } catch { /* The account and current status are checked again when the lobby opens. */ }
+  }
+
+  begin() {
+    if (!this.booted || !this.current || this.current.phase === 'waiting' || this.raceId === this.roomId) return;
+    this.raceId = this.roomId;
+    this.itemVisuals ??= import('./items.js').then(module => {
+      this.buildItemVisual = module.buildItemVisual;
+    }).catch(() => { /* The race remains playable if item visuals fail to load. */ });
+    const lineupTime = Math.min(LINEUP_FLASH_MS, LINEUP_CLEAR_CLOCK - this.current.data.clock);
+    if (this.matchmaking && !this.overlay.hidden && this.current.phase === 'playing' && lineupTime > 0) {
+      this.lineupTimer = setTimeout(() => this.hide(), lineupTime);
+      this.overlay.inert = true;
+      this.renderLobby();
+      this.say(t('racersReady'));
+    } else this.hide();
+    this.h.start(this.current);
+  }
+
+  send(raw) {
+    if (this.current?.phase !== 'playing') return;
+    const now = performance.now();
+    const active = (this.overlay.hidden || !!this.lineupTimer) && !document.hidden;
+    const itemReady = active && canUseItem(this.current.data, this.current.seat);
+    const next = active ? { f: raw.throttle, b: raw.brake, s: raw.steer, d: raw.drift,
+      h: itemReady && !!raw.itemHeld, l: !!raw.lookBack } : NEUTRAL;
+    this.motion.recordControls(next, now);
+    const canDrift = active && this.current.data?.elapsed > 0;
+    if (canDrift && raw.driftPressed) this.driftPressedAt = now;
+    else if (!canDrift || this.driftPressedAt !== null && now - this.driftPressedAt > CONTROL_EDGE_MAX_AGE) this.driftPressedAt = null;
+    if (itemReady && raw.item) this.itemPressedAt = now;
+    else if (!itemReady || (this.itemPressedAt !== null && now - this.itemPressedAt > CONTROL_EDGE_MAX_AGE)) this.itemPressedAt = null;
+    if (itemReady && raw.itemReleased) this.itemReleasedAt = now;
+    else if (!itemReady || (this.itemReleasedAt !== null && now - this.itemReleasedAt > CONTROL_EDGE_MAX_AGE)) this.itemReleasedAt = null;
+    if (this.sending) return;
+    const itemPressed = this.itemPressedAt !== null;
+    const itemReleased = this.itemReleasedAt !== null;
+    const driftPressed = this.driftPressedAt !== null;
+    const prior = this.outgoing;
+    const changed = !prior || next.f !== prior.f || next.b !== prior.b || next.d !== prior.d ||
+      next.h !== prior.h || next.l !== prior.l || Math.abs(next.s - prior.s) > 0.08;
+    if (!changed && !itemPressed && !itemReleased && !driftPressed && now - this.lastSent < HOLD_INTERVAL) return;
+    const action = { ...next, i: itemPressed, r: itemReleased, p: driftPressed };
+    let probe;
+    // Measure the race server's echo through an existing controls packet.
+    if (active && now - this.lastPingSent >= PING_INTERVAL &&
+        (!this.pingProbe || now - this.pingProbe.sentAt > PING_TIMEOUT)) {
+      probe = { id: ++this.pingSequence, sentAt: now };
+      this.pingProbe = probe;
+      this.lastPingSent = now;
+      action.ping = probe.id;
+    }
+    this.itemPressedAt = this.itemReleasedAt = this.driftPressedAt = null;
+    this.lastSent = now;
+    this.outgoing = action;
+    const id = this.roomId;
+    this.sending = true;
+    const sent = this.platform ? this.platform.send(action)
+      : this.request('input', { roomId: id, input: { ...action, seq: ++this.seq } });
+    void sent
+      .catch(() => {
+        if (probe && this.pingProbe === probe) this.pingProbe = null;
+        // A lost item press must not fire after recovery.
+      })
+      .finally(() => { this.sending = false; });
+  }
+
+  syncBananas(world, data) {
+    const bananas = data.bananas;
+    if (!this.buildItemVisual || (!bananas?.length && !world.onlineBananas)) return;
+    if (world.onlineBananaState === bananas) return;
+    world.onlineBananaState = bananas;
+    const current = world.onlineBananas ??= new Map();
+    const visible = new Set();
+    for (const banana of bananas ?? []) {
+      visible.add(banana.id);
+      if (current.has(banana.id)) continue;
+      const model = this.buildItemVisual('banana');
+      model.name = 'onlineBanana';
+      model.position.copy(trackItemPosition(world.track, data.length, banana.at, banana.lat));
+      model.rotation.y = banana.id * 1.7;
+      world.scene.add(model);
+      current.set(banana.id, model);
+    }
+    for (const [id, model] of current) {
+      if (visible.has(id)) continue;
+      model.removeFromParent();
+      current.delete(id);
+    }
+  }
+
+  syncShells(world, data, sample, visualTime) {
+    if (!this.buildItemVisual || (!data.shells?.length && !world.onlineShells)) return;
+    const models = world.onlineShells ??= new Map();
+    const shells = data.shells ?? [];
+    for (const shell of shells) {
+      let model = models.get(shell.id);
+      if (!model) {
+        model = this.buildItemVisual(shell.type);
+        model.name = 'onlineShell';
+        models.set(shell.id, model);
+        world.scene.add(model);
+      }
+      const from = sample?.from.shells?.find(item => item.id === shell.id) ?? shell;
+      const to = sample?.to.shells?.find(item => item.id === shell.id) ?? shell;
+      const extra = from !== to && from.bounces === to.bounces ? sample?.extra ?? 0 : 0;
+      const blend = (sample?.alpha ?? 1) + extra;
+      const offset = (wrap((to.at - from.at) / data.length + 0.5) - 0.5) * data.length;
+      model.position.copy(trackItemPosition(world.track, data.length, from.at + offset * blend, mix(from.lat, to.lat, blend)));
+      model.position.y += 0.05;
+      model.rotation.y = visualTime * 16 + shell.id;
+    }
+    for (const [id, model] of models) {
+      if (shells.some(shell => shell.id === id)) continue;
+      model.removeFromParent();
+      models.delete(id);
+    }
+  }
+
+  playItemAndContactEvents(world, data, presentedRacers, localSeat) {
+    const prior = world.onlineEventRacers ??= [];
+    const bumpCounts = world.onlineBumpCounts ??= [];
+    for (const [seat, kart] of world.karts.entries()) {
+      const live = data.racers[seat];
+      const racer = presentedRacers[seat];
+      const before = prior[seat];
+      prior[seat] = racer;
+      const contact = live.bumpWith === localSeat ? live : racer;
+      if (contact.bumpCount > (bumpCounts[seat] ?? contact.bumpCount)) {
+        const impact = contact.bumpImpact;
+        bus.emit('kart:bump', { a: kart, b: world.karts[contact.bumpWith], intensity: Math.min(1, impact / 20), impactSpeed: impact });
+      }
+      bumpCounts[seat] = Math.max(bumpCounts[seat] ?? 0, contact.bumpCount ?? 0);
+      if (racer === before) continue;
+      if (racer.drawUntil > 0 && racer.pickupCount !== before?.pickupCount) {
+        bus.emit('item:roulette', { kart, slot: racer.pickupSlot });
+      }
+      if (!before) continue;
+      if (racer.awardCount > (before.awardCount ?? 0)) {
+        bus.emit('item:got', { kart, slot: racer.pickupSlot, item: racer.awardItem });
+      }
+      if (racer.itemUseCount > (before.itemUseCount ?? 0)) bus.emit('item:use', { kart, item: racer.itemUsed });
+      if (racer.itemBlockCount > (before.itemBlockCount ?? 0)) {
+        const position = trackItemPosition(world.track, data.length, racer.blockAt, racer.blockLat);
+        position.y += ITEM_TRAIL_HEIGHT;
+        bus.emit('item:block', { kart, position });
+      }
+      if (racer.hitCount > (before.hitCount ?? 0)) {
+        const item = racer.hitItem ?? 'banana';
+        bus.emit('kart:hit', { kart, kind: item === 'banana' ? 'spin' : 'tumble' });
+        bus.emit('item:hit', { kart, item, by: world.karts[racer.hitBy] });
+      }
+      if (racer.wallCount > (before.wallCount ?? 0)) {
+        const impact = racer.wallImpact;
+        bus.emit('kart:wallBump', { kart, intensity: Math.min(1, impact / 25), impactSpeed: impact });
+      }
+    }
+  }
+
+  apply(world, dt, localThrottle = 0) {
+    const { data, seat: localSeat, phase } = this.current;
+    const countdown = phase === 'playing' && data.elapsed <= 0;
+    const launchInput = (this.overlay.hidden || this.lineupTimer) && !document.hidden ? localThrottle : 0;
+    const renderAt = performance.now();
+    const visualTime = renderAt / 1000;
+    const sample = data.done ? null : this.motion.sampleRemote(renderAt);
+    const displayState = sample?.state ?? data;
+    const localAge = countdown ? 0 : ((sample?.localClock ?? data.clock) - data.clock) / 1000;
+    const ownPose = data.done ? data.racers[localSeat] : this.motion.localPose(localSeat, renderAt, dt);
+    const presentedRacers = world.onlinePresentedRacers ??= [];
+    for (const [seat, kart] of world.karts.entries()) {
+      const now = data.racers[seat];
+      kart.onlineName = now.name;
+      const local = seat === localSeat;
+      const remote = !local && sample ? this.motion.remotePose(seat, sample, dt, localSeat) : null;
+      const pair = remote?.sample;
+      const state = pair?.state ?? data;
+      const presented = state.racers[seat];
+      presentedRacers[seat] = presented;
+      const timerAge = local ? localAge : state.elapsed <= 0 ? 0 : ((pair?.clock ?? data.clock) - state.clock) / 1000;
+      const pose = local ? ownPose ?? now : remote?.pose ?? now;
+      const from = pair?.from.racers[seat] ?? pose;
+      const to = pair?.to.racers[seat] ?? pose;
+      const poseAlpha = pair?.alpha ?? 1;
+      const distance = pose.at;
+      const lateral = pose.lat;
+      const t = wrap(distance / data.length);
+      const point = world.track.getPointAt(t), tangent = world.track.getTangentAt(t);
+      point.x -= tangent.z * lateral / Math.hypot(tangent.x, tangent.z);
+      point.z += tangent.x * lateral / Math.hypot(tangent.x, tangent.z);
+      const ground = world.track.getSurfaceInfo(point, t);
+      const angle = pose.angle;
+      const height = pose.airHeight ?? 0;
+      kart.position.set(point.x, Math.max(ground.height, ground.baseHeight + height), point.z);
+      kart.heading = Math.atan2(tangent.x, tangent.z) - angle;
+      kart.speed = mix(from.speed, to.speed, poseAlpha);
+      kart.velocity.copy(kart.forward).multiplyScalar(kart.speed);
+      kart.velocity.y = pose.airVy ?? 0;
+      kart.groundHeight = ground.height;
+      kart.groundNormal.copy(ground.normal);
+      const previousAirTime = kart.airTime;
+      kart.airborne = kart.position.y > ground.height + 0.005;
+      kart.airTime = kart.airborne ? previousAirTime + dt : 0;
+      const trickTime = local ? ownPose?.trickTime : presented.trickTime;
+      kart._trick = kart.airborne && trickTime != null;
+      kart._trickTime = kart._trick ? Math.max(0, trickTime + (local ? 0 : timerAge)) : 0;
+      kart.surface = ground.surface;
+      kart.trackT = t;
+      kart.lateral = ground.lateral;
+      const previousLevel = kart.driftLevel;
+      const previousDrift = kart.drifting;
+      const steer = mix(from.steer, to.steer, poseAlpha);
+      kart.steerSmoothed = steer;
+      kart.drifting = !!presented.drift;
+      kart.driftDir = presented.drift || kart.driftDir;
+      kart.driftCharge = from.drift === to.drift && to.drift === presented.drift
+        ? mix(from.charge, to.charge, poseAlpha) : presented.charge;
+      kart.driftLevel = presented.level;
+      const hop = Math.min(HOP_DURATION, timerAt(presented.hop, timerAge));
+      kart.hopY = hopHeight(hop);
+      kart.hopping = hop > 0;
+      kart.boostTimer = timerAt(presented.boost, timerAge);
+      kart.boostStrength = presented.boostStrength ?? 1;
+      kart.boostSource = presented.boostKind;
+      kart.steeringAssist = presented.assist;
+      kart.item = itemKind(presented.item);
+      kart.itemCount = kart.item ? 1 : 0;
+      kart.reserveItem = itemKind(presented.reserveItem);
+      kart.reserveItemCount = kart.reserveItem ? 1 : 0;
+      kart.spinDuration = presented.spinDuration ?? 0;
+      kart.spinTimer = Math.min(kart.spinDuration, timerAt(presented.spin, timerAge));
+      kart.stallTimer = presented.stall ? kart.spinTimer : 0;
+      kart.hitKind = kart.spinTimer > 0 ? (presented.stall ? 'stall' : presented.hitItem && presented.hitItem !== 'banana' ? 'tumble' : 'spin') : null;
+      kart.invulnTimer = timerAt(presented.invuln, timerAge);
+      kart.respawnTimer = timerAt(presented.respawn, timerAge);
+      kart.controlsLocked = data.elapsed <= 0;
+      kart.launchThrottle = countdown ? (local ? launchInput : presented.input?.f ?? 0) : 0;
+      kart.time = visualTime;
+      kart.raceProgress = Math.max(0, now.at) / data.length;
+      kart.lap = now.lap;
+      kart.finished = now.finish !== null;
+      kart.finishTime = kart.finished ? now.finish / 1000 : null;
+      if (kart.drifting && !previousDrift) bus.emit('kart:driftStart', { kart, dir: kart.driftDir });
+      if (presented.level > previousLevel) bus.emit('kart:driftLevel', { kart, level: presented.level });
+      const count = world.boostCounts[seat];
+      const boosted = count !== undefined && presented.boostCount > count;
+      if (!kart.drifting && previousDrift) bus.emit('kart:driftEnd', { kart, level: previousLevel, fired: boosted && presented.boostKind === 'miniTurbo' });
+      if (boosted) {
+        if (presented.boostKind === 'miniTurbo') bus.emit('kart:miniTurbo', { kart, level: previousLevel || 1 });
+        bus.emit('kart:boost', { kart, source: presented.boostKind, seconds: kart.boostTimer, strength: kart.boostStrength });
+      }
+      world.boostCounts[seat] = presented.boostCount;
+      const priorFlight = world.flightSnapshots[seat];
+      if (priorFlight && presented !== priorFlight) {
+        if (presented.jumpCount > priorFlight.jumpCount) bus.emit('kart:jump', { kart });
+        if (presented.landCount > priorFlight.landCount) {
+          const impact = presented.landImpact;
+          kart._landSquashVel = -Math.min(3.5, impact * 0.12);
+          bus.emit('kart:land', { kart, impact, airTime: previousAirTime });
+        }
+      }
+      world.flightSnapshots[seat] = presented;
+      kart._animate(dt, steer, mix(from.throttle, to.throttle, poseAlpha), mix(from.bodyYaw ?? 0, to.bodyYaw ?? 0, poseAlpha));
+      const held = TRAILABLE_ITEMS.includes(presented.trailingItem) ? presented.trailingItem : null;
+      if (held) {
+        const trail = trackItemPosition(world.track, data.length, distance - Math.cos(angle) * ITEM_TRAIL_DISTANCE,
+          lateral - Math.sin(angle) * ITEM_TRAIL_DISTANCE);
+        trail.y += ITEM_TRAIL_HEIGHT + kart.hopY + kart.position.y - ground.height;
+        world.items?.syncTrailingItem(kart, held, trail);
+      } else if (kart.trailingItem) world.items?.syncTrailingItem(kart, null);
+    }
+    this.syncBananas(world, displayState);
+    this.syncShells(world, displayState, sample, visualTime);
+    this.playItemAndContactEvents(world, data, presentedRacers, localSeat);
+    world.items?.syncOnlineRoulette(world.karts[localSeat], data.racers[localSeat], data.elapsed + localAge * 1000);
+    world.race.raceTime = Math.max(0, data.elapsed / 1000 + localAge);
+    world.race.phase = data.done ? 'done' : data.elapsed > 0 ? 'racing' : 'countdown';
+    const standings = world.race.standings;
+    standings.sort((a, b) => Number(data.racers[a.index].abandoned) - Number(data.racers[b.index].abandoned) ||
+      (a.finishTime ?? Infinity) - (b.finishTime ?? Infinity) || b.raceProgress - a.raceProgress || a.index - b.index);
+    standings.forEach((kart, place) => { kart.place = place + 1; });
+    world.race.presentOnlineRace(data.racers[localSeat], dt);
+    world.items?.update(dt, visualTime, data);
+  }
+}

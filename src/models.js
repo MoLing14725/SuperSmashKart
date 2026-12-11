@@ -3,14 +3,15 @@
 // into cached templates (one template per character), so each kart is only ~25 draw calls.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CHARACTERS } from './config.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CHARACTERS, ITEM_TRAIL_DISTANCE, ITEM_TRAIL_HEIGHT } from './config.js';
 
 const PI = Math.PI;
 const TAU = PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const damp = (a, b, rate, dt) => a + (b - a) * (1 - Math.exp(-rate * dt));
 const fin = (v, d = 0) => (Number.isFinite(v) ? v : d);
+const reduceMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
 
 // ---------------------------------------------------------------------------------------------
 // Colour helpers
@@ -35,12 +36,12 @@ function envMap() {
   c.width = 512; c.height = 256;
   const g = c.getContext('2d');
   const grd = g.createLinearGradient(0, 0, 0, 256);
-  grd.addColorStop(0.0, '#3f78c9');
-  grd.addColorStop(0.35, '#9cc8f2');
-  grd.addColorStop(0.49, '#f4fbff');
-  grd.addColorStop(0.52, '#b9b49a');
-  grd.addColorStop(0.7, '#6f7d4e');
-  grd.addColorStop(1.0, '#3a4428');
+  grd.addColorStop(0.0, '#397fd5');
+  grd.addColorStop(0.35, '#9dcdf6');
+  grd.addColorStop(0.49, '#ebf8ff');
+  grd.addColorStop(0.52, '#bab98e');
+  grd.addColorStop(0.7, '#6a814b');
+  grd.addColorStop(1.0, '#3c4a37');
   g.fillStyle = grd;
   g.fillRect(0, 0, 512, 256);
   // soft "studio" highlights / sun for crisp speculars
@@ -274,6 +275,14 @@ function roundedShape(points, radius) {
   return s;
 }
 
+function smoothCurvedPart(geometry) {
+  // Three.js groups nearby vertices on a 0.01 unit grid. Use finer precision on small bevels.
+  geometry.scale(100, 100, 100);
+  const smoothed = toCreasedNormals(geometry, PI / 4);
+  if (smoothed !== geometry) geometry.dispose();
+  return smoothed.scale(0.01, 0.01, 0.01);
+}
+
 class Builder {
   constructor() { this.parts = new Map(); this.stack = [new THREE.Matrix4()]; }
   top() { return this.stack[this.stack.length - 1]; }
@@ -364,6 +373,9 @@ const K = {
   headR: 0.3,
   exhaustTilt: 0.35,
 };
+const EXHAUST_AXIS = V3(0, Math.sin(K.exhaustTilt), -Math.cos(K.exhaustTilt));
+const EXHAUST_LENGTH = 0.36;
+const exhaustMouth = x => V3(x, 0.52, -0.98).addScaledVector(EXHAUST_AXIS, EXHAUST_LENGTH + 0.01);
 
 // ---------------------------------------------------------------------------------------------
 // Wheels
@@ -378,7 +390,7 @@ function tireGeometry(R, W) {
   for (let i = 1; i < 5; i++) { const a = (i / 5) * (PI / 2); pts.push(new THREE.Vector2(R - c + c * Math.cos(a), W / 2 - c + c * Math.sin(a))); }
   pts.push(new THREE.Vector2(R - c, W / 2));
   pts.push(new THREE.Vector2(ri, W * 0.44));
-  const g = new THREE.LatheGeometry(pts, 36);
+  const g = new THREE.LatheGeometry(pts, 48);
   g.rotateZ(PI / 2); // axis Y -> X
   return g;
 }
@@ -406,7 +418,7 @@ function wheelTemplate(R, W, rimColor, spokeColor) {
   const pts = [];
   for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU + PI / 2; const r = i % 2 ? ri * 0.36 : ri * 0.86; pts.push([Math.cos(a) * r, Math.sin(a) * r]); }
   const spoke = new THREE.ExtrudeGeometry(roundedShape(pts, 0.02), { depth: 0.03, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 2, curveSegments: 4 });
-  b.add(spoke, glossMat(spokeColor, 'spoke'), M([W * 0.4, 0, 0], [0, PI / 2, 0]));
+  b.add(smoothCurvedPart(spoke), glossMat(spokeColor, 'spoke'), M([W * 0.4, 0, 0], [0, PI / 2, 0]));
   // chrome hub + lug nuts
   b.add(sphere(ri * 0.32, 16, 10), MAT.chrome, M([W * 0.46, 0, 0], [0, 0, 0], [0.55, 1, 1]));
   for (let i = 0; i < 5; i++) {
@@ -432,7 +444,7 @@ function buildChassis(ch) {
     const s = roundedShape([[-0.42, -1.02], [0.42, -1.02], [0.45, -0.2], [0.45, 0.5], [0.34, 1.08], [-0.34, 1.08], [-0.45, 0.5], [-0.45, -0.2]], 0.14);
     const g = ext(s, 0.1, 0.045);
     g.rotateX(PI / 2);
-    b.add(g, 'paint', M([0, 0.38, 0]));
+    b.add(smoothCurvedPart(g), 'paint', M([0, 0.38, 0]));
     // skid plate
     const s2 = roundedShape([[-0.36, -0.95], [0.36, -0.95], [0.38, 0.5], [0.28, 1.0], [-0.28, 1.0], [-0.38, 0.5]], 0.1);
     const g2 = ext(s2, 0.05, 0.02);
@@ -446,7 +458,7 @@ function buildChassis(ch) {
     const g = ext(s, depth, 0.07);
     g.rotateY(-PI / 2);
     g.translate(depth / 2, 0, 0);
-    b.add(g, 'paint');
+    b.add(smoothCurvedPart(g), 'paint');
     // dashboard cowl lip
     b.add(new RoundedBoxGeometry(0.62, 0.1, 0.22, 2, 0.045), MAT.chassis, M([0, 0.83, 0.3], [0.2, 0, 0]));
     // accent racing stripe along the nose top
@@ -487,17 +499,16 @@ function buildChassis(ch) {
   }
   b.add(new THREE.TorusGeometry(0.1, 0.03, 8, 20), MAT.chrome, M([0, 0.8, -0.72], [PI / 2 - 0.2, 0, 0]));
   // Twin exhausts
-  const a = K.exhaustTilt;
-  const dir = V3(0, Math.sin(a), -Math.cos(a));
+  const dir = EXHAUST_AXIS;
   for (const x of [-0.22, 0.22]) {
     const start = V3(x, 0.52, -0.98);
-    const L = 0.36;
+    const L = EXHAUST_LENGTH;
     const mid = start.clone().addScaledVector(dir, L / 2);
     const q = qFromTo(Y_UP, dir);
     b.add(new THREE.CylinderGeometry(0.065, 0.065, L, 16, 1, true), MAT.chrome, MQ(mid, q));
     const tip = start.clone().addScaledVector(dir, L);
     b.add(new THREE.CylinderGeometry(0.09, 0.07, 0.08, 16, 1, true), MAT.chrome, MQ(tip.clone().addScaledVector(dir, -0.03), q));
-    b.add(new THREE.TorusGeometry(0.08, 0.014, 6, 16), MAT.chrome, MQ(tip.clone().addScaledVector(dir, 0.01), qFromTo(Z_FWD, dir)));
+    b.add(new THREE.TorusGeometry(0.08, 0.014, 6, 16), MAT.chrome, MQ(exhaustMouth(x), qFromTo(Z_FWD, dir)));
     b.add(new THREE.CircleGeometry(0.068, 16), MAT.rubber, MQ(tip.clone().addScaledVector(dir, -0.02), qFromTo(Z_FWD, dir)));
   }
   // Spoiler
@@ -506,7 +517,7 @@ function buildChassis(ch) {
     const wg = new THREE.ExtrudeGeometry(wing, { depth: 1.26, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 3, curveSegments: 6 });
     wg.translate(0, 0, -0.63);
     wg.rotateY(-PI / 2); // shape x (chord) -> z, depth -> x
-    b.add(wg, 'paint', M([0, 1.02, -1.08], [0.1, 0, 0]));
+    b.add(smoothCurvedPart(wg), 'paint', M([0, 1.02, -1.08], [0.1, 0, 0]));
     for (const sx of [-1, 1]) {
       b.add(new RoundedBoxGeometry(0.05, 0.3, 0.44, 2, 0.02), 'accent', M([sx * 0.66, 1.0, -1.08]));
       b.add(new THREE.CylinderGeometry(0.03, 0.03, 0.34, 8), MAT.chassis, M([sx * 0.26, 0.86, -1.02], [-0.25, 0, 0]));
@@ -604,8 +615,7 @@ function buildTorso(ch, st) {
         pos.setXYZ(idx, P.x + (pos.getX(idx) - P.x) * s, P.y + (pos.getY(idx) - P.y) * s, P.z + (pos.getZ(idx) - P.z) * s);
       }
     }
-    tg.computeVertexNormals();
-    b.add(tg, 'paint');
+    b.add(smoothCurvedPart(tg), 'paint');
     b.add(new THREE.ConeGeometry(0.05, 0.12, 8), glossMat(ch.accent, 'spike'), M([0.6, 0.45, -0.5], [0, 0, -0.4]));
   }
   // pigtails / long hair hang from the head group (see head) — nothing here
@@ -846,12 +856,12 @@ export function createKartModel(character) {
 
   // per-kart materials (so star mode emissive does not leak to other karts)
   const paint = new THREE.MeshPhysicalMaterial({
-    color: ch.color, roughness: 0.32, metalness: 0.12, clearcoat: 1, clearcoatRoughness: 0.06,
-    envMap: envMap(), envMapIntensity: 0.55, emissive: 0x000000, side: THREE.DoubleSide,
+    color: ch.color, roughness: 0.25, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.1,
+    envMap: envMap(), envMapIntensity: 0.77, emissive: 0x000000, side: THREE.DoubleSide,
   });
   const accent = new THREE.MeshPhysicalMaterial({
-    color: ch.accent, roughness: 0.35, metalness: 0.1, clearcoat: 0.8, clearcoatRoughness: 0.1,
-    envMap: envMap(), envMapIntensity: 0.55, emissive: 0x000000,
+    color: ch.accent, roughness: 0.32, metalness: 0.04, clearcoat: 0.75, clearcoatRoughness: 0.14,
+    envMap: envMap(), envMapIntensity: 0.68, emissive: 0x000000,
   });
   const slots = { paint, accent };
   const ownMats = [paint, accent];
@@ -950,25 +960,24 @@ export function createKartModel(character) {
     wheelFR: makeWheel('wheelFR', -K.frontX, K.frontZ, K.frontR, K.frontW, true),
   };
   {
-    const a = K.exhaustTilt;
-    const dir = V3(0, Math.sin(a), -Math.cos(a));
     for (const [name, x] of [['exhaustL', 0.22], ['exhaustR', -0.22]]) {
       const o = new THREE.Object3D();
       o.name = name;
-      o.position.copy(V3(x, 0.52, -0.98).addScaledVector(dir, 0.4));
-      root.add(o);
+      o.position.copy(exhaustMouth(x));
+      o.quaternion.copy(qFromTo(Z_FWD, EXHAUST_AXIS));
+      body.add(o);
       anchors[name] = o;
     }
     const ih = new THREE.Object3D();
     ih.name = 'itemHold';
-    ih.position.set(0, 0.6, -1.6);
+    ih.position.set(0, ITEM_TRAIL_HEIGHT, -ITEM_TRAIL_DISTANCE);
     root.add(ih);
     anchors.itemHold = ih;
   }
 
   // ---- animation state
   const S = {
-    wheelRot: 0, steer: 0, prevSpeed: 0, accel: 0,
+    steer: 0, prevSpeed: 0, accel: 0, rev: 0, revPhase: num * 1.7,
     pitch: 0, pitchV: 0, roll: 0, rollV: 0, bob: 0, bobV: 0,
     lean: 0, headYaw: 0, headRoll: 0, wasAir: false, starOn: false,
     lookTimer: 4 + Math.random() * 8, lookPhase: 0, lookSide: 1, dizzy: 0, time: 0,
@@ -1004,6 +1013,7 @@ export function createKartModel(character) {
       const driftDir = fin(o.driftDir, 0) >= 0 ? 1 : -1;
       const airborne = !!o.airborne;
       const spin = clamp(fin(o.spin, 0), 0, 1);
+      const launchRev = clamp(fin(o.launchRev, 0), 0, 1);
       const time = fin(o.time, S.time + dt);
       S.time = time;
       const sf = clamp(Math.abs(speed) / 38, 0, 1.6);
@@ -1011,11 +1021,15 @@ export function createKartModel(character) {
       S.steer = damp(S.steer, steer, 14, dt);
 
       // wheels
-      S.wheelRot = (S.wheelRot + (speed * dt) / K.rearR) % (TAU * 1000);
+      if (S.rev !== launchRev) {
+        S.rev = damp(S.rev, launchRev, 22, dt);
+        if (Math.abs(S.rev - launchRev) < 0.001) S.rev = launchRev;
+      }
+      const rearSpeed = drifting ? 0 : launchRev > 0 ? 11 * S.rev : speed;
       const steerAng = -S.steer * 0.42 * (drifting ? 0.6 : 1);
       for (const w of wheels) {
-        const ang = S.wheelRot * (K.rearR / w.R);
-        w.spin.rotation.x = ang * w.dirSign;
+        const roll = (w.front ? speed : rearSpeed) * dt / w.R;
+        w.spin.rotation.x = (w.spin.rotation.x + roll * w.dirSign) % TAU;
         if (w.front) w.pivot.rotation.y = steerAng;
       }
 
@@ -1042,8 +1056,14 @@ export function createKartModel(character) {
       S.bobV += ((buzz - S.bob) * 220 - S.bobV * 14) * dt; S.bob += S.bobV * dt;
       S.bob = clamp(S.bob, -0.12, 0.08);
 
-      body.position.y = S.bob;
-      body.rotation.set(S.pitch, 0, S.roll);
+      // Engine vibration is confined to the sprung body. The wheels stay on the road.
+      if (S.rev > 0) S.revPhase = (S.revPhase + dt * (45 + 27 * S.rev)) % TAU;
+      const revShake = S.rev * 0.6 * (reduceMotion?.matches ? 0.32 : 1);
+      const revX = revShake ? Math.sin(S.revPhase) * revShake : 0;
+      const revY = revShake ? Math.cos(S.revPhase * 2) * revShake : 0;
+      body.position.x = revX * 0.022;
+      body.position.y = S.bob + revY * 0.014;
+      body.rotation.set(S.pitch + revY * 0.025, 0, S.roll + revX * 0.021);
 
       // driver lean + head
       const tLean = drifting ? driftDir * 0.22 : S.steer * 0.14 * Math.min(1, sf + 0.35);
@@ -1114,7 +1134,20 @@ export function createKartModel(character) {
   // decals are thin; no need to cast
   hoodDecal.castShadow = false; nameDecal.castShadow = false;
 
-  return { root, anchors, animate, setShrunk, dispose, character: ch, parts: { body, driver, head, wheels: wheels.map((w) => w.pivot) } };
+  function setPaintReflection(reflection = null) {
+    const map = reflection ?? envMap();
+    if (paint.envMap === map) return;
+    paint.envMap = accent.envMap = map;
+    paint.roughness = reflection ? 0.15 : 0.25;
+    paint.metalness = reflection ? 0.26 : 0.05;
+    paint.clearcoatRoughness = reflection ? 0.045 : 0.1;
+    paint.envMapIntensity = reflection ? 0.82 : 0.77;
+    accent.roughness = reflection ? 0.22 : 0.32;
+    accent.envMapIntensity = reflection ? 0.77 : 0.68;
+    paint.needsUpdate = accent.needsUpdate = true;
+  }
+
+  return { root, anchors, animate, setShrunk, setPaintReflection, dispose, character: ch, parts: { body, driver, head, wheels: wheels.map((w) => w.pivot) } };
 }
 
 const _geos = new Map();

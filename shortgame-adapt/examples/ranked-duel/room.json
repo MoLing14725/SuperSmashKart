@@ -1,0 +1,9 @@
+{
+  "mode": "turn",
+  "seats": 2,
+  "actions": [{ "card": 0 }, { "card": 1 }],
+  "queues": {
+    "quick": {},
+    "ranked": { "scored": true, "rating": true, "bots": { "afterSeconds": 3 } }
+  }
+}

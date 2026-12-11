@@ -1,0 +1,25 @@
+{
+  "mode": "realtime",
+  "seats": 8,
+  "lateJoin": false,
+  "stepMs": 50,
+  "accounts": "signed-in",
+  "bots": { "afterSeconds": 60, "privateAfterSeconds": false },
+  "queues": {
+    "quick": {},
+    "manual-50cc": {},
+    "manual-150cc": {},
+    "assist-50cc": {},
+    "assist-100cc": {},
+    "assist-150cc": {}
+  },
+  "actions": [
+    {"f":1,"b":0,"s":0,"d":false,"i":false,"ping":1},
+    {"f":1,"b":0,"s":0.45,"d":true,"i":false},
+    {"f":1,"b":0,"s":0,"d":false,"i":false,"p":true},
+    {"f":1,"b":0,"s":-0.45,"d":false,"i":true},
+    {"f":1,"b":0,"s":0,"d":false,"i":true,"h":true},
+    {"f":1,"b":0,"s":0,"d":false,"i":false,"h":false,"r":true},
+    {"f":0,"b":1,"s":0,"d":false,"i":false}
+  ]
+}

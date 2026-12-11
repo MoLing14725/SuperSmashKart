@@ -40,19 +40,19 @@ export function makeAsphaltTexture() {
   const W = 512, H = 512;
   const [c, ctx] = canvas(W, H);
   const rand = rng(11);
-  ctx.fillStyle = '#5b5f68';
+  ctx.fillStyle = '#555c64';
   ctx.fillRect(0, 0, W, H);
-  // large soft blotches
-  for (let i = 0; i < 60; i++) {
+  // Low contrast patches and fine aggregate keep the painted lines easy to read.
+  for (let i = 0; i < 42; i++) {
     const x = rand() * W, y = rand() * H, r = 20 + rand() * 60;
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
     const dark = rand() < 0.5;
-    g.addColorStop(0, dark ? 'rgba(40,42,48,0.18)' : 'rgba(120,124,132,0.14)');
+    g.addColorStop(0, dark ? 'rgba(35,44,56,0.065)' : 'rgba(118,128,145,0.06)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  speckle(ctx, W, H, 9000, ['#4a4e56', '#6d717b', '#7d818a', '#3f424a', '#62666f'], rand, 1, 2.2);
+  speckle(ctx, W, H, 13500, ['#4f565f', '#5c646b', '#646d74', '#48515a'], rand, 0.7, 1.6);
   // subtle tire-wear darker lanes along the racing grooves
   for (const cx of [0.3, 0.7]) {
     const g = ctx.createLinearGradient(W * (cx - 0.12), 0, W * (cx + 0.12), 0);
@@ -62,10 +62,25 @@ export function makeAsphaltTexture() {
     ctx.fillStyle = g;
     ctx.fillRect(W * (cx - 0.12), 0, W * 0.24, H);
   }
-  // edge lines (solid white)
-  ctx.fillStyle = '#f4f4f0';
-  ctx.fillRect(W * 0.035, 0, W * 0.022, H);
-  ctx.fillRect(W * (1 - 0.057), 0, W * 0.022, H);
+  // Dust and aggregate build up at the shoulders. Bake it into the road tile.
+  const shoulders = ctx.createLinearGradient(0, 0, W, 0);
+  for (const [position, alpha] of [[0, 0.48], [0.045, 0.22], [0.14, 0], [0.86, 0], [0.955, 0.22], [1, 0.48]]) {
+    shoulders.addColorStop(position, `rgba(143,129,105,${alpha})`);
+  }
+  ctx.fillStyle = shoulders;
+  ctx.fillRect(0, 0, W, H);
+
+  // Keep the painted lanes bright, with small irregularities near their edges.
+  for (const start of [0.035, 1 - 0.057]) {
+    const x = W * start, width = W * 0.022;
+    ctx.fillStyle = '#eeeee9';
+    ctx.fillRect(x, 0, width, H);
+    ctx.fillStyle = 'rgba(89,91,85,0.55)';
+    for (let i = 0; i < 78; i++) {
+      const chip = 0.4 + rand() * 1.4;
+      ctx.fillRect(rand() < 0.5 ? x : x + width - chip, rand() * H, chip, 0.7 + rand() * 2.3);
+    }
+  }
   // dashed centre line (yellow)
   ctx.fillStyle = '#ffd54a';
   for (let y = 0; y < H; y += 256) ctx.fillRect(W * 0.5 - 5, y + 40, 10, 150);
@@ -78,8 +93,9 @@ export function makeAsphaltTexture() {
 // Red/white rumble strip: u across (0..1), v along (one red + one white block per repeat)
 export function makeCurbTexture() {
   const [c, ctx] = canvas(64, 128);
-  ctx.fillStyle = '#e8322f'; ctx.fillRect(0, 0, 64, 64);
-  ctx.fillStyle = '#fbfbf7'; ctx.fillRect(0, 64, 64, 64);
+  const rand = rng(42);
+  ctx.fillStyle = '#da4944'; ctx.fillRect(0, 0, 64, 64);
+  ctx.fillStyle = '#fff7e5'; ctx.fillRect(0, 64, 64, 64);
   // bevel shading
   const g = ctx.createLinearGradient(0, 0, 64, 0);
   g.addColorStop(0, 'rgba(0,0,0,0.25)');
@@ -87,6 +103,15 @@ export function makeCurbTexture() {
   g.addColorStop(0.8, 'rgba(255,255,255,0.1)');
   g.addColorStop(1, 'rgba(0,0,0,0.2)');
   ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 128);
+  speckle(ctx, 64, 128, 235, ['#9b816026', '#39343529', '#fff0ca63'], rand, 0.8, 1.7);
+  // Shallow casting joints and exposed concrete where tyres brush the edges.
+  ctx.fillStyle = 'rgba(76,62,55,0.17)';
+  ctx.fillRect(0, 0, 64, 1); ctx.fillRect(0, 64, 64, 1);
+  ctx.fillStyle = 'rgba(232,211,179,0.42)';
+  for (let i = 0; i < 28; i++) {
+    const x = rand() < 0.5 ? 0 : 62;
+    ctx.fillRect(x, rand() * 128, 1 + rand() * 2, 1 + rand() * 4);
+  }
   return finish(c);
 }
 
@@ -95,9 +120,9 @@ export function makeGrassTexture() {
   const W = 256, H = 256;
   const [c, ctx] = canvas(W, H);
   const rand = rng(23);
-  ctx.fillStyle = '#6fbf3f'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#789d52'; ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fillRect(0, 0, W, H / 2);
-  speckle(ctx, W, H, 5000, ['#5eae34', '#7fcf4b', '#68b83a', '#8ad656', '#57a22f'], rand, 1, 3);
+  speckle(ctx, W, H, 5500, ['#6b914c', '#82a457', '#90aa65', '#67884a'], rand, 1, 2.2);
   for (let i = 0; i < 40; i++) {
     ctx.fillStyle = ['#ffe66b', '#ffffff', '#ff8fb1'][(rand() * 3) | 0];
     ctx.fillRect(rand() * W, rand() * H, 2, 2);
@@ -125,36 +150,55 @@ export function makeConcreteTexture() {
   return finish(c);
 }
 
-// Colourful sponsor-style barrier panels. u along wall, v up the wall.
+// The four course palettes share the same texel budget as the old 1024 × 128 strip.
+export const BARRIER_ROWS = 4;
 export function makeBarrierTexture() {
-  const W = 1024, H = 128;
-  const [c, ctx] = canvas(W, H);
-  const panels = [
-    { bg: '#1e6fe8', fg: '#ffffff', text: 'TURBO' },
-    { bg: '#ffd21f', fg: '#e8322f', text: 'KART' },
-    { bg: '#e8322f', fg: '#ffffff', text: 'RALLY' },
-    { bg: '#ffffff', fg: '#1e6fe8', text: '★ GO! ★' },
+  const W = 512, H = 64;
+  const [c, ctx] = canvas(W, H * BARRIER_ROWS);
+  const themes = [
+    { trim: '#ba5148', face: '#e8dcca', dark: '#69413d', name: 'PALM COVE' },
+    { trim: '#ba965b', face: '#e6d9b8', dark: '#695638', name: 'SUNRIDGE' },
+    { trim: '#4e8298', face: '#d9e8e8', dark: '#36566b', name: 'LAGOON' },
+    { trim: '#657f69', face: '#e0dfc6', dark: '#405b4d', name: 'PINE LOOP' },
   ];
-  const pw = W / panels.length;
-  panels.forEach((p, i) => {
-    ctx.fillStyle = p.bg; ctx.fillRect(i * pw, 0, pw, H);
-    ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(i * pw, 0, pw, 18);
-    ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(i * pw, H - 18, pw, 18);
-    ctx.fillStyle = p.fg;
-    ctx.font = 'bold 72px "Lilita One", "Arial Black", Impact, sans-serif';
+  themes.forEach((theme, row) => {
+    const y = row * H;
+    // The lower half of the wall face is buried. Keep the artwork above the grade line.
+    ctx.fillStyle = theme.trim; ctx.fillRect(0, y, W, H);
+    ctx.fillStyle = theme.face; ctx.fillRect(0, y + 9, W, 24);
+    ctx.fillStyle = theme.dark; ctx.fillRect(0, y + 32, W, H - 32);
+    const face = ctx.createLinearGradient(0, y + 9, 0, y + 33);
+    face.addColorStop(0, 'rgba(255,246,222,0.20)');
+    face.addColorStop(0.65, 'rgba(255,246,222,0)');
+    face.addColorStop(1, 'rgba(72,51,39,0.21)');
+    ctx.fillStyle = face; ctx.fillRect(0, y + 9, W, 24);
+    for (const x of [0, 128, 384]) {
+      ctx.fillStyle = 'rgba(28,28,28,0.20)'; ctx.fillRect(x, y + 5, 3, 28);
+      ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(x + 3, y + 5, 2, 28);
+      ctx.fillStyle = 'rgba(57,46,42,0.33)';
+      ctx.fillRect(x + 9, y + 12, 2, 2); ctx.fillRect(x + 9, y + 28, 2, 2);
+    }
+    ctx.fillStyle = theme.trim;
+    for (const x of [23, 57, 91, 407, 441, 475]) {
+      ctx.beginPath(); ctx.moveTo(x + 10, y + 11); ctx.lineTo(x + 24, y + 11);
+      ctx.lineTo(x + 14, y + 30); ctx.lineTo(x, y + 30); ctx.fill();
+    }
+    ctx.fillStyle = theme.dark;
+    ctx.font = 'bold 21px "Lilita One", "Microsoft YaHei", "PingFang SC", "Arial Black", Impact, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(p.text, i * pw + pw / 2, H / 2 + 4);
-    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(i * pw, 0, 4, H);
+    ctx.fillText(theme.name, W / 2, y + 22, 224);
   });
-  return finish(c);
+  const texture = finish(c);
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  return texture;
 }
 
 // Bridge parapet: blue & white chevron bands. u along, v up
 export function makeRailTexture() {
   const W = 256, H = 64;
   const [c, ctx] = canvas(W, H);
-  ctx.fillStyle = '#f5f7fa'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#2563d9';
+  ctx.fillStyle = '#eaf0ec'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#4a7995';
   for (let x = -H; x < W + H; x += 64) {
     ctx.beginPath();
     ctx.moveTo(x, H); ctx.lineTo(x + 32, H); ctx.lineTo(x + 32 + H, 0); ctx.lineTo(x + H, 0);
@@ -181,6 +225,19 @@ export function makeBoostTexture() {
   }
   ctx.strokeStyle = '#7a2a00'; ctx.lineWidth = 8; ctx.strokeRect(4, -10, W - 8, H + 20);
   return finish(c);
+}
+
+// Soft mask for the light spill around an illuminated boost pad.
+export function makeBoostHaloTexture() {
+  const [c, ctx] = canvas(64, 128);
+  ctx.scale(1, 2);
+  const glow = ctx.createRadialGradient(32, 32, 5, 32, 32, 32);
+  glow.addColorStop(0, 'rgba(255,255,255,0.9)');
+  glow.addColorStop(0.45, 'rgba(255,255,255,0.38)');
+  glow.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 64, 64);
+  return finish(c, { repeat: false });
 }
 
 // Jump ramp top: blue/white stripes with yellow arrow; v along ramp.
@@ -216,7 +273,7 @@ export function makeBannerTexture(title) {
   const W = 1024, H = 128;
   const [c, ctx] = canvas(W, H);
   const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#ff4d3d'); g.addColorStop(1, '#c81e1e');
+  g.addColorStop(0, '#ca6754'); g.addColorStop(1, '#a6463c');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   // checkered ends
   const S = 16;

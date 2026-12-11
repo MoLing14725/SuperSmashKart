@@ -1,6 +1,7 @@
 // Items: item boxes, roulette, projectiles & hazards. See ARCHITECTURE.md §3.
 import * as THREE from 'three';
-import { PHYSICS, ITEMS } from './config.js';
+import { ONLINE_ITEM_CYCLE, RACE_RULES, kartHullHit } from './race-rules.js';
+import { PHYSICS, ITEMS, ITEM_TRAIL_DISTANCE, ITEM_TRAIL_HEIGHT, TRAILABLE_ITEMS } from './config.js';
 import { bus } from './events.js';
 
 // models.js is owned by another agent; load it defensively so a missing/broken module never breaks items.
@@ -18,10 +19,10 @@ try {
 const BOX_RESPAWN = 2.0;
 const BOX_SCALE_IN = 0.4;
 const BOX_PICK_RADIUS = 1.2;
-const ROULETTE_PLAYER = 1.6;
+const ROULETTE_PLAYER = RACE_RULES.itemDraw;
 const ROULETTE_AI_MIN = 0.45;
 const ROULETTE_AI_MAX = 0.9;
-const USE_COOLDOWN = 0.28;
+const USE_COOLDOWN = RACE_RULES.itemCooldown;
 const OWNER_GRACE = 0.4;
 
 const SHELL_RADIUS = 0.75;
@@ -57,6 +58,25 @@ const WEIGHTS = [
 const ITEM_ORDER = ['mushroom', 'triple_mushroom', 'banana', 'green_shell', 'red_shell', 'star', 'lightning', 'blue_shell'];
 const ROULETTE_CYCLE = ITEMS && ITEMS.length ? ITEMS : ITEM_ORDER;
 
+function rouletteDisplay(pool, seed, elapsed, duration) {
+  const slowAt = Math.max(0, duration - 0.4);
+  const fast = Math.floor(Math.min(elapsed, slowAt) / 0.07);
+  const slow = Math.floor(Math.max(0, elapsed - slowAt) / 0.14);
+  return pool[(seed + fast + slow) % pool.length];
+}
+
+function itemChassisContact(item, kart, shell) {
+  const from = shell ? item.previous : item.pos;
+  const x = from.x - kart.position.x, z = from.z - kart.position.z;
+  const dx = item.pos.x - from.x, dz = item.pos.z - from.z;
+  if (Math.abs(x) > 3 + Math.abs(dx) || Math.abs(z) > 3 + Math.abs(dz)) return Infinity;
+  const heading = (kart.heading ?? 0) + (kart._bodyYaw ?? 0);
+  const contact = kartHullHit(x, z, dx, dz, Math.sin(heading), Math.cos(heading), item.radius, kartRadius(kart) / RACE_RULES.kartRadius);
+  if (contact === Infinity) return contact;
+  const gap = kart.position.y + (kart.hopY ?? 0) + 0.4 - THREE.MathUtils.lerp(from.y, item.pos.y, contact);
+  return Math.abs(gap) < 1.25 ? contact : Infinity;
+}
+
 // Model normalization targets (max dimension in meters)
 const MODEL_SIZE = { item_box: 1.7, banana: 1.0, green_shell: 1.1, red_shell: 1.1, blue_shell: 1.5 };
 
@@ -73,6 +93,20 @@ function kartForward(kart, out) {
   return out.set(Math.sin(h), 0, Math.cos(h));
 }
 function kartRadius(kart) { return finite(kart.radius, PHYSICS.kartRadius); }
+
+function shellContact(shell, target, radius, height) {
+  const x = shell.previous.x - target.x, z = shell.previous.z - target.z;
+  const dx = shell.pos.x - shell.previous.x, dz = shell.pos.z - shell.previous.z;
+  const c = x * x + z * z - radius * radius;
+  let at = 0;
+  if (c > 0) {
+    const a = dx * dx + dz * dz, b = x * dx + z * dz;
+    const discriminant = b * b - a * c;
+    if (a === 0 || b >= 0 || discriminant < 0) return Infinity;
+    at = (-b - Math.sqrt(discriminant)) / a;
+  }
+  return at <= 1 && Math.abs(THREE.MathUtils.lerp(shell.previous.y, shell.pos.y, at) - target.y) <= height ? at : Infinity;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Fallback models (used when models.js is missing or throws)
@@ -155,7 +189,7 @@ function buildFallbackModel(type) {
 
 // Wraps a model in a holder whose origin is the model's bottom-centre (or centre for boxes),
 // normalized to a sensible size.
-function buildItemVisual(type) {
+export function buildItemVisual(type) {
   let model = null;
   if (createItemModelFn) {
     try {
@@ -208,12 +242,15 @@ export class ItemSystem {
     this.time = 0;
 
     this.boxes = [];
+    this.onlineBoxesReady = false;
     this.entities = [];   // active projectiles/hazards
     this.pools = new Map(); // type -> holder[]
-    this.roulettes = new Map(); // kart -> { timer, duration, display, cycleTimer, final }
+    this.trailing = new Map(); // kart -> held item mesh
+    this.roulettes = new Map(); // kart -> { slot, timer, duration, seed, final }
+    this._onlineRoulette = { kart: null, slot: null, timer: 0, duration: ROULETTE_PLAYER, seed: 0 };
     this.kartState = new Map(); // kart -> { prevItem, cooldown }
     this._hazards = [];
-    this._rouletteOut = { spinning: false, displayItem: null };
+    this._rouletteOut = { spinning: false, displayItem: null, slot: null, count: 0 };
 
     const positions = track?.itemBoxPositions || [];
     for (let i = 0; i < positions.length; i++) {
@@ -227,16 +264,17 @@ export class ItemSystem {
       const holder = buildItemVisual('item_box');
       holder.position.copy(base);
       this.group.add(holder);
-      this.boxes.push({ base, holder, active: true, timer: 0, scaleT: 1, phase: i * 0.7 });
+      this.boxes.push({ index: i, base, holder, active: true, timer: 0, scaleT: 1, phase: i * 0.7 });
     }
   }
 
   // ------------------------------------------------------------------ public API
-  update(dt, time) {
-    if (!(dt > 0)) return;
-    dt = Math.min(dt, 0.1);
+  update(dt, time, onlineRace = null) {
+    if (!(dt > 0) && !onlineRace) return;
+    dt = THREE.MathUtils.clamp(dt, 0, 0.1);
     this.time = Number.isFinite(time) ? time : this.time + dt;
-    try { this._updateBoxes(dt); } catch (err) { console.error('[items] boxes', err); }
+    try { this._updateBoxes(dt, onlineRace); } catch (err) { console.error('[items] boxes', err); }
+    if (!dt) return;
     try { this._updateRoulettes(dt); } catch (err) { console.error('[items] roulette', err); }
     try { this._updateUse(dt); } catch (err) { console.error('[items] use', err); }
     try { this._updateEntities(dt); } catch (err) { console.error('[items] entities', err); }
@@ -256,15 +294,53 @@ export class ItemSystem {
 
   rouletteState(kart) {
     const o = this._rouletteOut;
-    const r = kart ? this.roulettes.get(kart) : null;
-    if (r) { o.spinning = true; o.displayItem = r.display; }
-    else { o.spinning = false; o.displayItem = kart?.item ?? null; }
+    const remoteDraw = kart && this._onlineRoulette.kart === kart;
+    const r = remoteDraw ? this._onlineRoulette : this.roulettes.get(kart);
+    o.spinning = !!r;
+    o.slot = r?.slot ?? null;
+    o.displayItem = r ? rouletteDisplay(remoteDraw ? ONLINE_ITEM_CYCLE : ROULETTE_CYCLE, r.seed, r.timer, r.duration) : kart?.item ?? null;
     o.count = kart?.itemCount ?? 0;
     return o;
   }
 
+  syncOnlineRoulette(kart, racer, elapsed) {
+    const r = this._onlineRoulette;
+    const active = racer.drawUntil > 0 && !kart.finished;
+    r.kart = active ? kart : null;
+    if (!active) return;
+    r.slot = racer.pickupSlot;
+    r.seed = racer.pickupCount ?? 0;
+    r.timer = THREE.MathUtils.clamp(r.duration - (racer.drawUntil - elapsed) / 1000, 0, r.duration);
+  }
+
+  syncTrailingItem(kart, item, position) {
+    let held = this.trailing.get(kart);
+    if (held && held.userData.type !== item) {
+      this._release(held);
+      this.trailing.delete(kart);
+      held = null;
+    }
+    kart.trailingItem = item;
+    if (!item) return;
+    if (!held) {
+      held = this._acquire(item);
+      held.name = 'trailing-item';
+      held.scale.setScalar(0.78);
+      this.trailing.set(kart, held);
+    }
+    const anchor = kart.model?.anchors?.itemHold;
+    if (position) held.position.copy(position);
+    else if (anchor) anchor.getWorldPosition(held.position);
+    else {
+      held.position.copy(kart.position).addScaledVector(kartForward(kart, _v1), -ITEM_TRAIL_DISTANCE);
+      held.position.y += ITEM_TRAIL_HEIGHT;
+    }
+    held.rotation.y = kart.heading;
+  }
+
   dispose() {
     for (const e of this.entities) this._release(e.holder);
+    for (const kart of this.trailing.keys()) this.syncTrailingItem(kart, null);
     this.entities.length = 0;
     this.roulettes.clear();
     this.kartState.clear();
@@ -290,48 +366,54 @@ export class ItemSystem {
   }
 
   // ------------------------------------------------------------------ boxes
-  _updateBoxes(dt) {
+  _updateBoxes(dt, onlineRace) {
     const t = this.time;
     for (const b of this.boxes) {
       const h = b.holder;
-      if (!b.active) {
+      if (onlineRace) {
+        const available = onlineRace.boxes[b.index] <= onlineRace.elapsed;
+        if (available !== b.active && this.onlineBoxesReady) {
+          if (available) b.scaleT = 0;
+          else bus.emit('item:pickup', { position: b.base });
+        }
+        b.active = h.visible = available;
+        if (!available) continue;
+      } else if (!b.active) {
         b.timer -= dt;
         if (b.timer <= 0) { b.active = true; b.scaleT = 0; h.visible = true; }
         else continue;
       }
       if (b.scaleT < 1) b.scaleT = Math.min(1, b.scaleT + dt / BOX_SCALE_IN);
-      // easeOutBack
-      const x = b.scaleT, c1 = 1.9, c3 = c1 + 1;
-      const s = x >= 1 ? 1 : Math.max(0.001, 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2));
+      const remaining = 1 - b.scaleT;
+      const s = Math.max(0.001, 1 + remaining * remaining * (1.65 - 2.65 * remaining));
       h.scale.setScalar(s);
-      h.position.set(b.base.x, b.base.y + Math.sin(t * 2.4 + b.phase) * 0.22, b.base.z);
-      h.rotation.set(Math.sin(t * 1.3 + b.phase) * 0.35, t * 1.6 + b.phase, Math.cos(t * 1.1 + b.phase) * 0.25);
+      h.position.set(b.base.x, b.base.y - remaining * remaining * 0.35 + Math.sin(t * 2.4 + b.phase) * 0.17, b.base.z);
+      h.rotation.set(Math.sin(t * 1.3 + b.phase) * 0.27, t * 1.6 + b.phase, Math.cos(t * 1.1 + b.phase) * 0.19);
 
-      if (b.scaleT < 0.5) continue;
+      if (onlineRace || b.scaleT < 0.5) continue;
       for (const k of this.karts) {
         if (!k || !k.position) continue;
         const r = kartRadius(k) + BOX_PICK_RADIUS;
         const dx = k.position.x - b.base.x, dz = k.position.z - b.base.z;
         const dy = (k.position.y + 0.6) - b.base.y;
-        if (dx * dx + dz * dz < r * r && Math.abs(dy) < 2.6) {
-          this._pickupBox(b, k);
-          break;
-        }
+        if (dx * dx + dz * dz < r * r && Math.abs(dy) < 2.6 && this._pickupBox(b, k)) break;
       }
     }
+    if (onlineRace) this.onlineBoxesReady = true;
   }
 
   _pickupBox(b, kart) {
+    if (kart.itemUseBlocked || kart.reserveItem != null || this.roulettes.has(kart)) return false;
+    const slot = kart.item == null ? 0 : 1;
+    const final = this._rollItem(kart);
+    const duration = kart.isPlayer ? ROULETTE_PLAYER : ROULETTE_AI_MIN + Math.random() * (ROULETTE_AI_MAX - ROULETTE_AI_MIN);
+    this.roulettes.set(kart, { slot, timer: 0, duration, final, seed: (Math.random() * ROULETTE_CYCLE.length) | 0 });
     b.active = false;
     b.timer = BOX_RESPAWN;
     b.holder.visible = false;
     bus.emit('item:pickup', { kart, position: b.base });
-    if (kart.item == null && !this.roulettes.has(kart) && !kart.finished) {
-      const final = this._rollItem(kart);
-      const dur = kart.isPlayer ? ROULETTE_PLAYER : ROULETTE_AI_MIN + Math.random() * (ROULETTE_AI_MAX - ROULETTE_AI_MIN);
-      this.roulettes.set(kart, { timer: 0, duration: dur, final, display: ROULETTE_CYCLE[(Math.random() * ROULETTE_CYCLE.length) | 0], cycleTimer: 0 });
-      bus.emit('item:roulette', { kart });
-    }
+    bus.emit('item:roulette', { kart, slot });
+    return true;
   }
 
   _rollItem(kart) {
@@ -342,7 +424,8 @@ export class ItemSystem {
     const row = n <= 1 ? 3 : Math.round(((place - 1) / (n - 1)) * 7);
     const weights = WEIGHTS[Math.min(7, Math.max(0, row))];
     const blueActive = this.entities.some((e) => e.type === 'blue_shell' && !e.dead)
-      || this.karts.some((k) => k && k.item === 'blue_shell');
+      || this.karts.some(k => k && (k.item === 'blue_shell' || k.reserveItem === 'blue_shell' ||
+        this.roulettes.get(k)?.final === 'blue_shell'));
     let total = 0;
     for (let i = 0; i < ITEM_ORDER.length; i++) {
       if (ITEM_ORDER[i] === 'blue_shell' && (blueActive || place === 1)) continue;
@@ -360,21 +443,19 @@ export class ItemSystem {
   _updateRoulettes(dt) {
     for (const [kart, r] of this.roulettes) {
       r.timer += dt;
-      r.cycleTimer -= dt;
-      const remaining = r.duration - r.timer;
-      if (r.cycleTimer <= 0) {
-        // slow down near the end
-        r.cycleTimer = remaining < 0.4 ? 0.14 : 0.07;
-        let idx = ROULETTE_CYCLE.indexOf(r.display);
-        idx = (idx + 1 + ((Math.random() * 2) | 0)) % ROULETTE_CYCLE.length;
-        r.display = ROULETTE_CYCLE[idx];
-      }
       if (r.timer >= r.duration) {
         this.roulettes.delete(kart);
-        kart.item = r.final;
-        kart.itemCount = r.final === 'triple_mushroom' ? 3 : 1;
-        this._getState(kart).cooldown = 0.2; // avoid instant-fire if the button is still being tapped
-        bus.emit('item:got', { kart, item: r.final });
+        const count = r.final === 'triple_mushroom' ? 3 : 1;
+        if (r.slot === 0) {
+          kart.item = r.final;
+          kart.itemCount = count;
+          const state = this._getState(kart);
+          state.cooldown = Math.max(state.cooldown, RACE_RULES.itemDrawRecovery);
+        } else {
+          kart.reserveItem = r.final;
+          kart.reserveItemCount = count;
+        }
+        bus.emit('item:got', { kart, item: r.final, slot: r.slot });
       }
     }
   }
@@ -394,17 +475,27 @@ export class ItemSystem {
       const pressed = !!kart.input?.item;
       const edge = pressed && !s.prevItem;
       s.prevItem = pressed;
-      if (!edge || s.cooldown > 0) continue;
-      if (kart.item == null || this.roulettes.has(kart)) continue;
-      if (kart.controlsLocked && !kart.finished) continue;
-      s.cooldown = USE_COOLDOWN;
+      const usable = kart.item != null && !kart.itemUseBlocked && s.cooldown <= 0;
+      if (kart.trailingItem) {
+        const sameItem = usable && kart.trailingItem === kart.item;
+        if (sameItem && kart.input?.itemHeld) this.syncTrailingItem(kart, kart.item);
+        else {
+          this.syncTrailingItem(kart, null);
+          if (sameItem && kart.input?.itemReleased) this._useItem(kart);
+        }
+        continue;
+      }
+      if (!edge || !usable) continue;
+      if (kart.input?.itemHeld && TRAILABLE_ITEMS.includes(kart.item)) {
+        this.syncTrailingItem(kart, kart.item);
+        continue;
+      }
       this._useItem(kart);
     }
   }
 
   _useItem(kart) {
     const item = kart.item;
-    let consumed = true;
     try {
       switch (item) {
         case 'mushroom':
@@ -417,20 +508,27 @@ export class ItemSystem {
         case 'blue_shell': this._spawnBlue(kart); break;
         case 'star': kart.startStar?.(PHYSICS.starTime); break;
         case 'lightning': this._lightning(kart); break;
-        default: consumed = true;
+        default: return;
       }
     } catch (err) {
       console.error('[items] use failed', item, err);
+      return;
     }
+    this._consumeSlot(kart);
     bus.emit('item:use', { kart, item: item === 'triple_mushroom' ? 'mushroom' : item });
-    if (consumed) {
-      const count = finite(kart.itemCount, 1) - 1;
-      if (item === 'triple_mushroom' && count > 0) {
-        kart.itemCount = count;
-      } else {
-        kart.item = null;
-        kart.itemCount = 0;
-      }
+  }
+
+  _consumeSlot(kart) {
+    this._getState(kart).cooldown = USE_COOLDOWN;
+    if (kart.item === 'triple_mushroom' && kart.itemCount > 1) {
+      kart.itemCount--;
+    } else {
+      kart.item = kart.reserveItem ?? null;
+      kart.itemCount = kart.reserveItemCount ?? 0;
+      kart.reserveItem = null;
+      kart.reserveItemCount = 0;
+      const pending = this.roulettes.get(kart);
+      if (pending?.slot === 1) pending.slot = 0;
     }
   }
 
@@ -438,12 +536,11 @@ export class ItemSystem {
     bus.emit('item:lightning', { by });
     for (const k of this.karts) {
       if (!k || k === by) continue;
-      if (finite(k.starTimer) > 0) continue;
-      k.applyHit?.('shrink');
-      // lose held item (and roulette)
-      if (k.item != null || this.roulettes.has(k)) {
-        k.item = null; k.itemCount = 0; this.roulettes.delete(k);
-      }
+      if (!k.applyHit?.('shrink')) continue;
+      if (k.trailingItem) this.syncTrailingItem(k, null);
+      k.item = null; k.itemCount = 0;
+      k.reserveItem = null; k.reserveItemCount = 0;
+      this.roulettes.delete(k);
       bus.emit('item:hit', { kart: k, item: 'lightning', by });
     }
   }
@@ -454,6 +551,7 @@ export class ItemSystem {
     let h = list && list.length ? list.pop() : null;
     if (!h) h = buildItemVisual(type);
     h.visible = true;
+    h.name = '';
     h.scale.setScalar(1);
     h.rotation.set(0, 0, 0);
     this.group.add(h);
@@ -484,7 +582,7 @@ export class ItemSystem {
   _makeEntity(type, owner, pos) {
     const e = {
       type, owner, dead: false, age: 0,
-      pos: pos.clone(), vel: new THREE.Vector3(),
+      pos: pos.clone(), previous: pos.clone(), vel: new THREE.Vector3(),
       t: finite(owner?.trackT, undefined),
       bounces: 0, life: 0, flying: false,
       holder: this._acquire(type),
@@ -598,6 +696,7 @@ export class ItemSystem {
     for (let i = 0; i < ents.length; i++) {
       const e = ents[i];
       if (e.dead) continue;
+      e.previous.copy(e.pos);
       e.age += dt;
       switch (e.type) {
         case 'banana': this._simBanana(e, dt); break;
@@ -799,8 +898,7 @@ export class ItemSystem {
   }
 
   _hitKart(kart, kind, item, by) {
-    if (finite(kart.starTimer) > 0 || finite(kart.invulnTimer) > 0) return false;
-    kart.applyHit?.(kind);
+    if (!kart.applyHit?.(kind)) return false;
     bus.emit('item:hit', { kart, item, by });
     return true;
   }
@@ -818,27 +916,35 @@ export class ItemSystem {
       const e = ents[i];
       if (e.dead || e.type === 'blue_shell') continue;
       if (e.type === 'banana' && e.flying && e.vel.y > 0) continue;
+      const shell = e.type === 'green_shell' || e.type === 'red_shell';
       // vs karts
       for (const k of karts) {
-        if (!k || !k.position) continue;
+        if (!k || !k.position || k.respawnTimer > 0) continue;
         if (k === e.owner && e.age < OWNER_GRACE) continue;
-        const r = kartRadius(k) + e.radius;
-        const dx = k.position.x - e.pos.x, dz = k.position.z - e.pos.z;
-        const dy = (k.position.y + 0.4) - e.pos.y;
-        if (dx * dx + dz * dz > r * r || Math.abs(dy) > 1.9) continue;
+        const chassisHit = itemChassisContact(e, k, shell);
+        if (shell && k !== e.owner && !k.itemUseBlocked) {
+          const held = this.trailing.get(k);
+          if (held) {
+            const guardHit = shellContact(e, held.position, e.radius + 0.65, 1.3);
+            if (guardHit < Infinity && guardHit <= chassisHit) {
+              _v3.copy(held.position);
+              this.syncTrailingItem(k, null);
+              this._consumeSlot(k);
+              this._kill(e, false);
+              bus.emit('item:block', { kart: k, position: _v3 });
+              break;
+            }
+          }
+        }
+        if (chassisHit === Infinity) continue;
         if (finite(k.starTimer) > 0) {
           // starred karts smash items
           e.dead = true;
           bus.emit('item:explode', { position: e.pos.clone(), radius: 1.4, kind: 'small' });
           break;
         }
-        if (e.type === 'banana') {
-          if (this._hitKart(k, 'spin', 'banana', e.owner) || finite(k.invulnTimer) <= 0) e.dead = true;
-          else continue; // invulnerable karts pass over bananas
-        } else {
-          this._hitKart(k, 'tumble', e.type, e.owner);
-          this._kill(e, true);
-        }
+        if (!this._hitKart(k, e.type === 'banana' ? 'spin' : 'tumble', e.type, e.owner)) continue;
+        this._kill(e, true);
         break;
       }
       if (e.dead) continue;

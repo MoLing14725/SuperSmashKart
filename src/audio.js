@@ -146,6 +146,7 @@ export class AudioEngine {
     on('item:roulette', (d) => { if (isP(d.kart)) { this._rouletteActive = true; this._rouletteTimer = 0; this._rouletteElapsed = 0; } });
     on('item:got', (d) => { if (isP(d.kart)) { this._rouletteActive = false; this.gotItem(); } });
     on('item:use', (d) => { if (isP(d.kart)) this.throwSound(d.item); });
+    on('item:block', (d) => { if (isP(d.kart)) this.beep(610, 0.15, 'triangle', 0.18); });
     on('item:hit', (d) => { if (isP(d.by) && !isP(d.kart)) this.beep(1320, 0.12, 'square', 0.08); });
     on('item:explode', (d) => { const small = d.kind === 'small' || (d.radius != null && d.radius < 3); this.atPos(d.position, small ? 0.35 : 1, (g) => (small ? this.pop(g) : this.explosion(g))); });
     on('item:lightning', () => this.zap());

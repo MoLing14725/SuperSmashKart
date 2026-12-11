@@ -2,18 +2,25 @@
 // See ARCHITECTURE.md §3. No per-frame allocations in update().
 import * as THREE from 'three';
 import { bus } from './events.js';
+import { TireMarks } from './tire-marks.js';
+import { BoostTrails } from './boost-trails.js';
+import { UnityVfx } from './unity-vfx.js';
 
-const ADD_COUNT = 5000;     // additive glow / spark particles
-const SMOKE_COUNT = 2200;   // alpha-blended smoke / dust particles
-const CHUNK_COUNT = 700;    // instanced cubes: shards, debris, confetti, grass flecks
+const ADD_COUNT = 3000;     // additive glow / spark particles
+const SMOKE_COUNT = 1200;   // alpha-blended smoke / dust particles
+const CHUNK_COUNT = 450;    // instanced shards, debris, confetti, grass flecks
 const FIREBALLS = 10;
 const RINGS = 16;
 const STAR_SLOTS = 8;
 const STARS_PER = 5;
-const STREAKS = 70;
+const STREAKS = 38;
+const STREAK = 2;
+const WHEEL_SPARK = 3;
+const GROUND_SMOKE = -1;
 
 const DRIFT_COLORS = [0xffffff, 0x3fb8ff, 0xff9a1f, 0xe040fb];
 const DRIFT_COLORS_HOT = [0xffffff, 0xa8e2ff, 0xffcf70, 0xf49cff];
+const TURBO_HUES = [undefined, 'blue', 'amber', 'violet'];
 
 // scratch (module-level, reused)
 const _v = new THREE.Vector3();
@@ -21,6 +28,10 @@ const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
+const _leftExhaust = new THREE.Vector3();
+const _rightExhaust = new THREE.Vector3();
+const _jet = new THREE.Vector3();
+const _jetSide = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
 const _s = new THREE.Vector3();
@@ -30,6 +41,11 @@ const _c1 = new THREE.Color();
 const _c2 = new THREE.Color();
 const _drawSize = new THREE.Vector2();
 const _zAxis = new THREE.Vector3(0, 0, 1);
+const _up = new THREE.Vector3(0, 1, 0);
+const _tireBack = new THREE.Vector3();
+const _tireAxis = new THREE.Vector3();
+const _launchWake = new THREE.Vector3();
+const _particleGround = new THREE.Vector3();
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const finite = (n, d = 0) => (Number.isFinite(n) ? n : d);
@@ -57,15 +73,21 @@ function makeSmokeTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d');
-  // a few overlapping soft blobs -> puffy cloud silhouette
-  const blobs = [[64, 64, 44, 0.9], [44, 56, 30, 0.7], [84, 58, 30, 0.7], [58, 82, 28, 0.6], [80, 80, 26, 0.6], [62, 40, 26, 0.6]];
-  for (const [x, y, r, a] of blobs) {
-    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+  // Overlapping, irregular wisps share one softly feathered atlas tile.
+  const wisps = [[61, 63, 41, 0.50, 0.81], [37, 61, 27, 0.36, 0.69], [88, 58, 30, 0.36, 0.70],
+    [76, 77, 28, 0.27, 0.62], [50, 79, 23, 0.22, 0.65], [62, 45, 25, 0.26, 0.84]];
+  for (const [x, y, r, a, squish] of wisps) {
+    g.save();
+    g.translate(x, y);
+    g.scale(1, squish);
+    const grad = g.createRadialGradient(0, 0, 0, 0, 0, r);
     grad.addColorStop(0, `rgba(255,255,255,${a})`);
-    grad.addColorStop(0.6, `rgba(255,255,255,${a * 0.45})`);
+    grad.addColorStop(0.44, `rgba(255,255,255,${a * 0.7})`);
+    grad.addColorStop(0.76, `rgba(255,255,255,${a * 0.23})`);
     grad.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = grad;
-    g.fillRect(0, 0, 128, 128);
+    g.fillRect(-r, -r, r * 2, r * 2);
+    g.restore();
   }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
@@ -80,15 +102,24 @@ const POINT_VERT = /* glsl */`
   attribute float aSize;
   attribute float aRot;
   attribute float aShape;
+  attribute vec4 aGroundPlane;
   uniform float uScale;
   varying vec4 vColor;
   varying float vRot;
   varying float vShape;
+  varying vec3 vGround;
   void main() {
     vColor = aColor; vRot = aRot; vShape = aShape;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
     gl_PointSize = aSize * uScale / max(0.2, -mv.z);
+    if (aShape < -0.5 || aShape > 2.5) {
+      vec3 worldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+      vec3 normal = mat3(viewMatrix) * aGroundPlane.xyz;
+      vGround = vec3(dot(aGroundPlane.xyz, worldPos) - aGroundPlane.w, normal.xy * aSize);
+    } else {
+      vGround = vec3(0.0);
+    }
     if (aSize <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }
 `;
@@ -97,19 +128,57 @@ const POINT_FRAG = /* glsl */`
   varying vec4 vColor;
   varying float vRot;
   varying float vShape;
+  varying vec3 vGround;
+  float sparkRay(vec2 p, vec2 heading, float reach, float width) {
+    float along = dot(p, heading);
+    float across = abs(p.x * heading.y - p.y * heading.x);
+    float taper = 1.0 - smoothstep(0.06, reach, along);
+    return smoothstep(-0.025, 0.045, along) * taper
+      * (1.0 - smoothstep(0.0, width * (0.28 + 0.72 * taper), across));
+  }
   void main() {
     vec2 p = gl_PointCoord - 0.5;
     float c = cos(vRot), s = sin(vRot);
     p = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
-    float a = texture2D(uMap, p + 0.5).a;
-    if (vShape > 0.5) {
-      vec2 q = abs(p * 2.0);
-      float star = max(0.0, 1.0 - q.x * 7.0) * max(0.0, 1.0 - q.y) + max(0.0, 1.0 - q.y * 7.0) * max(0.0, 1.0 - q.x);
-      a = max(a * 0.75, star);
+    vec3 color = vColor.rgb;
+    float a;
+    if (vShape > 2.5) {
+      vec2 center = p + vec2(0.10, 0.0);
+      float radius = length(center);
+      float core = 1.0 - smoothstep(0.026, 0.125, radius);
+      float halo = 1.0 - smoothstep(0.06, 0.36, radius);
+      float rays = max(sparkRay(center, vec2(1.0, 0.0), 0.52, 0.053),
+        max(sparkRay(center, vec2(0.78, 0.63), 0.39, 0.043),
+          sparkRay(center, vec2(0.84, -0.54), 0.33, 0.048)));
+      a = min(1.0, core * 0.95 + halo * 0.48 + rays * 0.95);
+      color = mix(color * (2.2 + 0.6 * rays), vec3(2.35), core * 0.58);
+    } else if (vShape > 1.5) {
+      // Narrow hot core with a soft coloured envelope and a tapered tail.
+      float along = p.x * 2.0;
+      float life = smoothstep(-0.98, 0.42, along) * (1.0 - smoothstep(0.63, 0.98, along));
+      float width = mix(0.024, 0.085, smoothstep(-0.8, 0.54, along));
+      float distance = abs(p.y);
+      float core = 1.0 - smoothstep(width * 0.18, width * 0.55, distance);
+      float edge = 1.0 - smoothstep(width * 0.6, width * 2.1, distance);
+      a = life * (edge * 0.38 + core * 0.62);
+      color = mix(color, vec3(1.0), 0.54 * core * life);
+    } else {
+      a = texture2D(uMap, p + 0.5).a;
+      if (vShape > 0.5) {
+        vec2 q = abs(p * 2.0);
+        float star = max(0.0, 1.0 - q.x * 7.0) * max(0.0, 1.0 - q.y) + max(0.0, 1.0 - q.y * 7.0) * max(0.0, 1.0 - q.x);
+        a = max(a * 0.37, star);
+      }
+    }
+    if (vShape < -0.5 || vShape > 2.5) {
+      // Use the unrotated billboard coordinates to feather before the road occludes it.
+      vec2 offset = vec2(gl_PointCoord.x - 0.5, 0.5 - gl_PointCoord.y);
+      float fadeEnd = vShape > 2.5 ? 0.15 : 0.24;
+      a *= smoothstep(0.025, fadeEnd, vGround.x + dot(vGround.yz, offset));
     }
     a *= vColor.a;
     if (a < 0.004) discard;
-    gl_FragColor = vec4(vColor.rgb, a);
+    gl_FragColor = vec4(color, a);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -139,6 +208,7 @@ class PointPool {
     this.spin = new Float32Array(count);
 
     const geo = new THREE.BufferGeometry();
+    geo.setDrawRange(0, 0);
     this.aPos = new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
     this.aCol = new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage);
     this.aSize = new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage);
@@ -149,6 +219,8 @@ class PointPool {
     geo.setAttribute('aSize', this.aSize);
     geo.setAttribute('aRot', this.aRot);
     geo.setAttribute('aShape', this.aShape);
+    this.aGroundPlane = new THREE.BufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aGroundPlane', this.aGroundPlane);
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
     this.geometry = geo;
     this.material = new THREE.ShaderMaterial({
@@ -161,6 +233,7 @@ class PointPool {
     });
     this.points = new THREE.Points(geo, this.material);
     this.points.frustumCulled = false;
+    this.points.visible = false;
     const uScale = this.material.uniforms.uScale;
     this.points.onBeforeRender = (renderer, scene, camera) => {
       if (!camera?.isPerspectiveCamera) return;
@@ -169,8 +242,8 @@ class PointPool {
     };
   }
 
-  // colors are THREE.Color (linear); alpha 0..1; shape 0 = soft dot, 1 = sparkle
-  spawn(x, y, z, vx, vy, vz, life, s0, s1, col0, col1, alpha, grav, drag, shape = 0, spin = 0) {
+  // Shape 0: soft dot. Shape 1: sparkle. STREAK and WHEEL_SPARK use a screen angle.
+  spawn(x, y, z, vx, vy, vz, life, s0, s1, col0, col1, alpha, grav, drag, shape = 0, spin = 0, normal, ground) {
     const i = this.cursor;
     this.cursor = (i + 1) % this.n;
     const i3 = i * 3;
@@ -184,9 +257,15 @@ class PointPool {
     this.grav[i] = grav;
     this.drag[i] = drag;
     this.shape[i] = shape;
-    this.spin[i] = spin;
-    this.rot[i] = Math.random() * Math.PI * 2;
+    const directional = shape === STREAK || shape === WHEEL_SPARK;
+    this.spin[i] = directional ? 0 : spin;
+    this.rot[i] = directional ? spin : Math.random() * Math.PI * 2;
     this.size[i] = s0;
+    if (shape === GROUND_SMOKE || shape === WHEEL_SPARK) {
+      this.aGroundPlane.setXYZW(i, normal.x, normal.y, normal.z, normal.dot(ground));
+      this.aGroundPlane.addUpdateRange(i * 4, 4);
+      this.aGroundPlane.needsUpdate = true;
+    }
     const i4 = i * 4;
     this.col[i4] = col0.r; this.col[i4 + 1] = col0.g; this.col[i4 + 2] = col0.b;
     this.col[i4 + 3] = this.fadeIn ? 0 : alpha;
@@ -195,36 +274,50 @@ class PointPool {
 
   update(dt) {
     if (this.alive === 0) return;
-    let alive = 0;
-    const { pos, vel, life, maxLife, s0, s1, c0, c1, a0, grav, drag, col, size, rot, spin } = this;
+    let alive = 0, first = this.n, last = -1;
+    const { pos, vel, life, maxLife, s0, s1, c0, c1, a0, grav, drag, col, size, shape, rot, spin } = this;
     for (let i = 0; i < this.n; i++) {
       if (life[i] <= 0) continue;
       life[i] -= dt;
       if (life[i] <= 0) { size[i] = 0; col[i * 4 + 3] = 0; continue; }
       alive++;
+      first = Math.min(first, i);
+      last = i;
       const i3 = i * 3;
       const d = Math.max(0, 1 - drag[i] * dt);
       vel[i3] *= d; vel[i3 + 1] = vel[i3 + 1] * d - grav[i] * dt; vel[i3 + 2] *= d;
       pos[i3] += vel[i3] * dt; pos[i3 + 1] += vel[i3 + 1] * dt; pos[i3 + 2] += vel[i3 + 2] * dt;
       const f = 1 - life[i] / maxLife[i];
-      size[i] = s0[i] + (s1[i] - s0[i]) * f;
+      const grow = this.fadeIn ? f * (2 - f) : f;
+      size[i] = s0[i] + (s1[i] - s0[i]) * grow;
       rot[i] += spin[i] * dt;
       const i4 = i * 4;
       col[i4] = c0[i3] + (c1[i3] - c0[i3]) * f;
       col[i4 + 1] = c0[i3 + 1] + (c1[i3 + 1] - c0[i3 + 1]) * f;
       col[i4 + 2] = c0[i3 + 2] + (c1[i3 + 2] - c0[i3 + 2]) * f;
       const fin = this.fadeIn ? Math.min(1, f * 6) : 1;
-      col[i4 + 3] = a0[i] * fin * (1 - f) * (this.fadeIn ? 1 : (1 - f * 0.3));
+      const fade = shape[i] === WHEEL_SPARK ? 1 - f * f * f : (1 - f) * (1 - f * 0.6);
+      col[i4 + 3] = a0[i] * fin * fin * fade;
     }
     this.alive = alive;
-    this.aPos.needsUpdate = true;
-    this.aCol.needsUpdate = true;
-    this.aSize.needsUpdate = true;
-    this.aRot.needsUpdate = true;
-    this.aShape.needsUpdate = true;
+    this.points.visible = alive > 0;
+    if (!alive) return;
+    const length = last - first + 1;
+    this.geometry.setDrawRange(first, length);
+    this._upload(this.aPos, first, length);
+    this._upload(this.aCol, first, length);
+    this._upload(this.aSize, first, length);
+    this._upload(this.aRot, first, length);
+    this._upload(this.aShape, first, length);
   }
 
-  clear() { this.life.fill(0); this.size.fill(0); this.alive = 1; }
+  _upload(attribute, start, count) {
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(start * attribute.itemSize, count * attribute.itemSize);
+    attribute.needsUpdate = true;
+  }
+
+  clear() { this.life.fill(0); this.size.fill(0); this.alive = 0; this.points.visible = false; }
 
   dispose() { this.geometry.dispose(); this.material.dispose(); }
 }
@@ -243,6 +336,7 @@ class ChunkPool {
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = false;
+    this.mesh.visible = false;
     this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
     this.pos = new Float32Array(count * 3);
     this.vel = new Float32Array(count * 3);
@@ -277,7 +371,7 @@ class ChunkPool {
 
   update(dt, time) {
     if (this.alive === 0) return;
-    let alive = 0;
+    let alive = 0, last = -1;
     const { pos, vel, rot, angVel, scl, life, maxLife, grav, drag, floor, flutter } = this;
     for (let i = 0; i < this.n; i++) {
       if (life[i] <= 0) continue;
@@ -289,6 +383,7 @@ class ChunkPool {
         continue;
       }
       alive++;
+      last = i;
       const d = Math.max(0, 1 - drag[i] * dt);
       vel[i3] *= d; vel[i3 + 2] *= d;
       vel[i3 + 1] = vel[i3 + 1] * d - grav[i] * dt;
@@ -314,6 +409,8 @@ class ChunkPool {
       this.mesh.setMatrixAt(i, _m);
     }
     this.alive = alive;
+    this.mesh.count = last + 1;
+    this.mesh.visible = alive > 0;
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -323,6 +420,8 @@ class ChunkPool {
     for (let i = 0; i < this.n; i++) this.mesh.setMatrixAt(i, _m);
     this.mesh.instanceMatrix.needsUpdate = true;
     this.alive = 0;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
   }
 
   dispose() { this.geometry.dispose(); this.material.dispose(); this.mesh.dispose?.(); }
@@ -354,16 +453,18 @@ const FIRE_VERT = /* glsl */`
 const FIRE_FRAG = /* glsl */`
   uniform float uLife;
   uniform float uOpacity;
+  uniform vec3 uEmber;
+  uniform vec3 uCore;
   varying float vNoise;
   varying vec3 vN;
   varying vec3 vV;
   void main() {
     float fres = 1.0 - abs(dot(vN, vV));
     float heat = clamp(0.9 - uLife * 1.5 + vNoise * 0.4 - fres * 0.75, 0.0, 1.0);
-    vec3 col = mix(vec3(0.35, 0.03, 0.0), vec3(1.0, 0.45, 0.05), smoothstep(0.0, 0.45, heat));
-    col = mix(col, vec3(1.0, 0.95, 0.65), smoothstep(0.55, 1.0, heat));
+    vec3 col = mix(uEmber * 0.28, uEmber, smoothstep(0.0, 0.45, heat));
+    col = mix(col, uCore, smoothstep(0.55, 1.0, heat));
     float edge = smoothstep(0.0, 0.55, 1.0 - fres);
-    float a = uOpacity * pow(1.0 - uLife, 0.8) * edge;
+    float a = uOpacity * pow(1.0 - uLife, 1.25) * edge;
     gl_FragColor = vec4(col * 1.15, a);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -381,7 +482,7 @@ const RING_FRAG = /* glsl */`
   void main() {
     float d = length(vUv - 0.5) * 2.0;
     float ring = smoothstep(1.0 - uThick, 1.0 - uThick * 0.35, d) * (1.0 - smoothstep(0.93, 1.0, d));
-    float inner = (1.0 - smoothstep(0.0, 1.0 - uThick, d)) * 0.12;
+    float inner = (1.0 - smoothstep(0.0, 1.0 - uThick, d)) * 0.025;
     float a = (ring + inner) * uOpacity;
     if (a < 0.004) discard;
     gl_FragColor = vec4(uColor, a);
@@ -412,9 +513,13 @@ export class Effects {
     this.scene = scene;
     this.camera = camera;
     this.time = 0;
+    this.reduceMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
     this.group = new THREE.Group();
     this.group.name = 'Effects';
     scene?.add(this.group);
+    this.tireMarks = new TireMarks(this.group);
+    this.boostTrails = new BoostTrails(this.group);
+    this.unityVfx = new UnityVfx(this.group, camera);
 
     this.glowTex = makeGlowTexture();
     this.smokeTex = makeSmokeTexture();
@@ -426,11 +531,12 @@ export class Effects {
     this.group.add(this.chunks.mesh, this.smoke.points, this.add.points);
 
     // fireballs
-    this.fireGeo = new THREE.IcosahedronGeometry(1, 4);
+    this.fireGeo = new THREE.IcosahedronGeometry(1, 3);
     this.fireballs = [];
     for (let i = 0; i < FIREBALLS; i++) {
       const mat = new THREE.ShaderMaterial({
-        uniforms: { uTime: { value: 0 }, uLife: { value: 0 }, uOpacity: { value: 1 } },
+        uniforms: { uTime: { value: 0 }, uLife: { value: 0 }, uOpacity: { value: 1 },
+          uEmber: { value: new THREE.Color() }, uCore: { value: new THREE.Color() } },
         vertexShader: FIRE_VERT, fragmentShader: FIRE_FRAG,
         transparent: true, depthWrite: false, blending: THREE.NormalBlending,
       });
@@ -473,6 +579,7 @@ export class Effects {
     this.starMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     this.starMesh = new THREE.InstancedMesh(this.starGeo, this.starMat, STAR_SLOTS * STARS_PER);
     this.starMesh.frustumCulled = false;
+    this.starMesh.visible = false;
     this.starMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.starMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(STAR_SLOTS * STARS_PER * 3), 3);
     _m.makeScale(0, 0, 0);
@@ -527,10 +634,10 @@ export class Effects {
       flameCore: new THREE.Color(1.0, 0.72, 0.22),
       flameEnd: new THREE.Color(0.85, 0.1, 0.0),
       flameBlue: new THREE.Color(0.55, 0.75, 1.0),
+      boostBlue: new THREE.Color(0x48b6ff),
       smokeLight: new THREE.Color(0xe8e8e8),
       smokeGrey: new THREE.Color(0xb0b0b0),
       smokeDark: new THREE.Color(0x3a3530),
-      smokeDarker: new THREE.Color(0x221e1b),
       dust: new THREE.Color(0xc9a878),
       dustEnd: new THREE.Color(0xe0cfae),
       grass1: new THREE.Color(0x5dbb3a),
@@ -551,12 +658,13 @@ export class Effects {
     const on = (name, fn) => this.unsubs.push(bus.on(name, (d) => { try { fn(d || {}); } catch (err) { console.error('[effects]', name, err); } }));
     on('item:pickup', (d) => this.burst('itemBox', d.position || d.kart?.position));
     on('item:explode', (d) => this.burst('explosion', d.position, { radius: d.radius, kind: d.kind }));
+    on('item:block', ({ position }) => this.burst('sparks', position, { small: true, intensity: 0.75 }));
     on('kart:hit', (d) => {
       if (!d.kart) return;
       if (d.kind === 'shrink') this.burst('shrink', d.kart.position, { kart: d.kart });
       else this.burst('hitStars', d.kart.position, { kart: d.kart, kind: d.kind });
     });
-    on('kart:land', (d) => d.kart && this.burst('landingDust', d.kart.position, { kart: d.kart }));
+    on('kart:land', (d) => d.kart && this.burst('landingDust', d.kart.position, { kart: d.kart, impact: d.impact }));
     on('race:finish', (d) => { if (d.kart?.isPlayer) this.burst('confetti', d.kart.position, { kart: d.kart }); });
     on('kart:wallBump', (d) => {
       const k = d.kart; if (!k?.position) return;
@@ -569,18 +677,17 @@ export class Effects {
       _v3.addVectors(d.a.position, d.b.position).multiplyScalar(0.5); _v3.y += 0.6;
       this.burst('sparks', _v3, { intensity: d.intensity, small: true });
     });
-    on('kart:miniTurbo', (d) => d.kart && this.burst('miniTurbo', d.kart.position, { kart: d.kart, level: d.level }));
+    on('kart:driftLevel', ({ kart, level }) => {
+      if (kart?.position) this._burstDriftLevel(kart, level);
+    });
+    on('kart:miniTurbo', ({ kart, level }) => {
+      if (kart) this._state(kart).pendingTurbo = level ?? 1;
+    });
     on('kart:boost', (d) => {
       if (!d.kart) return;
       const st = this._state(d.kart);
       if (d.source === 'mushroom' || d.source === 'item') st.bigBoost = true;
-    });
-    on('item:use', (d) => {
-      if (d.kart && (d.item === 'mushroom' || d.item === 'triple_mushroom')) {
-        const st = this._state(d.kart);
-        st.bigBoost = true;
-        st.boostKick = 0.25;
-      }
+      if (d.source !== 'miniTurbo') st.boostLevel = 0;
     });
   }
 
@@ -588,7 +695,7 @@ export class Effects {
   _state(kart) {
     let s = this.kartState.get(kart);
     if (!s) {
-      s = { spark: 0, smoke: 0, flame: 0, dust: 0, fleck: 0, star: 0, puff: 0, bigBoost: false, boostKick: 0, lastBoost: 0 };
+      s = { spark: 0, glow: 0, smoke: 0, flame: 0, dust: 0, fleck: 0, star: 0, puff: 0, bigBoost: false, boostLevel: 0, pendingTurbo: 0 };
       this.kartState.set(kart, s);
     }
     return s;
@@ -617,6 +724,49 @@ export class Effects {
     return out.set(p.x + _fwd.z * lx + _fwd.x * lz, p.y + ly, p.z - _fwd.x * lx + _fwd.z * lz);
   }
 
+  _contact(kart, left, out) {
+    this._anchor(kart, left ? 'wheelRL' : 'wheelRR', left ? 0.78 : -0.78, 0, -0.85, out);
+    out.y += 0.1;
+    return out;
+  }
+
+  _exhaust(kart, left, out, direction) {
+    const name = left ? 'exhaustL' : 'exhaustR';
+    this._anchor(kart, name, left ? 0.22 : -0.22, 0.65, -1.33, out);
+    if (!direction) return;
+    const anchor = kart.model?.anchors?.[name];
+    if (anchor?.isObject3D) direction.setFromMatrixColumn(anchor.matrixWorld, 2).normalize();
+    else this._kartForward(kart, direction).negate();
+  }
+
+  _driftSparkContact(kart, side, scale, out) {
+    this._contact(kart, side < 0, out);
+    out.addScaledVector(_fwd, -0.28 * scale).addScaledVector(_right, side * 0.08 * scale);
+    out.addScaledVector(kart.groundNormal ?? _up, 0.055 * scale);
+  }
+
+  _streakAngle(p, vx, vy, vz) {
+    const m = this.camera?.matrixWorldInverse.elements;
+    if (!m) return Math.atan2(vy, vx);
+    const depth = Math.max(0.1, -(m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]));
+    const x = m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12];
+    const y = m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13];
+    const dx = m[0] * vx + m[4] * vy + m[8] * vz;
+    const dy = m[1] * vx + m[5] * vy + m[9] * vz;
+    const dz = m[2] * vx + m[6] * vy + m[10] * vz;
+    return Math.atan2(dy * depth + y * dz, dx * depth + x * dz);
+  }
+
+  _streak(p, vx, vy, vz, life, size, hot, color, alpha, gravity, drag) {
+    this.add.spawn(p.x, p.y, p.z, vx, vy, vz, life, size, 0.04, hot, color, alpha, gravity, drag,
+      STREAK, this._streakAngle(p, vx, vy, vz));
+  }
+
+  _flash(p, size, hot, color, alpha = 0.65) {
+    if (this.reduceMotion?.matches) return;
+    this.add.spawn(p.x, p.y, p.z, 0, 0, 0, 0.12, size, size * 0.42, hot, color, alpha, 0, 0);
+  }
+
   // ------------------------------------------------------------------ frame update
   update(dt, karts) {
     if (!(dt > 0)) return;
@@ -626,6 +776,13 @@ export class Effects {
       if (karts) for (const k of karts) if (k) this._emitKart(k, dt);
     } catch (err) { console.error('[effects] emit', err); }
     try {
+      this.tireMarks.update(dt, karts);
+      if (this.unityVfx.available) {
+        if (this.boostTrails.count) this.boostTrails.clear();
+        this.unityVfx.update(dt);
+      } else {
+        this._updateBoostTrails(dt, karts?.find(kart => kart?.isPlayer));
+      }
       this.add.update(dt);
       this.smoke.update(dt);
       this.chunks.update(dt, this.time);
@@ -636,9 +793,86 @@ export class Effects {
     } catch (err) { console.error('[effects] update', err); }
   }
 
+  _updateBoostTrails(dt, kart) {
+    if (!this.camera || this.reduceMotion?.matches) {
+      this.boostTrails.clear();
+      return;
+    }
+    if (kart?.position && kart.boostTimer > 0 && kart.speed > 9 && !(kart.respawnTimer > 0)) {
+      const boost = this._state(kart);
+      const color = boost.boostLevel ? this.driftCols[boost.boostLevel] : boost.bigBoost ? this.C.boostBlue : this.C.flameCore;
+      this._exhaust(kart, true, _leftExhaust);
+      this._exhaust(kart, false, _rightExhaust);
+      this.boostTrails.update(dt, this.camera, _leftExhaust, _rightExhaust, color);
+    } else {
+      this.boostTrails.update(dt, this.camera);
+    }
+  }
+
+  _emitUnityVfx(kart, state, dt, scale, fwd, drifting, boost) {
+    const fx = this.unityVfx;
+    const trigger = state.pendingTurbo !== 0;
+    if (trigger) state.boostLevel = Math.min(3, Math.max(1, state.pendingTurbo | 0));
+    state.pendingTurbo = 0;
+    const launchRev = finite(kart.launchRev);
+    const tireSmoke = (drifting || launchRev > 0) && kart.surface !== 'offroad';
+    const wanted = tireSmoke || boost > 0 || trigger;
+    const distance = kart.isPlayer ? 0 : this.camera.position.distanceToSquared(kart.position);
+    if (distance > 72 ** 2 || kart.respawnTimer > 0) {
+      for (const port of state.unityPorts ?? []) {
+        fx.emit(port.smoke, dt, { active: false });
+        fx.emit(port.flame, dt, { active: false });
+        port.burst.emitting = false;
+      }
+      return;
+    }
+    if (!state.unityPorts && !wanted) return;
+    state.unityPorts ??= Array.from({ length: 2 }, () => ({
+      smoke: fx.createEmitter('smoke'),
+      flame: fx.createEmitter('flame'), burst: fx.createEmitter('burst'),
+    }));
+
+    const normal = kart.groundNormal ?? _up;
+    const density = distance > 26 ** 2 ? 0.35 : kart.isPlayer ? 1 : 0.65;
+    const smokeDensity = density * (launchRev > 0 ? 1.4 + 2.2 * launchRev : Math.min(7, 1.1 + 0.145 * Math.abs(finite(kart.speed))));
+    const opacity = this.reduceMotion?.matches ? 0.62 : 1;
+    const hue = TURBO_HUES[state.boostLevel];
+    _tireBack.copy(normal).multiplyScalar(fwd.dot(normal)).sub(fwd).normalize();
+    _tireAxis.copy(normal).addScaledVector(_tireBack, launchRev > 0 ? 1.1 : 0.55).normalize();
+    const smokeMotion = launchRev > 0
+      ? _launchWake.copy(_tireBack).multiplyScalar(5 + 4 * launchRev) : kart.velocity;
+    _particleGround.copy(kart.position);
+    _particleGround.y = finite(kart.groundHeight, kart.position.y);
+
+    for (let i = 0; i < state.unityPorts.length; i++) {
+      const { smoke, flame, burst } = state.unityPorts[i];
+      if (tireSmoke) {
+        this._contact(kart, i === 0, _v);
+        _v.addScaledVector(_tireBack, 0.13 * scale);
+        fx.emit(smoke, dt, { position: _v, axis: _tireAxis, scale: (launchRev > 0 ? 0.94 : 0.82) * scale,
+          density: smokeDensity, opacity,
+          motion: smokeMotion, ground: _particleGround, normal });
+      } else {
+        fx.emit(smoke, dt, { active: false });
+      }
+      if (boost > 0 || trigger || burst.emitting || burst.layers.some(layer => layer.count > 0)) {
+        this._exhaust(kart, i === 0, _v, _jet);
+        fx.emit(burst, dt, { position: _v, axis: _jet, scale: 0.62 * scale, trigger, hue, opacity });
+        fx.emit(flame, dt, { position: _v, axis: _jet, scale: 0.61 * scale, active: boost > 0,
+          hue, density, opacity, motion: kart.velocity, ground: _particleGround, normal });
+      } else {
+        fx.emit(flame, dt, { active: false });
+      }
+    }
+  }
+
   _emitKart(k, dt) {
     if (!k.position) return;
     const st = this._state(k);
+    if (st.pendingTurbo && !this.unityVfx.available) {
+      this._burstMiniTurbo(k.position, { kart: k, level: st.pendingTurbo });
+      st.pendingTurbo = 0;
+    }
     const add = this.add, smoke = this.smoke, C = this.C;
     const speed = finite(k.speed);
     const absSpeed = Math.abs(speed);
@@ -647,112 +881,133 @@ export class Effects {
     const vx = finite(k.velocity?.x), vy = finite(k.velocity?.y), vz = finite(k.velocity?.z);
     const scale = finite(k.object3D?.scale?.x, 1) * (finite(k.shrinkTimer) > 0 ? 0.7 : 1);
     const airborne = !!k.airborne;
+    const drifting = k.drifting && !airborne && !k.hopping && finite(k.hopY) <= 0.06;
+    const lvl = Math.max(0, Math.min(3, finite(k.driftLevel) | 0));
+    const dir = finite(k.driftDir, 1);
+    const boost = finite(k.boostTimer);
+    if (this.unityVfx.available) this._emitUnityVfx(k, st, dt, scale, fwd, drifting, boost);
 
     // ---- drift sparks / tire smoke
-    if (k.drifting && !airborne) {
-      const lvl = Math.max(0, Math.min(3, finite(k.driftLevel) | 0));
-      const dir = finite(k.driftDir, 1);
+    if (drifting) {
       if (lvl >= 1) {
-        st.spark += dt * (lvl === 3 ? 110 : lvl === 2 ? 90 : 70);
+        st.spark += dt * (25 + 6 * lvl);
         const col = this.driftCols[lvl], hot = this.driftHot[lvl];
         while (st.spark >= 1) {
           st.spark -= 1;
-          const left = Math.random() < 0.5;
-          this._anchor(k, left ? 'wheelRL' : 'wheelRR', left ? 0.78 : -0.78, 0.18, -0.85, _v);
-          const out = (left ? 1 : -1) * rand(1, 4);
-          const back = rand(3, 9);
-          add.spawn(_v.x, _v.y, _v.z,
-            vx * 0.6 - fwd.x * back - _right.x * out, rand(3, 8), vz * 0.6 - fwd.z * back - _right.z * out,
-            rand(0.2, 0.42), rand(0.5, 0.85) * scale, 0.08, hot, col, 1, 26, 1.5, Math.random() < 0.3 ? 1 : 0);
-        }
-        // hot glow at the wheels (flickering)
-        st.puff += dt * 30;
-        while (st.puff >= 1) {
-          st.puff -= 1;
-          for (let w = 0; w < 2; w++) {
-            this._anchor(k, w ? 'wheelRL' : 'wheelRR', w ? 0.78 : -0.78, 0.25, -0.85, _v);
-            add.spawn(_v.x, _v.y, _v.z, vx, vy + 1, vz, 0.1, (1.3 + lvl * 0.35) * scale, 0.6 * scale, hot, col, 0.9, 0, 0, 0);
+          const side = Math.random() < (dir < 0 ? 0.63 : 0.37) ? -1 : 1;
+          this._driftSparkContact(k, side, scale, _v);
+          const out = side * rand(2.7, 5.6);
+          const back = rand(2.2, 6.0);
+          const sx = vx * 0.7 - fwd.x * back + _right.x * out;
+          const sz = vz * 0.7 - fwd.z * back + _right.z * out;
+          const sy = rand(1.4, 4.4);
+          if (Math.random() < 0.52) {
+            this._streak(_v, sx, sy, sz, rand(0.10, 0.16), rand(0.53, 0.79) * scale, hot, col, 0.95, 15, 1.8);
+          } else {
+            add.spawn(_v.x, _v.y, _v.z, sx, sy, sz, rand(0.11, 0.18), rand(0.28, 0.47) * scale, 0.09 * scale,
+              hot, col, 0.94, 15, 1.8, 1);
           }
         }
-        st.smoke += dt * 8;
-      } else {
-        st.smoke += dt * 22;
+        // Overlapping flashes follow both rear tires to make the current charge readable between bursts.
+        st.glow += dt * 20;
+        while (st.glow >= 1) {
+          st.glow -= 1;
+          for (let side = -1; side <= 1; side += 2) {
+            this._driftSparkContact(k, side, scale, _v);
+            const emphasis = side === dir ? 1 : 0.82;
+            const angle = this._streakAngle(_v, _right.x * side - fwd.x * 0.25, rand(0.25, 0.73),
+              _right.z * side - fwd.z * 0.25);
+            const size = (1.04 + lvl * 0.09) * scale * emphasis;
+            // The pool advances newborn particles this frame. Start one step back to keep the bright core on the tire.
+            add.spawn(_v.x - vx * dt, _v.y, _v.z - vz * dt, vx, 0.12, vz, 0.10, size, size * 0.79,
+              col, col, 0.98 * emphasis, 0, 0, WHEEL_SPARK, angle, k.groundNormal ?? _up, k.position);
+          }
+        }
       }
+    } else {
+      st.spark = st.glow = 0;
+    }
+
+    const launchRev = finite(k.launchRev);
+    if (!this.unityVfx.available && (drifting || launchRev > 0) && k.surface !== 'offroad') {
+      st.smoke += dt * (launchRev > 0 ? 14 + 24 * launchRev : lvl ? 6 : 12);
       while (st.smoke >= 1) {
         st.smoke -= 1;
-        const left = Math.random() < 0.5;
-        this._anchor(k, left ? 'wheelRL' : 'wheelRR', left ? 0.78 : -0.78, 0.15, -0.85, _v);
-        smoke.spawn(_v.x, _v.y, _v.z, vx * 0.15 - _right.x * dir * rand(0, 2), rand(0.8, 2), vz * 0.15 - _right.z * dir * rand(0, 2),
-          rand(0.5, 0.9), 0.5 * scale, rand(1.8, 2.6) * scale, C.smokeLight, C.smokeGrey, 0.5, -1.2, 2.5, 0, rand(-1, 1));
+        this._contact(k, Math.random() < 0.5, _v);
+        const out = launchRev > 0 ? rand(-0.55, 0.55) : dir * rand(0.7, 1.6);
+        const back = launchRev > 0 ? 2.4 : 1.2;
+        const rise = launchRev > 0 ? rand(0.35, 0.7) : rand(0.58, 1.04);
+        const life = launchRev > 0 ? rand(0.23, 0.36) : rand(0.38, 0.58);
+        _v.y += 0.09;
+        smoke.spawn(_v.x, _v.y, _v.z, vx * 0.32 - fwd.x * back - _right.x * out, rise,
+          vz * 0.32 - fwd.z * back - _right.z * out, life, 0.46 * scale, rand(0.94, 1.24) * scale,
+          C.smokeLight, C.smokeGrey, 0.62, -0.58, 2.25, GROUND_SMOKE, rand(-0.55, 0.55), k.groundNormal ?? _up, k.position);
       }
-    } else { st.spark = 0; }
+    } else {
+      st.smoke = 0;
+    }
 
     // ---- boost flames
-    const boost = finite(k.boostTimer);
-    if (boost > 0) {
+    if (boost > 0 && !this.unityVfx.available) {
       const big = st.bigBoost;
-      st.flame += dt * (big ? 110 : 75);
-      const sz = (big ? 1.25 : 0.85) * scale;
+      const tier = st.boostLevel;
+      const hot = tier ? this.driftHot[tier] : big ? C.flameBlue : C.flameCore;
+      const color = tier ? this.driftCols[tier] : big ? C.boostBlue : C.flameEnd;
+      const ribbonActive = k.isPlayer && speed > 9 && !this.reduceMotion?.matches;
+      st.flame += dt * (ribbonActive ? 25 : big ? 46 : 35);
+      const sz = (big ? 1.85 : 1.3) * scale;
       while (st.flame >= 1) {
         st.flame -= 1;
         for (let e = 0; e < 2; e++) {
-          this._anchor(k, e ? 'exhaustL' : 'exhaustR', e ? 0.32 : -0.32, 0.5, -1.2, _v);
-          _v.addScaledVector(fwd, -0.35);
-          const back = rand(5, 10);
-          add.spawn(_v.x, _v.y, _v.z,
-            vx - fwd.x * back + rand(-0.7, 0.7), vy + rand(0.3, 1.6), vz - fwd.z * back + rand(-0.7, 0.7),
-            rand(0.12, 0.24), sz * rand(0.9, 1.3), sz * 0.3, C.flameCore, C.flameEnd, 0.75, -3, 0, 0);
-          if (big && Math.random() < 0.35) {
-            add.spawn(_v.x, _v.y, _v.z, vx * 0.9 - fwd.x * 3, vy * 0.9, vz * 0.9 - fwd.z * 3,
-              0.1, sz * 1.5, sz * 0.7, C.flameBlue, C.flameEnd, 0.35, 0, 0, 0);
-          }
+          this._exhaust(k, e === 0, _v, _jet);
+          const back = rand(4, big ? 9 : 7);
+          this._streak(_v, vx + _jet.x * back, vy + _jet.y * back + rand(0.15, 0.8), vz + _jet.z * back,
+            rand(0.12, 0.21), sz * rand(0.88, 1.32), hot, color, 0.86, 0, 0.45);
         }
       }
-      st.lastBoost = boost;
-    } else {
+    } else if (boost <= 0) {
       st.flame = 0;
+      st.boostLevel = 0;
       st.bigBoost = false;
       // idle exhaust puffs while pulling away
       if (finite(k.input?.throttle) > 0.2 && absSpeed < 14 && !airborne) {
         st.puff += dt * 7;
         while (st.puff >= 1) {
           st.puff -= 1;
-          this._anchor(k, Math.random() < 0.5 ? 'exhaustL' : 'exhaustR', 0.32, 0.5, -1.2, _v);
+          this._exhaust(k, Math.random() < 0.5, _v);
           smoke.spawn(_v.x, _v.y, _v.z, vx * 0.5 - fwd.x * 2, rand(0.6, 1.4), vz * 0.5 - fwd.z * 2,
             0.6, 0.25 * scale, 0.9 * scale, C.smokeGrey, C.smokeLight, 0.35, -0.8, 2, 0, rand(-1, 1));
         }
       }
     }
-    if (st.boostKick > 0) st.boostKick -= dt;
 
     // ---- offroad dust & grass flecks
     if (k.surface === 'offroad' && absSpeed > 4 && !airborne) {
       const rate = Math.min(1, absSpeed / 30);
-      st.dust += dt * 28 * rate;
-      st.fleck += dt * 22 * rate;
+      st.dust += dt * 21 * rate;
+      st.fleck += dt * 14 * rate;
       while (st.dust >= 1) {
         st.dust -= 1;
-        const left = Math.random() < 0.5;
-        this._anchor(k, left ? 'wheelRL' : 'wheelRR', left ? 0.78 : -0.78, 0.1, -0.85, _v);
-        smoke.spawn(_v.x, _v.y, _v.z, vx * 0.2 - fwd.x * 2 + rand(-1, 1), rand(1, 2.5), vz * 0.2 - fwd.z * 2 + rand(-1, 1),
-          rand(0.6, 1.0), 0.6 * scale, rand(2, 3) * scale, C.dust, C.dustEnd, 0.55, -0.5, 2, 0, rand(-1, 1));
+        this._contact(k, Math.random() < 0.5, _v);
+        smoke.spawn(_v.x, _v.y, _v.z, vx * 0.19 - fwd.x * 3 + rand(-1.1, 1.1), rand(0.45, 1.05),
+          vz * 0.19 - fwd.z * 3 + rand(-1.1, 1.1), rand(0.48, 0.8), 0.62 * scale, rand(1.7, 2.5) * scale,
+          C.dust, C.dustEnd, 0.73, -0.3, 2.1, 0, rand(-0.65, 0.65));
       }
       while (st.fleck >= 1) {
         st.fleck -= 1;
-        const left = Math.random() < 0.5;
-        this._anchor(k, left ? 'wheelRL' : 'wheelRR', left ? 0.78 : -0.78, 0.15, -0.85, _v);
+        this._contact(k, Math.random() < 0.5, _v);
         const r = Math.random();
         const col = r < 0.45 ? C.grass1 : r < 0.8 ? C.grass2 : C.dirt;
         const s = rand(0.08, 0.16);
         this.chunks.spawn(_v.x, _v.y, _v.z,
-          vx * 0.3 - fwd.x * rand(2, 6) + rand(-2, 2), rand(4, 8), vz * 0.3 - fwd.z * rand(2, 6) + rand(-2, 2),
-          rand(0.5, 0.8), s, s * 0.4, s * 1.6, col, 26, 0.5, _v.y - 0.3);
+          vx * 0.24 - fwd.x * rand(3, 6) + rand(-1.6, 1.6), rand(2.6, 5.1), vz * 0.24 - fwd.z * rand(3, 6) + rand(-1.6, 1.6),
+          rand(0.36, 0.58), s, s * 0.32, s * 1.65, col, 25, 0.7, _v.y - 0.15);
       }
     }
 
     // ---- star rainbow sparkles
     if (finite(k.starTimer) > 0) {
-      st.star += dt * 130;
+      st.star += dt * 62;
       while (st.star >= 1) {
         st.star -= 1;
         const hueCol = this.rainbow[(Math.random() * this.rainbow.length) | 0];
@@ -760,7 +1015,7 @@ export class Effects {
         const ox = rand(-1.1, 1.1), oy = rand(0.2, 1.8), oz = rand(-1.4, 1.0);
         _v.set(k.position.x + _right.x * ox + fwd.x * oz, k.position.y + oy, k.position.z + _right.z * ox + fwd.z * oz);
         add.spawn(_v.x, _v.y, _v.z, vx * 0.5 + rand(-1, 1), rand(0.5, 2.5), vz * 0.5 + rand(-1, 1),
-          rand(0.35, 0.7), rand(0.7, 1.2) * scale, 0.05, _c2, hueCol, 1, -1, 2, 1, rand(-3, 3));
+          rand(0.26, 0.50), rand(0.48, 0.83) * scale, 0.05, _c2, hueCol, 0.82, -1, 2, 1, rand(-3, 3));
       }
     }
   }
@@ -791,25 +1046,24 @@ export class Effects {
 
   _burstItemBox(p) {
     const C = this.C;
-    // bright flash
-    this.add.spawn(p.x, p.y, p.z, 0, 0, 0, 0.22, 3.5, 6, C.white, C.white, 0.9, 0, 0, 0);
-    for (let i = 0; i < 22; i++) {
+    this._flash(p, 2.2, C.white, C.water, 0.62);
+    for (let i = 0; i < 15; i++) {
       const col = this.rainbow[i % this.rainbow.length];
       const a = Math.random() * Math.PI * 2, e = rand(-0.3, 1);
-      const sp = rand(5, 11);
-      const s = rand(0.12, 0.24);
+      const sp = rand(3.5, 7.8);
+      const s = rand(0.13, 0.23);
       this.chunks.spawn(p.x, p.y, p.z, Math.cos(a) * sp, e * sp * 0.8 + 4, Math.sin(a) * sp,
-        rand(0.6, 1.0), s, s, s * 0.35, col, 24, 0.8, p.y - 1.2);
+        rand(0.45, 0.78), s, s * 1.4, s * 0.30, col, 24, 1.1, p.y - 1.2);
     }
-    for (let i = 0; i < 36; i++) {
-      const col = this.rainbow[(Math.random() * this.rainbow.length) | 0];
+    for (let i = 0; i < 19; i++) {
+      const col = this.rainbow[i % this.rainbow.length];
       _c2.copy(col).lerp(C.white, 0.5);
       const a = Math.random() * Math.PI * 2, u = rand(-1, 1), sp = rand(3, 9);
       const r = Math.sqrt(1 - u * u);
       this.add.spawn(p.x, p.y, p.z, Math.cos(a) * r * sp, u * sp + 1.5, Math.sin(a) * r * sp,
-        rand(0.35, 0.7), rand(0.4, 0.7), 0.05, _c2, col, 1, 4, 2.5, 1, rand(-4, 4));
+        rand(0.24, 0.53), rand(0.44, 0.75), 0.05, _c2, col, 0.90, 4, 2.5, 1, rand(-3, 3));
     }
-    this._ring(p, 0, null, 0.4, 2.6, 0.3, C.white, 0.4, 'ground', 0.18);
+    this._ring(p, 0, null, 0.4, 2.1, 0.27, C.water, 0.38, 'ground', 0.15);
   }
 
   _burstExplosion(p, opts) {
@@ -817,49 +1071,49 @@ export class Effects {
     const radius = finite(opts.radius, 3);
     const s = Math.max(0.4, radius / 3);
     const small = opts.kind === 'small' || radius < 2;
-    // fireball
-    this._fireball(p.x, p.y + radius * 0.35, p.z, radius * (small ? 0.8 : 0.6), small ? 0.45 : 0.9);
-    if (!small) this._fireball(p.x + rand(-1, 1) * s, p.y + 1.6 * s, p.z + rand(-1, 1) * s, radius * 0.45, 0.75);
-    // flash
-    this.add.spawn(p.x, p.y + 1, p.z, 0, 0, 0, 0.2, radius * 1.8, radius * 2.6, C.flameCore, C.orange, 0.75, 0, 0, 0);
+    const blue = opts.kind === 'blue_shell';
+    const hot = blue ? C.water : C.flameCore;
+    const ember = blue ? C.boostBlue : C.orange;
+    this._fireball(p.x, p.y + radius * 0.29, p.z, radius * (small ? 0.58 : 0.54), small ? 0.33 : 0.68, hot, ember);
+    _v3.copy(p); _v3.y += 0.55;
+    this._flash(_v3, radius * (small ? 1.2 : 1.35), hot, ember, 0.56);
     // sparks
-    const nSparks = Math.round(small ? 18 : 45 * Math.min(2, s));
+    const nSparks = Math.round(small ? 12 : 24 * Math.min(2, s));
     for (let i = 0; i < nSparks; i++) {
       const a = Math.random() * Math.PI * 2, u = rand(-0.2, 1), sp = rand(8, 20) * Math.sqrt(s);
       const r = Math.sqrt(1 - u * u);
-      this.add.spawn(p.x, p.y + 0.5, p.z, Math.cos(a) * r * sp, u * sp + 3, Math.sin(a) * r * sp,
-        rand(0.4, 0.9), rand(0.3, 0.55), 0.05, C.spark, C.sparkEnd, 1, 22, 1.2, 0);
+      this._streak(_v3, Math.cos(a) * r * sp, u * sp + 3, Math.sin(a) * r * sp,
+        rand(0.25, 0.55), rand(0.85, 1.3) * Math.min(1.45, s), hot, ember, 0.9, 22, 1.5);
     }
     // smoke
-    const nSmoke = Math.round(small ? 7 : 16 * Math.min(2, s));
+    const nSmoke = Math.round(small ? 5 : 9 * Math.min(2, s));
     for (let i = 0; i < nSmoke; i++) {
       const a = Math.random() * Math.PI * 2, sp = rand(1, 4) * s;
-      this.smoke.spawn(p.x + Math.cos(a) * s * 0.8, p.y + rand(0.5, 2) * s, p.z + Math.sin(a) * s * 0.8,
-        Math.cos(a) * sp, rand(2, 5) * Math.sqrt(s), Math.sin(a) * sp,
-        rand(1.0, 1.8), rand(1.5, 2.5) * s, rand(4, 6) * s, C.smokeDark, C.smokeDarker, 0.7, -1.5, 1.2, 0, rand(-1, 1));
+      this.smoke.spawn(p.x + Math.cos(a) * s * 0.8, p.y + rand(0.35, 0.9) * s, p.z + Math.sin(a) * s * 0.8,
+        Math.cos(a) * sp, rand(1.2, 3.5) * Math.sqrt(s), Math.sin(a) * sp,
+        rand(0.65, 1.32), rand(1.3, 2.0) * s, rand(3, 4.6) * s, C.smokeDark, C.smokeGrey, 0.68, -0.75, 1.4, 0, rand(-0.7, 0.7));
     }
     // debris
-    const nDebris = small ? 6 : Math.round(14 * Math.min(2, s));
+    const nDebris = small ? 4 : Math.round(8 * Math.min(2, s));
     for (let i = 0; i < nDebris; i++) {
       const a = Math.random() * Math.PI * 2, sp = rand(5, 12) * Math.sqrt(s);
       const sz = rand(0.15, 0.35) * Math.sqrt(s);
       this.chunks.spawn(p.x, p.y + 0.6, p.z, Math.cos(a) * sp, rand(6, 13), Math.sin(a) * sp,
-        rand(1, 1.6), sz, sz, sz, Math.random() < 0.4 ? C.orange : C.debris, 30, 0.3, p.y);
+        rand(0.62, 1.12), sz * 0.8, sz, sz * 0.54, Math.random() < 0.4 ? ember : C.debris, 30, 0.3, p.y);
     }
     // shockwave
-    this._ring(p, 0.15, null, 0.5 * s, radius * 1.7, small ? 0.35 : 0.55, C.flameCore, 1, 'ground', 0.25);
-    if (!small) this._ring(p, 0.3, null, 0.5 * s, radius * 1.2, 0.45, C.white, 0.7, 'ground', 0.15);
+    this._ring(p, 0.03, null, 0.5 * s, radius * 1.5, small ? 0.28 : 0.44, hot, 0.76, 'ground', 0.15);
   }
 
   _burstConfetti(p) {
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 132; i++) {
       const col = this.rainbow[i % this.rainbow.length];
       const a = Math.random() * Math.PI * 2, sp = rand(2, 9);
       this.chunks.spawn(p.x + rand(-2, 2), p.y + rand(1, 3), p.z + rand(-2, 2),
         Math.cos(a) * sp, rand(9, 20), Math.sin(a) * sp,
         rand(3, 5), rand(0.18, 0.28), 0.02, rand(0.1, 0.16), col, 9, 2.4, p.y - 0.5, rand(1, 3));
     }
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 36; i++) {
       const col = this.rainbow[(Math.random() * this.rainbow.length) | 0];
       this.add.spawn(p.x + rand(-3, 3), p.y + rand(1, 5), p.z + rand(-3, 3), rand(-2, 2), rand(1, 5), rand(-2, 2),
         rand(0.6, 1.4), rand(0.5, 0.9), 0.05, this.C.white, col, 1, 1, 1, 1, rand(-3, 3));
@@ -872,28 +1126,30 @@ export class Effects {
     if (k) {
       let slot = this.starSlots.find((s) => s.active && s.kart === k) || this.starSlots.find((s) => !s.active);
       if (!slot) slot = this.starSlots.reduce((a, b) => (a.t / a.dur > b.t / b.dur ? a : b));
-      slot.kart = k; slot.t = 0; slot.dur = opts.kind === 'spin' ? 1.4 : 1.8; slot.active = true;
+      slot.kart = k; slot.t = 0; slot.dur = opts.kind === 'spin' ? 1.2 : 1.55; slot.active = true;
     }
-    for (let i = 0; i < 18; i++) {
+    _v3.copy(p); _v3.y += 0.75;
+    for (let i = 0; i < 12; i++) {
       const a = Math.random() * Math.PI * 2, sp = rand(4, 9);
-      this.add.spawn(p.x, p.y + 1, p.z, Math.cos(a) * sp, rand(2, 7), Math.sin(a) * sp,
-        rand(0.3, 0.55), rand(0.35, 0.6), 0.05, C.white, C.yellow, 1, 14, 1.5, 1, rand(-4, 4));
+      this._streak(_v3, Math.cos(a) * sp, rand(1.7, 4.3), Math.sin(a) * sp,
+        rand(0.22, 0.4), rand(0.65, 1.02), C.white, C.yellow, 0.84, 14, 1.7);
     }
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       this.smoke.spawn(p.x + rand(-0.8, 0.8), p.y + 0.5, p.z + rand(-0.8, 0.8), rand(-1.5, 1.5), rand(1, 2.5), rand(-1.5, 1.5),
-        0.7, 1, 2.4, C.smokeLight, C.smokeGrey, 0.5, -0.5, 2, 0, rand(-1, 1));
+        0.52, 0.8, 1.7, C.smokeLight, C.smokeGrey, 0.53, -0.5, 2, 0, rand(-0.8, 0.8));
     }
   }
 
   _burstShrink(p, opts) {
     const C = this.C;
-    this.add.spawn(p.x, p.y + 1, p.z, 0, 0, 0, 0.25, 5, 1, C.white, C.yellow, 1, 0, 0, 0);
-    for (let i = 0; i < 16; i++) {
+    _v3.copy(p); _v3.y += 0.75;
+    this._flash(_v3, 2.4, C.white, C.yellow);
+    for (let i = 0; i < 11; i++) {
       const a = Math.random() * Math.PI * 2;
       this.add.spawn(p.x + Math.cos(a) * 1.5, p.y + rand(0.2, 2), p.z + Math.sin(a) * 1.5, -Math.cos(a) * 3, rand(0, 2), -Math.sin(a) * 3,
         rand(0.3, 0.5), 0.5, 0.05, C.white, C.yellow, 1, 0, 1, 1, rand(-4, 4));
     }
-    this._burstSmoke(p, { count: 6 });
+    this._burstSmoke(p, { count: 4 });
     if (opts.kart) this._burstHitStars(p, { kart: opts.kart, kind: 'spin' });
   }
 
@@ -909,17 +1165,18 @@ export class Effects {
   _burstSplash(p, opts) {
     const C = this.C;
     const s = finite(opts.scale, 1);
-    for (let i = 0; i < 40; i++) {
+    _v3.copy(p); _v3.y += 0.2;
+    for (let i = 0; i < 25; i++) {
       const a = Math.random() * Math.PI * 2, sp = rand(2, 6) * s;
-      this.add.spawn(p.x, p.y + 0.2, p.z, Math.cos(a) * sp, rand(5, 11) * s, Math.sin(a) * sp,
-        rand(0.5, 0.9), rand(0.25, 0.45) * s, 0.1, C.water, C.waterEnd, 0.8, 24, 0.5, 0);
+      this._streak(_v3, Math.cos(a) * sp, rand(4, 9) * s, Math.sin(a) * sp,
+        rand(0.32, 0.63), rand(0.48, 0.86) * s, C.water, C.waterEnd, 0.76, 24, 0.7);
     }
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;
       this.smoke.spawn(p.x + Math.cos(a), p.y + 0.3, p.z + Math.sin(a), Math.cos(a) * 3, rand(1, 3), Math.sin(a) * 3,
-        0.8, 1.2 * s, 3 * s, C.water, C.waterEnd, 0.5, 0, 2, 0, rand(-1, 1));
+        0.57, 0.8 * s, 2.2 * s, C.water, C.waterEnd, 0.58, 0, 2, 0, rand(-0.75, 0.75));
     }
-    this._ring(p, 0.05, null, 0.4, 3.2 * s, 0.7, C.water, 0.8, 'ground', 0.2);
+    this._ring(p, 0.04, null, 0.4, 3.1 * s, 0.53, C.water, 0.66, 'ground', 0.16);
   }
 
   _burstLanding(p, opts) {
@@ -928,10 +1185,15 @@ export class Effects {
     const offroad = k?.surface === 'offroad';
     const col0 = offroad ? C.dust : C.smokeLight, col1 = offroad ? C.dustEnd : C.smokeGrey;
     const scl = finite(k?.object3D?.scale?.x, 1);
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2 + rand(-0.2, 0.2), sp = rand(4, 7);
-      this.smoke.spawn(p.x + Math.cos(a) * 0.8, p.y + 0.15, p.z + Math.sin(a) * 0.8, Math.cos(a) * sp, rand(0.3, 1.2), Math.sin(a) * sp,
-        rand(0.45, 0.75), 0.6 * scl, 2.2 * scl, col0, col1, 0.55, 0, 3.5, 0, rand(-1, 1));
+    const weight = THREE.MathUtils.clamp(finite(opts.impact, 8) / 20, 0.2, 1);
+    const count = Math.round(5 + 7 * weight);
+    for (let i = 0; i < count; i++) {
+      const a = i / count * Math.PI * 2 + rand(-0.24, 0.24);
+      const x = Math.cos(a), z = Math.sin(a), sp = rand(2.6, 4.6) + 2.4 * weight;
+      this.smoke.spawn(p.x + x * 0.78 * scl, p.y + 0.10, p.z + z * 0.78 * scl,
+        x * sp + finite(k?.velocity?.x) * 0.12, rand(0.13, 0.48), z * sp + finite(k?.velocity?.z) * 0.12,
+        rand(0.30, 0.54), 0.55 * scl, (1.3 + weight * 0.65) * scl, col0, col1, 0.51 + weight * 0.20,
+        -0.24, 2.9, 0, rand(-0.7, 0.7));
     }
   }
 
@@ -940,14 +1202,35 @@ export class Effects {
     let inten = finite(opts.intensity, 0.5);
     if (inten > 2) inten /= 20;
     inten = Math.max(0.15, Math.min(1, inten));
-    const n = Math.round((opts.small ? 6 : 10) + inten * (opts.small ? 14 : 28));
+    const n = Math.round((opts.small ? 4 : 6) + inten * (opts.small ? 8 : 16));
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, u = rand(0, 1), sp = rand(5, 13);
-      const r = Math.sqrt(1 - u * u);
-      this.add.spawn(p.x, p.y, p.z, Math.cos(a) * r * sp, u * sp + 2, Math.sin(a) * r * sp,
-        rand(0.2, 0.45), rand(0.2, 0.35), 0.03, C.spark, C.sparkEnd, 1, 26, 1, 0);
+      const a = Math.random() * Math.PI * 2, sp = rand(3.8, 9.5) + inten * 3;
+      this._streak(p, Math.cos(a) * sp, rand(1.5, 5.5), Math.sin(a) * sp,
+        rand(0.15, 0.34), rand(0.55, 0.94) + 0.24 * inten, C.spark, C.sparkEnd, 0.92, 24, 1.7);
     }
-    this.add.spawn(p.x, p.y, p.z, 0, 0, 0, 0.1, 1.5 + inten * 2, 0.5, C.white, C.spark, 0.9, 0, 0, 0);
+    if (inten > 0.35) this._flash(p, 0.85 + inten * 0.9, C.spark, C.orange, 0.54);
+  }
+
+  _burstDriftLevel(k, level) {
+    const lvl = Math.max(1, Math.min(3, finite(level, 1) | 0));
+    const hot = this.driftHot[lvl], color = this.driftCols[lvl];
+    const fwd = this._kartForward(k, _fwd);
+    _right.set(-fwd.z, 0, fwd.x);
+    this._state(k).glow = 1;
+    const vx = finite(k.velocity?.x) * 0.58, vz = finite(k.velocity?.z) * 0.58;
+    const scale = finite(k.object3D?.scale?.x, 1) * (finite(k.shrinkTimer) > 0 ? 0.7 : 1);
+    for (let side = -1; side <= 1; side += 2) {
+      this._driftSparkContact(k, side, scale, _v);
+      _v.y += 0.26 * scale;
+      this._flash(_v, (0.92 + lvl * 0.12) * scale, hot, color, 0.69);
+      _v.y -= 0.26 * scale;
+      for (let i = 0; i < 4; i++) {
+        const spread = rand(2.4, 5.2) * side;
+        const back = rand(2.6, 6.2);
+        this._streak(_v, vx - fwd.x * back + _right.x * spread, rand(1.5, 3.4), vz - fwd.z * back + _right.z * spread,
+          rand(0.11, 0.17), (0.59 + 0.09 * lvl) * scale, hot, color, 0.95, 14, 1.9);
+      }
+    }
   }
 
   _burstMiniTurbo(p, opts) {
@@ -955,23 +1238,29 @@ export class Effects {
     const lvl = Math.max(1, Math.min(3, finite(opts.level, 1) | 0));
     const col = this.driftCols[lvl], hot = this.driftHot[lvl];
     if (k) {
-      this._kartForward(k, _fwd);
-      _v.copy(k.position).addScaledVector(_fwd, -1.3); _v.y += 0.6;
-      this._ring(_v, 0, k, 0.3, 1.5 + lvl * 0.3, 0.28, col, 0.9, 'kart', 0.3);
-    } else {
-      _v.copy(p); _v.y += 0.6;
+      this._state(k).boostLevel = lvl;
+      this._exhaust(k, true, _leftExhaust);
+      this._exhaust(k, false, _rightExhaust);
+      _v.addVectors(_leftExhaust, _rightExhaust).multiplyScalar(0.5);
+      this._ring(_v, 0, k, 0.32, 1.18 + lvl * 0.29, 0.24, col, 0.67, 'kart', 0.16);
     }
-    this.add.spawn(_v.x, _v.y, _v.z, 0, 0, 0, 0.15, 4 + lvl, 2, hot, col, 1, 0, 0, 0);
     const vx = finite(k?.velocity?.x), vz = finite(k?.velocity?.z);
-    for (let i = 0; i < 16 + lvl * 8; i++) {
-      const a = Math.random() * Math.PI * 2, sp = rand(3, 8);
-      this.add.spawn(_v.x, _v.y, _v.z, vx * 0.7 + Math.cos(a) * sp, rand(1, 6), vz * 0.7 + Math.sin(a) * sp,
-        rand(0.25, 0.45), rand(0.3, 0.5), 0.05, hot, col, 1, 12, 2, Math.random() < 0.5 ? 1 : 0);
+    const ports = k ? 2 : 1;
+    for (let e = 0; e < ports; e++) {
+      if (k) this._exhaust(k, e === 0, _v, _jet);
+      else { _v.copy(p); _v.y += 0.6; _jet.set(0, 0, -1); }
+      this._flash(_v, 0.85 + lvl * 0.22, hot, col);
+      _jetSide.set(_jet.z, 0, -_jet.x).normalize();
+      for (let i = e; i < 8 + lvl * 5; i += ports) {
+        const back = rand(8, 15), side = rand(-3.2, 3.2);
+        this._streak(_v, vx * 0.38 + _jet.x * back + _jetSide.x * side, _jet.y * back + rand(0.4, 2),
+          vz * 0.38 + _jet.z * back + _jetSide.z * side, rand(0.19, 0.34), rand(0.89, 1.59), hot, col, 0.91, 9, 1.6);
+      }
     }
   }
 
   // ------------------------------------------------------------------ fireballs / rings / stars
-  _fireball(x, y, z, size, dur) {
+  _fireball(x, y, z, size, dur, hot, ember) {
     const f = this.fireballs[this.fireCursor];
     this.fireCursor = (this.fireCursor + 1) % this.fireballs.length;
     f.active = true; f.t = 0; f.dur = dur; f.size = size;
@@ -979,6 +1268,10 @@ export class Effects {
     f.mesh.visible = true;
     f.mesh.scale.setScalar(0.01);
     f.mesh.rotation.set(Math.random() * 6, Math.random() * 6, 0);
+    f.mat.uniforms.uCore.value.copy(hot);
+    f.mat.uniforms.uEmber.value.copy(ember);
+    f.mat.uniforms.uLife.value = 0;
+    f.mat.uniforms.uOpacity.value = this.reduceMotion?.matches ? 0.64 : 0.91;
   }
 
   _updateFireballs(dt) {
@@ -1004,7 +1297,7 @@ export class Effects {
     r.mat.uniforms.uThick.value = thick;
     r.mat.uniforms.uOpacity.value = 0;
     r.mesh.position.copy(p);
-    if (mode === 'ground') { r.mesh.position.y += 0.25; r.mesh.quaternion.setFromAxisAngle(_v2.set(1, 0, 0), -Math.PI / 2); }
+    if (mode === 'ground') { r.mesh.position.y += 0.18; r.mesh.quaternion.setFromAxisAngle(_v2.set(1, 0, 0), -Math.PI / 2); }
     r.mesh.scale.setScalar(Math.max(0.001, r0));
     r.mesh.visible = false;
   }
@@ -1019,11 +1312,11 @@ export class Effects {
       r.mesh.visible = true;
       const ease = 1 - Math.pow(1 - f, 3);
       r.mesh.scale.setScalar(Math.max(0.001, r.r0 + (r.r1 - r.r0) * ease));
-      r.mat.uniforms.uOpacity.value = r.opacity * (1 - f);
+      r.mat.uniforms.uOpacity.value = r.opacity * (1 - f) * (1 - f) * Math.min(1, f * 13);
       if (r.mode === 'kart' && r.kart?.position) {
         this._kartForward(r.kart, _fwd);
-        r.mesh.position.copy(r.kart.position).addScaledVector(_fwd, -1.4 - f * 1.5);
-        r.mesh.position.y += 0.8;
+        r.mesh.position.copy(r.kart.position).addScaledVector(_fwd, -1.45 - f * 1.9);
+        r.mesh.position.y += 0.64;
         r.mesh.quaternion.setFromUnitVectors(_zAxis, _fwd);
       }
     }
@@ -1031,7 +1324,7 @@ export class Effects {
 
   _updateStars(dt) {
     const mesh = this.starMesh;
-    let any = false;
+    let dirty = false, visible = false;
     for (let si = 0; si < this.starSlots.length; si++) {
       const slot = this.starSlots[si];
       const base = si * STARS_PER;
@@ -1042,75 +1335,87 @@ export class Effects {
         slot.active = false;
         _m.makeScale(0, 0, 0);
         for (let j = 0; j < STARS_PER; j++) mesh.setMatrixAt(base + j, _m);
-        any = true;
+        dirty = true;
         continue;
       }
-      any = true;
+      dirty = visible = true;
       const f = slot.t / slot.dur;
-      const pop = Math.min(1, slot.t * 6) * (f > 0.8 ? (1 - f) / 0.2 : 1);
+      const entrance = Math.min(1, slot.t * 7);
+      const pop = entrance * (2 - entrance) * Math.min(1, (1 - f) / 0.25);
       const kScale = finite(k.object3D?.scale?.x, 1);
       for (let j = 0; j < STARS_PER; j++) {
-        const a = slot.t * 5 + (j / STARS_PER) * Math.PI * 2;
-        const rad = 1.05 * kScale;
-        _v.set(k.position.x + Math.cos(a) * rad, k.position.y + 2.1 * kScale + Math.sin(a * 2 + j) * 0.12, k.position.z + Math.sin(a) * rad);
+        const a = slot.t * 4.3 + (j / STARS_PER) * Math.PI * 2;
+        const rad = (0.45 + 0.55 * pop) * kScale;
+        _v.set(k.position.x + Math.cos(a) * rad, k.position.y + 1.96 * kScale + Math.sin(a * 2 + j) * 0.1, k.position.z + Math.sin(a) * rad);
         _e.set(0.25, -a + slot.t * 3, Math.sin(slot.t * 4 + j) * 0.3);
         _q.setFromEuler(_e);
-        _s.setScalar(Math.max(0.001, pop * 1.1 * kScale));
+        _s.setScalar(Math.max(0.001, pop * (0.58 + 0.22 * (j % 2)) * kScale));
         _m.compose(_v, _q, _s);
         mesh.setMatrixAt(base + j, _m);
       }
     }
-    if (any) mesh.instanceMatrix.needsUpdate = true;
+    mesh.visible = visible;
+    if (dirty) mesh.instanceMatrix.needsUpdate = true;
   }
 
   // ------------------------------------------------------------------ speed streaks
   _resetStreak(s, initial) {
     s.ang = Math.random() * Math.PI * 2;
-    s.k = rand(0.55, 1.05);
-    s.d = initial ? rand(3, 40) : rand(30, 45);
-    s.len = rand(3, 8);
-    s.w = rand(0.07, 0.16);
-    s.spd = rand(40, 70);
-    s.bright = rand(0.4, 1);
-    s.r = 0;
+    s.k = rand(0.71, 1.15);
+    s.d = initial ? rand(12, 39) : rand(33, 46);
+    s.len = rand(5, 12);
+    s.w = rand(0.035, 0.105);
+    s.spd = rand(36, 63);
+    s.bright = rand(0.36, 0.9);
   }
 
   _updateStreaks(dt, karts) {
+    if (this.reduceMotion?.matches) {
+      this.streakIntensity = 0;
+      this.streakMesh.visible = false;
+      return;
+    }
     let player = null;
     if (karts) for (const k of karts) if (k?.isPlayer) { player = k; break; }
     let target = 0;
+    let color = this.C.water;
     if (player) {
-      if (finite(player.boostTimer) > 0) target = this._state(player).bigBoost ? 1 : 0.7;
-      if (finite(player.starTimer) > 0) target = Math.max(target, 0.8);
-      if (Math.abs(finite(player.speed)) < 8) target *= 0.3;
+      if (finite(player.boostTimer) > 0) {
+        const st = this._state(player);
+        target = st.bigBoost ? 0.86 : 0.49 + st.boostLevel * 0.10;
+        if (st.boostLevel) color = this.driftHot[st.boostLevel];
+      }
+      if (finite(player.starTimer) > 0) { target = Math.max(target, 0.68); color = this.C.yellow; }
+      target *= THREE.MathUtils.clamp((Math.abs(finite(player.speed)) - 8) / 21, 0, 1);
     }
-    const rate = target > this.streakIntensity ? 6 : 2.5;
-    this.streakIntensity += (target - this.streakIntensity) * Math.min(1, dt * rate);
+    const rate = target > this.streakIntensity ? 9 : 6;
+    this.streakIntensity += (target - this.streakIntensity) * (1 - Math.exp(-dt * rate));
     const cam = this.camera;
     if (this.streakIntensity < 0.01 || !cam?.isPerspectiveCamera) { this.streakMesh.visible = false; return; }
     this.streakMesh.visible = true;
+    this.streakMat.uniforms.uColor.value.lerp(color, Math.min(1, dt * 12));
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(cam.fov * 0.5));
     const aspect = finite(cam.aspect, 1.6);
     const P = this.streakPos, A = this.streakAlpha;
     const I = this.streakIntensity;
     for (let i = 0; i < this.streaks.length; i++) {
       const s = this.streaks[i];
-      s.d -= s.spd * dt * (0.6 + I * 0.6);
-      if (s.d < 1.0) this._resetStreak(s, false);
-      if (!s.r) s.r = s.k * 34 * tanHalf; // fixed radius at a reference depth -> streaks flow outward
-      const cx = Math.cos(s.ang) * s.r * aspect * 0.75, cy = Math.sin(s.ang) * s.r;
-      // tangent in view plane
-      const tx = -Math.sin(s.ang) * s.w, ty = Math.cos(s.ang) * s.w;
+      s.d -= s.spd * dt * (0.65 + I * 0.6);
+      if (s.d < 10) this._resetStreak(s, false);
+      const x = Math.cos(s.ang), y = Math.sin(s.ang);
+      const radius = s.k * 36 * tanHalf;
+      const cx = x * radius * aspect, cy = y * radius;
+      const tx = -y * s.w * aspect, ty = x * s.w;
       const zh = -s.d, zt = -(s.d + s.len);
       const v = i * 12;
       P[v] = cx + tx; P[v + 1] = cy + ty; P[v + 2] = zh;
       P[v + 3] = cx - tx; P[v + 4] = cy - ty; P[v + 5] = zh;
-      P[v + 6] = cx + tx; P[v + 7] = cy + ty; P[v + 8] = zt;
-      P[v + 9] = cx - tx; P[v + 10] = cy - ty; P[v + 11] = zt;
+      P[v + 6] = cx + tx * 0.1; P[v + 7] = cy + ty * 0.1; P[v + 8] = zt;
+      P[v + 9] = cx - tx * 0.1; P[v + 10] = cy - ty * 0.1; P[v + 11] = zt;
       // fade in from distance, fade near camera
-      const fadeFar = Math.min(1, (45 - s.d) / 12);
-      const fadeNear = Math.min(1, (s.d - 1) / 4);
-      const a = I * s.bright * 0.4 * Math.max(0, fadeFar) * Math.max(0, fadeNear);
+      const fadeFar = THREE.MathUtils.smoothstep(46 - s.d, 0, 13);
+      const fadeNear = THREE.MathUtils.smoothstep(s.d, 10, 21);
+      const a = I * s.bright * 0.29 * fadeFar * fadeNear;
       const a4 = i * 4;
       A[a4] = a; A[a4 + 1] = a; A[a4 + 2] = 0; A[a4 + 3] = 0;
     }
@@ -1120,16 +1425,28 @@ export class Effects {
 
   // ------------------------------------------------------------------ lifecycle
   clear() {
+    this.tireMarks.clear();
+    this.boostTrails.clear();
+    this.unityVfx.clear();
     this.add.clear(); this.smoke.clear(); this.chunks.clear();
     for (const f of this.fireballs) { f.active = false; f.mesh.visible = false; }
     for (const r of this.rings) { r.active = false; r.mesh.visible = false; }
     for (const s of this.starSlots) s.active = false;
+    _m.makeScale(0, 0, 0);
+    for (let i = 0; i < STAR_SLOTS * STARS_PER; i++) this.starMesh.setMatrixAt(i, _m);
+    this.starMesh.visible = false;
+    this.streakIntensity = 0;
+    this.streakMesh.visible = false;
+    this.kartState.clear();
   }
 
   dispose() {
     for (const u of this.unsubs) { try { u(); } catch (_) { /* ignore */ } }
     this.unsubs.length = 0;
     this.scene?.remove(this.group);
+    this.tireMarks.dispose();
+    this.boostTrails.dispose();
+    this.unityVfx.dispose();
     this.add.dispose(); this.smoke.dispose(); this.chunks.dispose();
     this.fireGeo.dispose(); for (const f of this.fireballs) f.mat.dispose();
     this.ringGeo.dispose(); for (const r of this.rings) r.mat.dispose();
