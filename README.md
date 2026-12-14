@@ -1,40 +1,42 @@
 # SuperSmashKart
 
-SuperSmashKart 是一款用 Three.js 制作的 3D 网页卡丁车游戏。选一名车手，在棕榈湾赛道漂移过弯、抢道具、争夺第一。支持单人与电脑对战，也可以在 ShortGame 和朋友联机。
+**English** · [简体中文](README.zh-CN.md)
 
-[在 ShortGame 游玩](https://shortgame.ai/g/supersmashkart)
+SuperSmashKart is a 3D browser kart racer built with Three.js. Pick a driver, drift around Palm Cove Circuit, and grab items to fight for first place. Race against the CPU in single-player mode or join friends online on ShortGame.
 
-![在棕榈湾赛道漂移的画面](docs/screenshots/drift-sparks.png)
+[Play on ShortGame](https://shortgame.ai/g/supersmashkart)
 
-## 游戏玩法
+![A kart drifting around a corner on Palm Cove Circuit](docs/screenshots/drift-sparks.png)
 
-- 选择 **8 名车手**之一和 50cc、100cc 或 150cc 排量。各车手的速度、加速、操纵和重量不同。手动和智能转向都由玩家控制油门、漂移方向和道具。
-- 入弯时按住漂移键并打方向，松开后按蓄力档位获得**漂移加速**。发车倒计时末段踩油门可触发起步加速。在跳台腾空时按漂移键做特技，落地时也能获得加速。
-- **双道具栏**可以储存两个道具。长按道具键可把香蕉、绿壳或红壳拖在车尾，挡住从后方来袭的道具，松开后使用。
-- 单人模式与 7 名电脑车手比赛。登录 ShortGame 后可创建私人房间、用房间码加入好友，或按排量和转向方式快速匹配。**联机最多 8 名车手**，私人房间满员后由房主发车。
-- 首位车手冲线后开始 **10 秒完赛倒计时**，到时未冲线的车手记为 DNF。
+## Gameplay
 
-游戏面向桌面浏览器，使用 16:9 横屏，支持键盘和标准手柄。界面随浏览器语言显示简体中文或英文。
+- Choose from **eight racers** and three engine classes at 50cc, 100cc, and 150cc. Each racer has different speed, acceleration, handling, and weight. Both manual and Smart Steer modes give you control over acceleration, drift direction, and items.
+- Hold the drift button while turning, then release it to get a **mini-turbo** based on how much charge you built. Time your acceleration near the end of the countdown for a rocket start. Press the drift button while airborne off a ramp to perform a trick and boost on landing.
+- Carry up to **two items**. Hold the item button to trail a banana, green shell, or red shell behind your kart and block incoming items. Release the button to use the item.
+- Race against seven CPU drivers in single-player mode. Sign in to ShortGame to create a private room, join a friend with a room code, or use Quick Match to find racers in the same engine class and steering mode. **Online races support up to eight racers.** Once a private room fills, the host starts the race.
+- The first racer to finish starts a **10-second finish countdown**. Anyone who misses the deadline is marked DNF.
 
-## 操作
+The game runs in a 16:9 landscape layout in desktop browsers and supports keyboards and standard gamepads. The interface selects Simplified Chinese or English based on your browser language.
 
-| 动作 | 键盘 | 标准手柄 |
+## Controls
+
+| Action | Keyboard | Standard gamepad |
 | --- | --- | --- |
-| 加速 | W / ↑ | A / RT |
-| 刹车、倒车 | S / ↓ | B / LT |
-| 转向 | A、D / ←、→ | 左摇杆 |
-| 漂移、腾空特技 | 空格 / 右 Shift | RB / X |
-| 使用道具 | E / X / 左 Shift | LB / Y |
-| 回头看 | C | 按下左或右摇杆 |
-| 暂停单人比赛 | Esc / P | Start |
+| Accelerate | W / ↑ | A / RT |
+| Brake or reverse | S / ↓ | B / LT |
+| Steer | A and D / ← and → | Left stick |
+| Drift or perform an aerial trick | Space / Right Shift | RB / X |
+| Use item | E / X / Left Shift | LB / Y |
+| Look back | C | Press either stick |
+| Pause a single-player race | Esc / P | Start |
 
-| 车手选择 | 完赛结算 |
+| Racer selection | Race results |
 | --- | --- |
-| ![车手选择界面](docs/screenshots/racer-selection.png) | ![比赛结算和车手排名](docs/screenshots/race-results.png) |
+| ![Racer selection screen](docs/screenshots/racer-selection.png) | ![Race results and final standings](docs/screenshots/race-results.png) |
 
-## 本地运行
+## Run locally
 
-安装 Node.js 后，在仓库根目录启动静态服务器。浏览器需要通过 jsDelivr 加载 Three.js 0.170.0。
+Install Node.js, then start a static server from the repository root. The browser loads Three.js 0.170.0 from jsDelivr.
 
 ```bash
 git clone https://github.com/MoLing14725/SuperSmashKart.git
@@ -42,17 +44,15 @@ cd SuperSmashKart
 npx --yes http-server@14.1.1 -a 127.0.0.1 -p 8080 -c-1
 ```
 
-启动后打开浏览器即可体验单人比赛。[本地游戏](http://127.0.0.1:8080/)
+Open the game in your browser to play a single-player race. [Local game](http://127.0.0.1:8080/)
 
-本地联机预览与 ShortGame 导出步骤见[联机开发指南](server/README.md)。
+## Developer docs
 
-## 开发文档
+- Race flow, rendering, and online synchronization. [Project architecture in Chinese](ARCHITECTURE.md)
+- ShortGame export, local multiplayer previews, and test commands. [Multiplayer development guide in Chinese](server/README.md)
 
-- [项目架构](ARCHITECTURE.md)介绍比赛流程、渲染和联机同步。
-- [联机开发指南](server/README.md)包含 ShortGame 导出、本地联机预览和测试命令。
+## Credits and license
 
-## 署名与许可
+SuperSmashKart is based on BridgeMind's Turbo Kart Rally. [Upstream project](https://github.com/bridge-mind/turbo-kart-rally) · [MIT license and original copyright notice](LICENSE)
 
-SuperSmashKart 基于 BridgeMind 的 Turbo Kart Rally 开发。[上游项目](https://github.com/bridge-mind/turbo-kart-rally) · [MIT 许可证和原项目版权声明](LICENSE)
-
-字体许可位于 [assets/fonts](assets/fonts)，材质来源见[材质署名](assets/material-lab/ATTRIBUTION.md)。
+See the bundled font licenses and material credits. [Font licenses](assets/fonts) · [Material credits](assets/material-lab/ATTRIBUTION.md)
