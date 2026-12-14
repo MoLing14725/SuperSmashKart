@@ -1,122 +1,58 @@
-# Turbo Kart Rally
+# SuperSmashKart
 
-**An arcade kart racer in the spirit of Mario Kart, built entirely with Three.js. Every mesh, texture, sound effect and music track is generated in code at load time. There are no asset files and no build step.**
+SuperSmashKart 是一款用 Three.js 制作的 3D 网页卡丁车游戏。选一名车手，在棕榈湾赛道漂移过弯、抢道具、争夺第一。支持单人与电脑对战，也可以在 ShortGame 和朋友联机。
 
-The whole game was produced by five Claude Opus 5.5 sub-agents working in parallel from a single prompt, without a single follow-up question. The prompt is reproduced below.
+[在 ShortGame 游玩](https://shortgame.ai/g/supersmashkart)
 
-<p align="center">
-  <a href="https://bridge-mind.github.io/turbo-kart-rally/"><img src="docs/screenshots/title.jpg" alt="Turbo Kart Rally title screen" width="800"></a>
-</p>
+![在棕榈湾赛道漂移的画面](docs/screenshots/drift-sparks.png)
 
-<p align="center">
-  <a href="https://bridge-mind.github.io/turbo-kart-rally/"><strong>▶ Play it in your browser</strong></a>
-</p>
+## 游戏玩法
 
-## Play
+- 选择 **8 名车手**之一和 50cc、100cc 或 150cc 排量。各车手的速度、加速、操纵和重量不同。手动和智能转向都由玩家控制油门、漂移方向和道具。
+- 入弯时按住漂移键并打方向，松开后按蓄力档位获得**漂移加速**。发车倒计时末段踩油门可触发起步加速。在跳台腾空时按漂移键做特技，落地时也能获得加速。
+- **双道具栏**可以储存两个道具。长按道具键可把香蕉、绿壳或红壳拖在车尾，挡住从后方来袭的道具，松开后使用。
+- 单人模式与 7 名电脑车手比赛。登录 ShortGame 后可创建私人房间、用房间码加入好友，或按排量和转向方式快速匹配。**联机最多 8 名车手**，私人房间满员后由房主发车。
+- 首位车手冲线后开始 **10 秒完赛倒计时**，到时未冲线的车手记为 DNF。
 
-Open **https://bridge-mind.github.io/turbo-kart-rally/** in a desktop browser with WebGL2 (Chrome, Edge, Firefox or Safari). Click or press Enter on the title screen, choose one of eight racers, pick a class (50cc, 100cc or 150cc) and a lap count, then hit RACE!. A keyboard or a gamepad works.
+游戏面向桌面浏览器，使用 16:9 横屏，支持键盘和标准手柄。界面随浏览器语言显示简体中文或英文。
 
-Race seven AI drivers around Palm Cove Circuit. Drift through corners and release for a mini-turbo. Grab item boxes and fire shells, drop bananas, pop mushrooms, or call down lightning on the field.
+## 操作
 
-## The prompt that built this
-
-This is the complete, verbatim prompt given to Claude Code. Nothing else was specified.
-
-> I need you to launch five opus 5.5 sub-agents and help me build a triple A quality game that is a clone of Mario Kart. What I want you to do is I want you to launch these sub-agents, build the game without asking me any questions at all, and use 3JS to build the game. And once you're done, report back to me.
-
-## How it was built
-
-The orchestrating agent wrote an architecture contract first ([ARCHITECTURE.md](ARCHITECTURE.md)), plus the shared config and event bus, then launched five sub-agents that each owned one slice of the codebase. No sub-agent edited another's files. Each one tested its slice in a real browser against stubs, and the game and UI agent then integrated and play-tested the whole thing.
-
-| Agent | Owns | Delivers |
+| 动作 | 键盘 | 标准手柄 |
 | --- | --- | --- |
-| 1 · World | `track.js`, `environment.js`, `track-textures.js` | Procedural circuit, barriers, boost pads, jump ramps, water, sky, scenery, grandstands, lighting |
-| 2 · Driving | `kart.js`, `ai.js`, `input.js` | Arcade kart physics, drift and mini-turbo, AI drivers, keyboard and gamepad input |
-| 3 · Items and FX | `items.js`, `effects.js` | Item boxes, roulette and eight items, pooled particle effects |
-| 4 · Art and camera | `models.js`, `camera.js` | Karts, drivers, item models, portraits, chase camera |
-| 5 · Game and UI | `main.js`, `race.js`, `hud.js`, `menu.js`, `audio.js`, `styles.css` | Game loop, race manager, HUD, menus, results, procedural audio and music |
+| 加速 | W / ↑ | A / RT |
+| 刹车、倒车 | S / ↓ | B / LT |
+| 转向 | A、D / ←、→ | 左摇杆 |
+| 漂移、腾空特技 | 空格 / 右 Shift | RB / X |
+| 使用道具 | E / X / 左 Shift | LB / Y |
+| 回头看 | C | 按下左或右摇杆 |
+| 暂停单人比赛 | Esc / P | Start |
 
-`src/config.js` (roster, physics tuning, items, difficulty, key bindings) and `src/events.js` (the event bus) were written before the sub-agents started.
+| 车手选择 | 完赛结算 |
+| --- | --- |
+| ![车手选择界面](docs/screenshots/racer-selection.png) | ![比赛结算和车手排名](docs/screenshots/race-results.png) |
 
-## Features
+## 本地运行
 
-- **Eight racers**, each with their own hat, look and stats for speed, acceleration, handling and weight: Blaze, Zippy, Bella, Toadly, Rex, Grumbo, Koopz and Dotty.
-- **Palm Cove Circuit**, about 2.1 km, with a long start straight, sweepers, an S-bend, a bridge over a lagoon, a hairpin, 8 boost pads, 2 jump ramps and 30 item boxes.
-- **Arcade handling** with hop, drift, three-stage mini-turbo, a rocket start, trick boosts off ramps, off-road slowdown, wall bumps and kart-to-kart collisions resolved by weight.
-- **Eight items**: mushroom, triple mushroom, banana, green shell, homing red shell, star, lightning and blue shell. Item odds are weighted by race position.
-- **AI drivers** that follow a racing line, drift on corners, dodge hazards, use items tactically and rubber-band toward the player.
-- **Fully synthesised audio**: engine, drift and item sounds, and a sequenced chiptune soundtrack with separate menu and race music that speeds up on the final lap.
-- **Effects**: pooled drift sparks, boost flames, dust, star sparkles, explosions, confetti and speed lines, with bloom.
-- **Presentation**: live demo race behind the title screen, intro flyover, 3-2-1-GO with start lights, position and lap HUD, item roulette, minimap, speedometer, final-lap and wrong-way banners, results screen.
-
-## Controls
-
-| Action | Keyboard | Gamepad |
-| --- | --- | --- |
-| Accelerate | W or Up | A or right trigger |
-| Brake / reverse | S or Down | B or left trigger |
-| Steer | A and D, or Left and Right | Left stick |
-| Hop / drift | Space | RB or X |
-| Use item | E, X or Left Shift | LB or Y |
-| Look back | C | Click either stick |
-| Pause | Esc or P | Start |
-| Mute | M | |
-
-Hold drift through a corner. Sparks turn blue, then orange, then purple. Release for a bigger boost the longer you held it. Hold accelerate as the countdown reaches GO for a rocket start.
-
-## Run it locally
-
-There is no build step. Serve the folder with any static server:
+安装 Node.js 后，在仓库根目录启动静态服务器。浏览器需要通过 jsDelivr 加载 Three.js 0.170.0。
 
 ```bash
-git clone https://github.com/bridge-mind/turbo-kart-rally.git
-cd turbo-kart-rally
-python3 -m http.server 8080
+git clone https://github.com/MoLing14725/SuperSmashKart.git
+cd SuperSmashKart
+npx --yes http-server@14.1.1 -a 127.0.0.1 -p 8080 -c-1
 ```
 
-Then open http://localhost:8080. Three.js r170 is loaded from jsDelivr through an import map, so an internet connection is needed.
+启动后打开浏览器即可体验单人比赛。[本地游戏](http://127.0.0.1:8080/)
 
-## Project layout
+本地联机预览与 ShortGame 导出步骤见[联机开发指南](server/README.md)。
 
-```
-turbo-kart-rally/
-├── index.html            entry page and import map
-├── ARCHITECTURE.md       contract the five sub-agents built against
-├── src/
-│   ├── main.js           renderer, post-processing, state machine, game loop
-│   ├── config.js         roster, physics tuning, items, difficulty, key bindings
-│   ├── events.js         shared event bus
-│   ├── track.js          circuit, surfaces, walls, racing line
-│   ├── environment.js    sky, lights, water, terrain, scenery
-│   ├── kart.js           kart physics
-│   ├── ai.js             AI drivers
-│   ├── input.js          keyboard and gamepad
-│   ├── items.js          item boxes, roulette, items
-│   ├── effects.js        particles and bursts
-│   ├── models.js         karts, drivers, item models, portraits
-│   ├── camera.js         chase camera
-│   ├── race.js           laps, positions, countdown, finish
-│   ├── hud.js            in-race HUD and results
-│   ├── menu.js           title, character select, pause
-│   ├── audio.js          Web Audio sound and music
-│   └── styles.css        UI styling
-├── dev/                  per-module test harnesses the sub-agents used
-└── docs/screenshots/     images used in this README
-```
+## 开发文档
 
-Open `window.__game` in the browser console for debug hooks such as `startRace()`, `toFinalLap()`, `finishPlayer()` and `debug.autopilot = true`.
+- [项目架构](ARCHITECTURE.md)介绍比赛流程、渲染和联机同步。
+- [联机开发指南](server/README.md)包含 ShortGame 导出、本地联机预览和测试命令。
 
-## Screenshots
+## 署名与许可
 
-| | |
-| --- | --- |
-| ![Character select](docs/screenshots/character-select.jpg) | ![Racing](docs/screenshots/race.jpg) |
-| ![Items and grandstands](docs/screenshots/items.jpg) | ![Results](docs/screenshots/results.jpg) |
+SuperSmashKart 基于 BridgeMind 的 Turbo Kart Rally 开发。[上游项目](https://github.com/bridge-mind/turbo-kart-rally) · [MIT 许可证和原项目版权声明](LICENSE)
 
-## Disclaimer
-
-Turbo Kart Rally is an original, fan-made homage to the kart-racing genre. It is not affiliated with, endorsed by, or associated with Nintendo. All characters, circuits, names, art, music and code in this repository are original.
-
-## License
-
-[MIT](LICENSE) © 2026 BridgeMind
+字体许可位于 [assets/fonts](assets/fonts)，材质来源见[材质署名](assets/material-lab/ATTRIBUTION.md)。
