@@ -49,7 +49,7 @@ export class OnlineRoster {
         if (row.action.getAttribute('aria-label') !== label) {
           row.action.setAttribute('aria-label', label);
           row.action.title = label;
-          row.action.textContent = removing ? t('seatExit') : '+';
+          row.action.textContent = removing ? t('seatKick') : '+';
         }
       }
       if (row.occupied === occupied && row.local === local && row.computer === computer &&

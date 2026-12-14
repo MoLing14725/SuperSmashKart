@@ -202,7 +202,7 @@ export class Menu {
   }
 
   _buildLoading() {
-    this.loadingEl = el('div', 'screen loading-screen', this.uiRoot, '<div class="spinner"></div><div class="loading-text"></div>');
+    this.loadingEl = el('div', 'screen loading-screen', this.uiRoot, '<div class="spinner" aria-hidden="true"></div><div class="loading-text" role="status"></div>');
   }
 
   // ------------------------------------------------------------------ screens

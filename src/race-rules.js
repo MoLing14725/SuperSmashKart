@@ -1,7 +1,8 @@
 // Generated from room.server.js by tools/online-driving-source.mjs.
 // Browser rules are generated from this section. Keep it independent of either track representation.
 const RACE_RULES = {
-  countdownMs: 3500, maxSpeed: 38, accel: 22, reverseSpeed: 12, brake: 45, coast: 8,
+  physicsHz: 60, countdownMs: 3500, finishWindowMs: 10000, loadingMinMs: 3000, loadingTimeoutMs: 15000,
+  maxSpeed: 38, accel: 22, reverseSpeed: 12, brake: 45, coast: 8,
   boostAccel: 60, boostKick: 5, boostSpeed: 16, offroadSpeed: 0.45, overspeed: 16, offroadOverspeed: 48,
   gravity: 38, hopGravity: 40, hopVelocity: 4.8, wallImpact: 3, wallDriftCancel: 12, wallCooldown: 0.25,
   wallRestitution: 0.35, kartRestitution: 0.55, kartRadius: 1.3,
@@ -9,10 +10,15 @@ const RACE_RULES = {
   itemCooldown: 0.28, itemDraw: 1.6, itemDrawRecovery: 0.2,
   mushroomBoost: 1.3, hitProtection: 1.4, spinTime: 1.1, tumbleTime: 1.6,
   padBoost: 1, padCooldown: 0.35, trickBoost: 0.7, trickStrength: 0.8, rampCooldown: 0.6, rampMinSpeed: 6,
-  driftMinSpeed: 9.6, driftCancelSpeed: 8, driftSteer: 0.22,
+  driftMinSpeed: 9.6, driftCancelSpeed: 8, driftSteer: 0.22, driftSpeedFactor: 0.88,
   driftThresholds: [0.9, 1.9, 3.0], turboTimes: [0.55, 0.45, 0.5], turboStrength: [0.72, 0.86, 1],
 };
 const CLASS_SPEED = { easy: 0.86, normal: 1, hard: 1.14 };
+const DIFFICULTY = {
+  easy: { aiSpeedFactor: 0.86, aiSkill: 0.55, rubberBand: 0.08 },
+  normal: { aiSpeedFactor: 0.94, aiSkill: 0.75, rubberBand: 0.12 },
+  hard: { aiSpeedFactor: 1, aiSkill: 0.95, rubberBand: 0.16 },
+};
 const ONLINE_ITEM_CYCLE = ['mushroom', 'banana', 'green_shell', 'red_shell'];
 const RACER_STATS = [
   { speed: 3, accel: 3, handling: 3, weight: 3 },
@@ -28,6 +34,10 @@ const RACER_STATS = [
 const RAMP_LAYOUT = [[0.649, 10, 1.7], [0.244, 9, 1.5]];
 const RAMP_SAMPLES = 2000;
 const ROCKET_STARTS = { full: [1.2, 1], partial: [0.5, 0.7], stall: [0.9, 0] };
+
+function physicsSubsteps(dtMs) {
+  return Math.max(1, Math.ceil(dtMs * RACE_RULES.physicsHz / 1000 - 1e-9));
+}
 
 function rocketStart(heldMs) {
   if (heldMs < 200) return null;
@@ -84,6 +94,11 @@ function driftLevelFor(charge, assist) {
 function driftBlendFor(seconds) {
   const t = Math.min(1, seconds / 0.15);
   return t * t * (3 - 2 * t);
+}
+function driftTopSpeed(roadTop, entrySpeed, driftingFor) {
+  const entry = Math.min(roadTop, entrySpeed > 0 ? entrySpeed : roadTop);
+  const target = Math.max(Math.min(entry, RACE_RULES.driftMinSpeed + 1.5), entry * RACE_RULES.driftSpeedFactor);
+  return entry + (target - entry) * driftBlendFor(driftingFor);
 }
 function driftYawFor(yaw, dir, steer, turnRate, blend) {
   return yaw + (dir * 0.54 * (1 + steer * dir) * turnRate * 1.08 - yaw) * blend;
@@ -162,15 +177,13 @@ function kartHullHit(x, y, dx, dy, fx, fy, radius, scale = 1) {
   const f = x * fx + y * fy, s = y * fx - x * fy;
   const df = dx * fx + dy * fy, ds = dy * fx - dx * fy;
   if (boxSweep(f, s, df, ds, length + radius, width + radius) === Infinity) return Infinity;
-  let time = Math.min(boxSweep(f, s, df, ds, length + radius, width), boxSweep(f, s, df, ds, length, width + radius));
+  const time = Math.min(boxSweep(f, s, df, ds, length + radius, width), boxSweep(f, s, df, ds, length, width + radius));
   if (time === 0) return time;
-  for (const cx of [-length, length]) for (const cy of [-width, width]) {
-    time = Math.min(time, circleSweep(f - cx, s - cy, df, ds, radius));
-  }
-  return time;
+  return Math.min(time, circleSweep(f + length, s + width, df, ds, radius), circleSweep(f + length, s - width, df, ds, radius),
+    circleSweep(f - length, s + width, df, ds, radius), circleSweep(f - length, s - width, df, ds, radius));
 }
 function jumpVelocity(speed) { return 9.5 + 0.17 * speed; }
 function hopHeight(seconds = 0) { return Math.max(0, seconds * (RACE_RULES.hopVelocity - RACE_RULES.hopGravity * seconds * 0.5)); }
 function rampSampleCount(stepSize) { return Math.max(4, Math.round(9 / stepSize)); }
 
-export { RACE_RULES, ONLINE_ITEM_CYCLE, CLASS_SPEED, RACER_STATS, RAMP_LAYOUT, RAMP_SAMPLES, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount };
+export { RACE_RULES, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, RAMP_LAYOUT, RAMP_SAMPLES, physicsSubsteps, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount };

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Arena Dots</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #fff; --ink: #1d1d1f; --surface: #f5f5f7; --line: #d2d2d7; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #121212; --ink: #fff; --surface: #181818; --line: #4d4d4d; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/22px Figtree, system-ui, sans-serif; }
+    main { max-width: 704px; margin: auto; padding: 24px 16px; }
+    h1 { margin: 0; font-size: 28px; line-height: 34px; }
+    p { margin: 8px 0 16px; }
+    canvas { display: block; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; touch-action: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Arena Dots</h1>
+    <p id="status" aria-live="polite">Open in the ShortGame preview to play.</p>
+    <canvas id="arena" width="640" height="360" aria-label="Arena" aria-describedby="controls"></canvas>
+    <p id="controls">Move the orange dot with arrow keys or touch and hold in the arena.</p>
+  </main>
+  <script type="module" src="./game.js"></script>
+</body>
+</html>

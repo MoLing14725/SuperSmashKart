@@ -79,13 +79,15 @@ function createRoom(queue) {
     seats: Array(config.seats).fill(null), ack: Array(config.seats).fill(0),
     inputs: Array.from({ length: config.seats }, () => []),
     botTurns: new Map(), lastBotInput: new Map(), replacements: new Map(),
+    streams: new Map(),
   };
   if (!accountRules?.has("setup")) room.state = rules.initial(config.seats, room.seed, null);
   rooms.set(room.id, room);
   return room;
 }
 
-const isOnline = actor => actor && !actor.bot && Date.now() - actor.lastSeen < 1500;
+const isOnline = (room, actor) => !!actor && !actor.bot &&
+  [...room.streams.values()].some(stream => stream.actor === actor);
 const forScript = actor => usesBots ? { ...actor.player, bot: actor.bot === true } : actor.player;
 const accountData = actor => actor?.bot ? accountRules?.init() ?? null : actor?.account.data ?? null;
 
@@ -103,6 +105,11 @@ function start(room) {
   room.phase = "playing";
   scheduleBots(room, true);
   settle(room);
+  if (config.mode === "realtime" && room.phase === "playing") {
+    room.stopFrames = runtime.scheduleRoomFrames(config.stepMs, () => tick(room), () => {
+      console.warn("Preview room dropped overdue ticks:", room.id);
+    });
+  }
 }
 
 function fillBots(room) {
@@ -158,6 +165,7 @@ function enter(room, actor, { matched = false, invited = false } = {}) {
     if (seat < 0) throw message("This room has no available seat.", 409);
     if (pending) room.replacements.delete(pending[0]);
     takeSeat(room, seat, actor);
+    broadcast(room);
   }
   return { ...roomInfo(room), seat, reconnect };
 }
@@ -179,13 +187,16 @@ function botAction(room, seat) {
 
 if (usesBots) setInterval(() => {
   for (const room of rooms.values()) {
-    if (room.phase === "ended" || !room.seats.some(isOnline)) continue;
+    if (room.phase === "ended" || !room.seats.some(actor => isOnline(room, actor))) continue;
     try {
       if (room.phase === "waiting") {
         if (room.queue?.scored || room.queue?.rating) continue;
         const delay = runtime.botDelay(config, room.queue?.name ?? null);
         if (delay !== undefined && Date.now() - room.firstConnectedAt >= delay * 1000 &&
-            room.seats.every(actor => !actor || actor.bot || isOnline(actor))) fillBots(room);
+            room.seats.every(actor => !actor || actor.bot || isOnline(room, actor))) {
+          fillBots(room);
+          broadcast(room);
+        }
       } else if (config.mode === "turn") {
         const now = performance.now();
         const next = [...room.botTurns].filter(([seat, turn]) => turn.actor === room.seats[seat] && turn.due <= now)
@@ -209,6 +220,7 @@ if (usesBots) setInterval(() => {
           room.frame++;
           settle(room);
           scheduleBots(room, true);
+          broadcast(room);
         }
       }
     } catch (error) {
@@ -305,6 +317,7 @@ function settle(room) {
   const result = rules.result(room.state, config.seats);
   if (!result.done || room.phase === "ended") return;
   room.phase = "ended";
+  room.stopFrames?.();
   result.scores?.forEach((score, seat) => {
     const actor = room.seats[seat];
     if (actor && !actor.bot) trackScore(actor.key, score);
@@ -341,8 +354,52 @@ function state(room, seat) {
   return {
     type: "state", data: room.state === undefined ? null : rules.view(room.state, seat), phase: room.phase, mode: config.mode,
     stepMs: config.stepMs, frame: room.frame, ack: room.ack[seat],
-    connections: room.seats.map((actor, index) => actor?.bot || isOnline(actor) ? index : -1).filter(index => index >= 0),
+    connections: room.seats.map((actor, index) => actor?.bot || isOnline(room, actor) ? index : -1).filter(index => index >= 0),
   };
+}
+
+function broadcast(room) {
+  for (const [response, stream] of room.streams) {
+    if (response.destroyed) continue;
+    if (room.seats[stream.seat] !== stream.actor) {
+      room.streams.delete(response);
+      response.end();
+      continue;
+    }
+    if (response.writableLength > 256 * 1024) {
+      response.destroy();
+      continue;
+    }
+    try {
+      const event = state(room, stream.seat);
+      if (stream.last?.frame === event.frame && isDeepStrictEqual(stream.last, event)) continue;
+      stream.last = event;
+      response.write("data: " + JSON.stringify(event) + "\n\n");
+    } catch (error) {
+      console.error("Preview room view failed:", error.message);
+      response.destroy();
+    }
+  }
+}
+
+function subscribe(response, room, actor) {
+  let seat = room?.seats.indexOf(actor) ?? -1;
+  if (seat < 0 && room && room.phase !== "ended") {
+    const pending = [...room.replacements].find(([, reservation]) => reservation.actor === actor && reservation.until > Date.now());
+    if (pending) {
+      seat = pending[0];
+      takeSeat(room, seat, actor);
+    }
+  }
+  if (seat < 0) throw message("Join the room first.", 403);
+
+  response.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8" });
+  response.write("retry: 250\n\n");
+  room.streams.set(response, { actor, seat });
+  response.once("close", () => {
+    if (room.streams.delete(response)) broadcast(room);
+  });
+  broadcast(room);
 }
 
 async function handle(actor, operation, payload, origin) {
@@ -411,25 +468,21 @@ async function handle(actor, operation, payload, origin) {
   if (["rooms.queue","rooms.queue-status","rooms.cancel"].includes(operation)) return queueRequest(actor, operation, payload);
   if (operation === "rooms.join") return enter(rooms.get(payload), actor, { invited: true });
   const room = rooms.get(payload?.room);
-  let seat = room?.seats.indexOf(actor) ?? -1;
-  // Preview uses state polling in place of the production WebSocket.
-  if (operation === "rooms.state" && seat < 0 && room && room.phase !== "ended") {
-    const pending = [...room.replacements].find(([, reservation]) => reservation.actor === actor && reservation.until > Date.now());
-    if (pending) {
-      seat = pending[0];
-      takeSeat(room, seat, actor);
-    }
-  }
+  const seat = room?.seats.indexOf(actor) ?? -1;
   if (seat < 0) throw message("Join the room first.");
-  if (operation === "rooms.state") return state(room, seat);
   if (operation === "rooms.leave") {
     if (room.state !== undefined && room.phase !== "ended") room.state = rules.onLeave(room.state, seat);
     room.seats[seat] = null;
     room.inputs[seat] = [];
     room.ack[seat] = 0;
-    if (!room.seats.some(occupant => occupant && !occupant.bot)) rooms.delete(room.id);
+    if (!room.seats.some(occupant => occupant && !occupant.bot)) {
+      rooms.delete(room.id);
+      room.stopFrames?.();
+    }
     else if (!usesBots && room.phase !== "ended" && !config.lateJoin) room.phase = "waiting";
+    if (room.phase === "waiting") room.stopFrames?.();
     scheduleBots(room, true);
+    broadcast(room);
     return null;
   }
   if (operation !== "rooms.send" || !Number.isSafeInteger(payload.seq) || payload.seq < 1 || payload.action === undefined)
@@ -449,37 +502,37 @@ async function handle(actor, operation, payload, origin) {
     room.frame++;
     settle(room);
     scheduleBots(room, true);
+    broadcast(room);
   }
   return null;
 }
 
-if (config?.mode === "realtime") setInterval(() => {
-  for (const room of rooms.values()) {
-    if (room.phase !== "playing") continue;
-    try {
-      const moves = room.inputs.map(queue => queue.splice(0).sort((a, b) => a.seq - b.seq));
-      const inputs = moves.map(items => items.map(item => item.action));
-      if (room.seats.some(isOnline)) room.seats.forEach((actor, seat) => {
-        const now = performance.now();
-        if (!actor?.bot || !runtime.botInputFrame(room.frame + 1, seat, config.stepMs, config.seats) ||
-            now - (room.lastBotInput.get(seat) ?? -Infinity) < 100) return;
-        room.lastBotInput.set(seat, now);
-        try {
-          const action = botAction(room, seat);
-          if (action !== null) inputs[seat].push(action);
-        } catch {
-          // Failed decisions contribute no input.
-        }
-      });
-      room.state = rules.step(room.state, inputs, config.stepMs, ++room.frame);
-      moves.forEach((items, seat) => { if (items.length) room.ack[seat] = items.at(-1).seq; });
-      settle(room);
-    } catch (error) {
-      console.error("Preview room stopped:", error.message);
-      room.phase = "ended";
-    }
+function tick(room) {
+  try {
+    const moves = room.inputs.map(queue => queue.splice(0).sort((a, b) => a.seq - b.seq));
+    const inputs = moves.map(items => items.map(item => item.action));
+    if (room.seats.some(actor => isOnline(room, actor))) room.seats.forEach((actor, seat) => {
+      const now = performance.now();
+      if (!actor?.bot || !runtime.botInputFrame(room.frame + 1, seat, config.stepMs, config.seats) ||
+          now - (room.lastBotInput.get(seat) ?? -Infinity) < 100) return;
+      room.lastBotInput.set(seat, now);
+      try {
+        const action = botAction(room, seat);
+        if (action !== null) inputs[seat].push(action);
+      } catch {
+        // Failed decisions contribute no input.
+      }
+    });
+    room.state = rules.step(room.state, inputs, config.stepMs, ++room.frame);
+    moves.forEach((items, seat) => { if (items.length) room.ack[seat] = items.at(-1).seq; });
+    settle(room);
+  } catch (error) {
+    console.error("Preview room stopped:", error.message);
+    room.phase = "ended";
+    room.stopFrames?.();
   }
-}, config.stepMs).unref();
+  broadcast(room);
+}
 
 const mime = {
   ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
@@ -533,8 +586,13 @@ const server = createServer(async (request, response) => {
       if (!cookie || !clients.has(cookie) || request.headers.origin !== origin) return response.writeHead(403).end();
       const { operation, payload, tab } = await readJson(request, 80 * 1024);
       const actor = previewPlayer(cookie, tab);
-      actor.lastSeen = Date.now();
       return json(response, 200, await handle(actor, operation, payload, origin));
+    }
+    if (url.pathname === "/room-events" && request.method === "GET") {
+      const actor = cookie && players.get(cookie + url.searchParams.get("tab"));
+      if (!actor || request.headers.origin && request.headers.origin !== origin)
+        return response.writeHead(403).end();
+      return subscribe(response, rooms.get(url.searchParams.get("room")), actor);
     }
     if (url.pathname === "/storage" && ["GET", "PATCH"].includes(request.method)) {
       if (!cookie || !clients.has(cookie) || request.method === "PATCH" && request.headers.origin !== origin)

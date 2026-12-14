@@ -5,7 +5,7 @@ import { extname, resolve, sep } from 'node:path';
 import { GAME_TITLE } from '../src/config.js';
 import { gameLanguage, t } from '../src/i18n.js';
 import { independentRoomCode } from '../src/room-code.js';
-import { Matchmaker, MatchError } from './matchmaker.mjs';
+import { Matchmaker, MatchError, STEP_MS } from './matchmaker.mjs';
 import { issueSession, verifySession } from './session.mjs';
 
 const [mode, exportPath, suppliedPort] = process.argv.slice(2);
@@ -19,7 +19,7 @@ const secret = preview ? randomBytes(32) : Buffer.from(process.env.TKR_SESSION_K
 if (secret.length < 32) throw new Error('Set TKR_SESSION_KEY to a base64url-encoded key of at least 32 bytes.');
 const issuer = preview ? 'shortgame-preview' : 'shortgame';
 const races = new Matchmaker();
-const tick = setInterval(() => races.tick(), 50);
+const tick = setInterval(() => races.tick(), STEP_MS);
 tick.unref();
 
 const LOCAL_PROFILES = ['Alex', 'Bao', 'Carmen', 'Diego', 'Emi', 'Finn', 'Gia', 'Hugo'];
@@ -115,6 +115,7 @@ const service = createServer(async (req, res) => {
       case '/api/join': return json(res, 200, races.admit(player, payload?.settings, 'join', payload?.code));
       case '/api/room-settings': return json(res, 200, races.configure(player, payload));
       case '/api/room-seat': return json(res, 200, races.changeSeat(player, payload));
+      case '/api/room-start': return json(res, 200, races.startPrivate(player, payload));
       case '/api/input': races.input(player, payload?.roomId, payload?.input); return json(res, 200, null);
       case '/api/leave': races.leave(player); return json(res, 200, null);
       default: throw new MatchError('notFound', 404);

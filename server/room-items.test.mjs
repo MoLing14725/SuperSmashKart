@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { initial, onJoin, step } from '../room.server.js';
-import { RACE_RULES } from '../src/race-rules.js';
+import { RACE_RULES, physicsSubsteps } from '../src/race-rules.js';
 import { Matchmaker } from './matchmaker.mjs';
 
 const idle = { f: 0, b: 0, s: 0, d: false, i: false };
@@ -34,9 +34,10 @@ test('fills two slots in order, preserves a full inventory, and promotes the sec
   // Three boxes in the first item row of Palm Cove Circuit.
   state.racers[0].at = 171.42;
   state.racers[0].lat = -8;
+  const pickupElapsed = state.elapsed + 50 / physicsSubsteps(50);
   state = tick(state);
   assert.equal(state.racers[0].item, null, 'The box opens before the award is usable');
-  assert.equal(state.racers[0].drawUntil - state.elapsed, RACE_RULES.itemDraw * 1000);
+  assert(Math.abs(state.racers[0].drawUntil - pickupElapsed - RACE_RULES.itemDraw * 1000) < 1e-9);
   assert.equal(state.racers[0].pickupSlot, 0);
   state = finishDraw(state, useItem);
   assert.equal(state.racers[0].item, 'mushroom');
@@ -150,6 +151,8 @@ test('solid karts receive a bounded bump and position correction never advances 
   state = tick(state);
   assert.equal(state.racers[0].bumpCount, 1);
   assert.equal(state.racers[0].bumpWith, 1);
+  assert.equal(state.racers[0].bumpClock, state.racers[1].bumpClock);
+  assert(state.racers[0].bumpClock > 0 && state.racers[0].bumpAt > 75 && state.racers[0].bumpAt < 78);
   assert(state.racers[0].speed < state.racers[1].speed * 2);
   assert(Math.abs(state.racers[1].at - state.racers[0].at) >= 2.39);
   assert.equal(state.racers[0].lap, 1);
@@ -214,6 +217,7 @@ test('server ingress drops a stale item press during countdown or stun', () => {
   const config = { characterIndex: 0, difficulty: 'normal', driveMode: 'manual', laps: 1 };
   for (const player of players) queue.admit(player, config, 'queue', null, 0);
   const { room, seat } = queue.members.get(players[0].id);
+  room.state.staging = null;
   room.state.racers[seat].item = 'mushroom';
   queue.input(players[0], room.id, { ...useItem, seq: 1 }, 0);
   assert.equal(room.seats[seat].inbox[0].i, false);

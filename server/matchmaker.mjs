@@ -1,12 +1,15 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import { bot, initial, onJoin, step, view } from '../room.server.js';
+import { bot, initial, onJoin, onLeave, step, view } from '../room.server.js';
+import roomConfig from '../room.json' with { type: 'json' };
 import { CIRCUITS, DEFAULT_CIRCUIT, MIN_PRIVATE_SEATS, ONLINE_SEATS, matchKey, onlineSettings } from '../src/online-settings.js';
 import { t } from '../src/i18n.js';
 import { independentRoomCode, PRIVATE_CODE_ALPHABET } from '../src/room-code.js';
 
 const MIN_BOT_WAIT_MS = 10_000;
 const MAX_BOT_WAIT_MS = 30_000;
-const STEP_MS = 50;
+export const STEP_MS = roomConfig.stepMs;
+// Match ShortGame's staggered bot input cadence while physics keeps its fixed step.
+const BOT_INPUT_FRAMES = Math.max(Math.ceil(100 / STEP_MS), Math.ceil(ONLINE_SEATS / 3));
 const WAITING_TTL = 15000;
 const ENDED_TTL = 180000;
 
@@ -51,7 +54,7 @@ export class Matchmaker {
     room.seats[seat] = { player, characterIndex: settings.characterIndex, seen: now, sequence: 0, inbox: [] };
     this.members.set(player.id, { room, seat });
     room.settingsVersion++;
-    this.start(room, now);
+    if (!room.private) this.start(room, now);
     return this.snapshot(room, seat, now);
   }
 
@@ -71,7 +74,7 @@ export class Matchmaker {
   start(room, now) {
     if (room.phase !== 'waiting' || room.seats.includes(null)) return;
     const characters = this.roomCharacters(room);
-    let state = initial(room.seats.length, undefined, { ...room.config, characters });
+    let state = initial(room.seats.length, undefined, { ...room.config, characters, startGate: 'loading' });
     for (const [seat, entry] of room.seats.entries()) {
       state = onJoin(state, seat, entry.bot ? { bot: true } : entry.player);
     }
@@ -80,14 +83,24 @@ export class Matchmaker {
     room.nextStep = now + STEP_MS;
   }
 
-  waitingHost(player, roomId) {
+  waitingHost(player, roomId, denied = 'roomSettingsHost') {
     const member = this.members.get(player.id);
     const room = member?.room;
     if (!room || room.id !== roomId || !room.private || room.hostId !== player.id) {
-      throw new MatchError('roomSettingsHost', 403);
+      throw new MatchError(denied, 403);
     }
     if (room.phase !== 'waiting') throw new MatchError('raceStarted');
     return member;
+  }
+
+  startPrivate(player, options, now = Date.now()) {
+    this.expireWaiting(now);
+    const { room, seat } = this.waitingHost(player, options?.roomId, 'roomStartHost');
+    if (room.seats.includes(null)) throw new MatchError('roomNotFull');
+    if (room.settingsVersion !== options.settingsVersion) throw new MatchError('roomSeatsChanged');
+    room.settingsVersion++;
+    this.start(room, now);
+    return this.snapshot(room, seat, now);
   }
 
   configure(player, options, now = Date.now()) {
@@ -112,7 +125,6 @@ export class Matchmaker {
     room.config = { ...room.config, difficulty, laps, map };
     room.settingsVersion++;
     seats[member.seat].seen = now;
-    this.start(room, now);
     return this.snapshot(room, member.seat, now);
   }
 
@@ -132,7 +144,6 @@ export class Matchmaker {
     } else throw new MatchError('invalidRoomSeat', 400);
     room.settingsVersion++;
     room.seats[member.seat].seen = now;
-    this.start(room, now);
     return this.snapshot(room, member.seat, now);
   }
 
@@ -155,6 +166,7 @@ export class Matchmaker {
       data: room.state, config: room.config, roster, private: room.private, ack: room.seats[seat]?.sequence ?? 0,
       capacity: room.seats.length, settingsVersion: room.settingsVersion,
       canConfigure: room.private && room.phase === 'waiting' && room.seats[seat]?.player?.id === room.hostId,
+      canStart: room.private && room.phase === 'waiting' && room.seats[seat]?.player?.id === room.hostId && !room.seats.includes(null),
       remainingMs: room.phase === 'waiting' && room.nextBotAt !== null ? Math.max(0, room.nextBotAt - now) : 0 };
   }
 
@@ -171,6 +183,12 @@ export class Matchmaker {
     if (!member || member.room.id !== roomId || member.room.phase === 'waiting') throw new MatchError('noActiveRace');
     if (member.room.phase === 'ended') return;
     const entry = member.room.seats[member.seat];
+    if (packet?.readyForRace === true) {
+      entry.seen = now;
+      if (member.room.state.staging?.phase === 'loading') entry.inbox = [{ readyForRace: true }];
+      return;
+    }
+    if (member.room.state.staging) return;
     const { seq, f, b, s, d, i, p = false, h = false, r = false, l = false, ping } = packet ?? {};
     if (!Number.isSafeInteger(seq) || seq < 1 || !Number.isFinite(f) || !Number.isFinite(b) || !Number.isFinite(s) ||
         f < 0 || f > 1 || b < 0 || b > 1 || Math.abs(s) > 1 ||
@@ -189,7 +207,7 @@ export class Matchmaker {
     const previous = entry.inbox[0];
     const driftPressed = p || previous?.p === true || d && !(previous?.d ?? racer.input.d);
     entry.sequence = seq;
-    entry.inbox = [{ f, b, s, d, p: driftPressed, i: itemPressed, h: itemReady && h, r: itemReleased, l, ping: ping ?? previous?.ping }];
+    entry.inbox = [{ f, b, s, d, q: seq, p: driftPressed, i: itemPressed, h: itemReady && h, r: itemReleased, l, ping: ping ?? previous?.ping }];
   }
 
   leave(player) {
@@ -200,8 +218,7 @@ export class Matchmaker {
     room.seats[seat] = null;
     room.settingsVersion++;
     if (room.phase === 'playing') {
-      const racer = room.state.racers[seat];
-      if (racer.finish === null) room.state.racers[seat] = { ...racer, abandoned: true, speed: 0, throttle: 0, drift: 0, charge: 0, level: 0, boost: 0 };
+      if (room.state.racers[seat].finish === null) room.state = onLeave(room.state, seat);
     }
     this.updateHost(room);
   }
@@ -248,12 +265,14 @@ export class Matchmaker {
       // Bound catch-up after a suspended or busy server without sending a burst of stale frames.
       room.nextStep = Math.max(room.nextStep, now - STEP_MS * 3);
       while (room.nextStep <= now && room.phase === 'playing') {
+        const frame = ++room.frame;
         const inputs = room.seats.map((entry, seat) => {
           if (!entry?.bot) return entry?.inbox.splice(0) ?? [];
+          if (frame % BOT_INPUT_FRAMES !== seat % BOT_INPUT_FRAMES) return [];
           const action = bot(view(room.state, seat), seat);
           return action ? [action] : [];
         });
-        room.state = step(room.state, inputs, STEP_MS, ++room.frame).state;
+        room.state = step(room.state, inputs, STEP_MS, frame).state;
         room.nextStep += STEP_MS;
         if (room.state.done) { room.phase = 'ended'; room.ended = now; }
       }

@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Matchmaker } from './matchmaker.mjs';
+import { Matchmaker, STEP_MS } from './matchmaker.mjs';
+import { RACE_RULES } from '../src/race-rules.js';
 import { issueSession, verifySession } from './session.mjs';
 import { bot, initial, onJoin, onLeave, step, view } from '../room.server.js';
 
 const config = { characterIndex: 0, difficulty: 'normal', driveMode: 'manual', laps: 1 };
 const account = n => ({ id: String(n), name: `ShortGame Racer ${n}`, guest: false });
 const action = (fields = {}) => ({ f: 0, b: 0, s: 0, d: false, i: false, ...fields });
+
+function loadRace(queue, players, roomId, start) {
+  for (const player of players) queue.input(player, roomId, { readyForRace: true }, start);
+  const ticks = Math.ceil(RACE_RULES.loadingMinMs / STEP_MS);
+  for (let frame = 1; frame <= ticks; frame++) queue.tick(start + STEP_MS * frame);
+  return start + STEP_MS * ticks;
+}
 
 function itemRace(position = 69) {
   let race = onJoin(onJoin(initial(2), 0, account(1)), 1, account(2));
@@ -108,7 +116,7 @@ test('ignores character selection when grouping otherwise identical race setting
   assert.equal(queue.rooms.size, 4);
 });
 
-test('starts the same countdown for all eight human players when the last one joins', () => {
+test('a full quick match loads automatically and shares its countdown across all eight humans', () => {
   const queue = new Matchmaker();
   let race;
   for (let i = 0; i < 8; i++) {
@@ -118,13 +126,28 @@ test('starts the same countdown for all eight human players when the last one jo
   assert.deepEqual(race.data.racers.map(r => [r.name, r.characterIndex, r.bot]),
     Array.from({ length: 8 }, (_, i) => [account(i + 1).name, i, false]));
   assert.equal(race.data.clock, 0);
-  queue.tick(1450);
+  assert.equal(race.stepMs, 33);
+  assert.equal(race.data.staging.phase, 'loading');
+  queue.tick(1400 + STEP_MS - 1);
+  assert.equal(queue.status(account(1), 1400 + STEP_MS - 1).frame, 0);
+  queue.tick(1400 + STEP_MS);
   for (let i = 0; i < 8; i++) {
-    const snapshot = queue.status(account(i + 1), 1450);
+    const snapshot = queue.status(account(i + 1), 1400 + STEP_MS);
     assert.equal(snapshot.roomId, race.roomId);
     assert.equal(snapshot.seat, i);
-    assert.equal(snapshot.data.clock, 50);
+    assert.equal(snapshot.frame, 1);
+    assert.equal(snapshot.data.clock, 0);
+    assert.equal(snapshot.data.staging.ms, STEP_MS);
   }
+  const players = Array.from({ length: 8 }, (_, index) => account(index + 1));
+  for (const player of players) queue.input(player, race.roomId, { readyForRace: true }, 1400 + STEP_MS);
+  const last = Math.ceil(RACE_RULES.loadingMinMs / STEP_MS);
+  for (let frame = 2; frame < last; frame++) queue.tick(1400 + STEP_MS * frame);
+  assert.equal(queue.status(players[0]).data.staging.phase, 'loading');
+  queue.tick(1400 + STEP_MS * last);
+  assert.equal(queue.status(players[0]).data.staging, null);
+  queue.tick(1400 + STEP_MS * (last + 1));
+  for (const player of players) assert.equal(queue.status(player).data.clock, 1000 / RACE_RULES.physicsHz);
 });
 
 test('echoes the latest ping probe even when another input replaces its driving controls', () => {
@@ -133,17 +156,23 @@ test('echoes the latest ping probe even when another input replaces its driving 
   for (const player of players) queue.admit(player, config, 'queue', null, 0);
   const [driver, other] = players;
   const { roomId } = queue.status(driver, 0);
+  const start = loadRace(queue, players, roomId, 0);
   queue.input(driver, roomId, action({ seq: 1, ping: 41 }), 10);
   queue.input(driver, roomId, action({ seq: 2, f: 1 }), 20);
   queue.input(other, roomId, action({ seq: 1, ping: 42 }), 20);
-  queue.tick(50);
+  const queued = queue.status(driver, 20);
+  assert.equal(queued.ack, 2);
+  assert.equal(queued.data.racers[0].inputAck, 0);
+  queue.tick(start + 50);
   let { data } = queue.status(driver, 50);
+  assert.equal(data.racers[0].inputAck, 2);
+  assert(data.racers[0].inputClock <= data.clock);
   assert.equal(data.racers[0].ping, 41);
   assert.equal(data.racers[0].input.f, 1);
   assert.equal(data.racers[1].ping, 42);
   assert.throws(() => queue.input(driver, roomId, action({ seq: 3, ping: -1 }), 60));
   queue.input(driver, roomId, action({ seq: 3 }), 70);
-  queue.tick(100);
+  queue.tick(start + 100);
   ({ data } = queue.status(driver, 100));
   assert.equal(data.racers[0].ping, 41);
   assert.equal(data.racers[0].input.f, 0);
@@ -282,6 +311,13 @@ test('the private room host can kick racers and add a CPU to a chosen seat', () 
   assert.throws(() => queue.changeSeat(host, kick, 10_014), { code: 'roomSeatsChanged' });
   const guestAgain = queue.admit(guest, { ...config, characterIndex: 4 }, 'join', roomId, 10_015);
   assert.equal(guestAgain.seat, 1);
+  assert.equal(guestAgain.phase, 'waiting');
+  assert.equal(guestAgain.canStart, false);
+  assert.equal(queue.status(host, 10_015).canStart, true);
+  const launch = { roomId, settingsVersion: guestAgain.settingsVersion };
+  assert.throws(() => queue.startPrivate(guest, launch, 10_015), { code: 'roomStartHost' });
+  assert.throws(() => queue.startPrivate(host, { ...launch, settingsVersion: -1 }, 10_015), { code: 'roomSeatsChanged' });
+  assert.equal(queue.startPrivate(host, launch, 10_015).data.staging.phase, 'loading');
   const started = queue.status(guest, 10_015);
   assert.equal(started.phase, 'playing');
   assert.equal(started.data.reversed, true);
@@ -291,7 +327,8 @@ test('the private room host can kick racers and add a CPU to a chosen seat', () 
   assert.equal(started.data.racers[started.seat].name, guest.name);
   assert.throws(() => queue.configure(host, options, 10_016), { code: 'raceStarted' });
   assert.throws(() => queue.changeSeat(host, { ...kick, settingsVersion: started.settingsVersion }, 10_016), { code: 'raceStarted' });
-  for (let now = 10_065; now <= 104_000; now += 50) queue.tick(now);
+  const start = loadRace(queue, [host, guest], roomId, 10_015);
+  for (let now = start + 50; now <= 104_000; now += 50) queue.tick(now);
   const results = queue.status(host, 104_000);
   assert.equal(results.phase, 'ended');
   assert.ok(results.data.racers.find(racer => racer.bot)?.finish > 0);
@@ -306,13 +343,16 @@ test('shrinking a private room keeps all humans and updates any moved seat', () 
   assert.throws(() => queue.configure(host, options, 0), { code: 'roomCapacityTooSmall' });
   assert.equal(queue.status(host, 0).capacity, 8);
   queue.leave(departed);
-  const started = queue.configure(host, options, 10);
-  assert.equal(started.phase, 'playing');
+  assert.throws(() => queue.startPrivate(host, queue.status(host, 9), 9), { code: 'roomNotFull' });
+  const full = queue.configure(host, options, 10);
+  assert.equal(full.phase, 'waiting');
+  const started = queue.startPrivate(host, full, 10);
   assert.deepEqual(started.data.racers.map(racer => racer.name), [host.name, moved.name, retained.name]);
   assert.equal(queue.status(moved, 10).seat, 1);
-  queue.input(moved, roomId, action({ seq: 1, f: 1 }), 20);
-  queue.tick(60);
-  assert.equal(queue.status(moved, 60).data.racers[1].input.f, 1);
+  const now = loadRace(queue, [host, moved, retained], roomId, 10);
+  queue.input(moved, roomId, action({ seq: 1, f: 1 }), now + 10);
+  queue.tick(now + 50);
+  assert.equal(queue.status(moved, now + 50).data.racers[1].input.f, 1);
 });
 
 test('rejects guests, missing credentials, and altered identities', () => {

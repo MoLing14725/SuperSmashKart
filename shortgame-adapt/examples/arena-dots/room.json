@@ -1,0 +1,6 @@
+{
+  "mode": "realtime",
+  "seats": 2,
+  "stepMs": 16,
+  "actions": [{ "dx": 1, "dy": 0 }, { "dx": 0, "dy": -1 }, { "dx": 0, "dy": 0 }]
+}

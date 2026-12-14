@@ -14,7 +14,7 @@ const PING_INTERVAL = 1000;
 const PING_TIMEOUT = 4000;
 const MATCH_ROOM_KEY = 'tkr-match-room';
 const LINEUP_FLASH_MS = 950;
-const LINEUP_CLEAR_CLOCK = 2000;
+const ROOM_CONTROL_RETRY_MS = 750;
 const NEUTRAL = { f: 0, b: 0, s: 0, d: false, h: false, l: false };
 const mix = (a, b, t) => a + (b - a) * t;
 const wrap = t => ((t % 1) + 1) % 1;
@@ -25,6 +25,7 @@ const canUseItem = (data, seat) => {
   return data?.elapsed > 0 && racer?.finish === null && !racer.abandoned && !!racer.item &&
     !(racer.spin > 0 || racer.respawn > 0 || racer.itemCooldown > 0);
 };
+const isWaiting = snapshot => snapshot?.phase === 'waiting' || snapshot?.data?.staging?.phase === 'waiting';
 
 function serviceOrigin(bridge) {
   try {
@@ -55,6 +56,7 @@ export class OnlineRace {
     this.motion = new OnlineMotion();
     this.lastSent = 0;
     this.seq = 0;
+    this.lastAutoStart = -Infinity;
     this.pingSequence = Math.floor(Math.random() * 2 ** 32);
     this.resetPing();
     this.itemPressedAt = null;
@@ -100,7 +102,10 @@ export class OnlineRace {
       <footer class="online-footer">
         <p class="online-status" role="status" aria-live="polite"></p>
         ${this.platform && this.sdk.player.login ? `<button class="btn primary" type="button" data-sign-in hidden>${t('platformSignIn')}</button>` : ''}
-        <button class="btn online-back" type="button">${t('back')}</button>
+        <div class="online-footer-actions">
+          <button class="btn primary" type="button" data-start-race hidden>${t('startRoomRace')}</button>
+          <button class="btn online-back" type="button">${t('back')}</button>
+        </div>
       </footer>
       <fieldset class="online-room-options" aria-label="${t('roomOptions')}" hidden>
         <label><span>${t('roomCapacity')}</span><select name="capacity">
@@ -153,6 +158,8 @@ export class OnlineRace {
     this.roomField = this.roomCode.querySelector('input');
     this.copyStatus = this.roomCode.querySelector('.online-copy-status');
     this.back = overlay.querySelector('.online-back');
+    this.startButton = overlay.querySelector('[data-start-race]');
+    this.startButton.addEventListener('click', () => void this.startHostedRace());
     const create = overlay.querySelector('[data-create]');
     const quick = overlay.querySelector('[data-quick]');
     this.quickButton = quick;
@@ -215,6 +222,22 @@ export class OnlineRace {
     this.copyStatus.textContent = t(copied ? 'copied' : 'copyManually');
   }
 
+  get canStartRoom() {
+    const room = this.current;
+    return this.platform ? room?.phase === 'playing' && room.data?.staging?.phase === 'waiting' &&
+      room.data.hostSeat === room.seat && room.data.racers.every(racer => !racer.abandoned && racer.name !== null) : room?.canStart === true;
+  }
+
+  waitingLabel() {
+    if (this.matchmaking) return t('finding');
+    const racers = this.current?.data?.staging?.phase === 'waiting'
+      ? this.current.data.racers.filter(racer => racer.name !== null && !racer.abandoned).length
+      : this.platform ? this.current?.connections?.length ?? 0 : this.current?.roster.length ?? 0;
+    const total = this.current?.capacity ?? ONLINE_SEATS;
+    if (racers >= total) return t(this.canStartRoom ? 'roomReadyHost' : 'roomReadyGuest');
+    return t('privateWaiting', { racers, total });
+  }
+
   renderLobby() {
     const waitingForMatch = this.matchmaking && (!this.raceId || !!this.lineupTimer);
     const waitingInRoom = !!this.roomId && !this.raceId && !waitingForMatch;
@@ -251,6 +274,8 @@ export class OnlineRace {
     this.back.textContent = t(waitingForMatch ? 'cancelMatch' : this.roomId ? 'leave' : 'back');
     this.back.hidden = !!this.lineupTimer;
     this.back.disabled = !!this.pending;
+    this.startButton.hidden = !waitingInRoom || (this.platform ? !this.canStartRoom : !this.current?.canConfigure);
+    this.startButton.disabled = !!this.pending || !this.canStartRoom;
     for (const button of this.buttons) button.disabled = !!this.pending || !this.identity || !this.settings;
     if (this.platformRules) {
       this.platformRules.hidden = !!this.roomId || waitingForMatch;
@@ -303,6 +328,16 @@ export class OnlineRace {
     }
   }
 
+  async startHostedRace() {
+    if (this.pending || this.matchmaking || !this.canStartRoom) return;
+    if (!this.platform) return this.updateHostedRoom('room-start', { settingsVersion: this.current.settingsVersion });
+    this.pending = true;
+    this.renderLobby();
+    try { await this.platform.send({ startRace: true }); }
+    catch (error) { this.say(error?.message || t('connectFailed')); }
+    finally { this.pending = false; this.renderLobby(); }
+  }
+
   async authenticate() {
     const player = await this.sdk.player.get().catch(() => { throw new Error(t('connectFailed')); });
     this.isGuest = player?.guest === true;
@@ -319,7 +354,7 @@ export class OnlineRace {
     if (this.lineupTimer) this.hide();
     this.overlay.hidden = false;
     this.renderLobby();
-    this.say(this.raceId ? t('onlineLive') : this.matchmaking ? t('finding') : this.roomId ? t('waiting') :
+    this.say(this.raceId ? t('onlineLive') : this.roomId ? this.waitingLabel() : this.matchmaking ? t('finding') :
       this.identity ? t('signedIn', this.identity) : t('checkingAccount'));
     (this.roomId || !this.identity ? this.back : this.buttons[0]).focus();
     if (!this.identity) void this.checkAccount();
@@ -422,6 +457,7 @@ export class OnlineRace {
       } catch { /* Storage is optional in the iframe. */ }
     }
     this.roomId = this.raceId = this.current = null;
+    this.lastAutoStart = -Infinity;
     this.roomOptionsError.hidden = true;
     this.matchmaking = false;
     this.motion.reset();
@@ -449,7 +485,9 @@ export class OnlineRace {
     const id = this.roomId;
     clearTimeout(this.poll);
     if (!id) return;
-    const delay = this.current?.phase !== 'playing' ? 400 : Math.max(15, 85 - (performance.now() - (startedAt ?? performance.now())));
+    const stepMs = this.current?.stepMs;
+    const interval = this.current?.phase === 'playing' && stepMs > 0 ? stepMs : 400;
+    const delay = Math.max(0, interval - (startedAt == null ? 0 : performance.now() - startedAt));
     this.poll = setTimeout(async () => {
       const requestStart = performance.now();
       try {
@@ -476,30 +514,35 @@ export class OnlineRace {
     if (!snapshot || (snapshot.phase !== 'waiting' && data?.racers?.length !== ONLINE_SEATS)) return;
     const roster = data?.racers?.flatMap((racer, seat) => racer.name === null ? [] :
       [{ seat, name: racer.name, characterIndex: racer.characterIndex, bot: racer.bot }]) ?? [];
-    const config = data && { difficulty: data.difficulty, driveMode: data.driveMode, laps: data.laps };
+    const config = data && { difficulty: data.difficulty, driveMode: data.driveMode, laps: data.laps,
+      map: data.reversed ? 'palm-cove-reverse' : DEFAULT_CIRCUIT };
     this.receive({ ...snapshot, config, roster });
   }
 
   receive(snapshot) {
     if (typeof snapshot?.roomId !== 'string') return;
     if (this.current?.roomId === snapshot.roomId && snapshot.settingsVersion < this.current.settingsVersion) return;
-    if (this.roomId !== snapshot.roomId || this.current?.seat !== snapshot.seat || this.current?.phase === 'waiting') {
+    if (this.roomId !== snapshot.roomId || this.current?.seat !== snapshot.seat || isWaiting(this.current)) {
       this.resetPing();
     }
-    if (this.roomId !== snapshot.roomId || this.current?.seat !== snapshot.seat || this.current?.phase === 'waiting') {
+    if (this.roomId !== snapshot.roomId || this.current?.seat !== snapshot.seat || isWaiting(this.current)) {
       this.motion.reset();
       this.outgoing = null;
     }
     if (this.roomId !== snapshot.roomId) {
       this.seq = 0;
+      this.lastAutoStart = -Infinity;
       if (this.platform) {
-        try { this.matchmaking ||= localStorage.getItem(MATCH_ROOM_KEY) === snapshot.roomId; }
+        try {
+          this.matchmaking ||= localStorage.getItem(MATCH_ROOM_KEY) === snapshot.roomId;
+          if (this.matchmaking) localStorage.setItem(MATCH_ROOM_KEY, snapshot.roomId);
+        }
         catch { /* Storage is optional in the iframe. */ }
       }
     }
     if (typeof snapshot.private === 'boolean') this.matchmaking = !snapshot.private;
     this.roomId = snapshot.roomId;
-    this.seq = Math.max(this.seq, snapshot.ack);
+    this.seq = Math.max(this.seq, snapshot.ack ?? 0, snapshot.data?.racers?.[snapshot.seat]?.inputAck ?? 0);
     this.lastReceived = performance.now();
     if (this.current?.roomId === snapshot.roomId && snapshot.frame < this.current.frame && snapshot.phase !== 'waiting') return;
     this.current = snapshot;
@@ -517,8 +560,8 @@ export class OnlineRace {
     if (member && (!this.platform || snapshot.phase !== 'waiting')) {
       this.settings = onlineSettings({ ...snapshot.config, characterIndex: member.characterIndex });
     }
-    this.motion.receive(snapshot.data, this.lastReceived);
-    if (snapshot.phase === 'waiting' && this.booted) {
+    if (!snapshot.data?.staging) this.motion.receive(snapshot.data, this.lastReceived, snapshot.seat);
+    if (isWaiting(snapshot) && this.booted) {
       const alreadyOpen = !this.overlay.hidden;
       if (this.platform && (this.raceId || !alreadyOpen)) {
         this.raceId = null;
@@ -526,13 +569,13 @@ export class OnlineRace {
       }
       if (!alreadyOpen) this.open();
       this.renderLobby();
-      const racers = snapshot.roster.length;
-      const label = this.matchmaking ? t('finding') : this.platform
-        ? t('platformWaiting', { players: snapshot.connections?.length ?? racers, total: ONLINE_SEATS })
-        : t('privateWaiting', { racers, total: snapshot.capacity ?? ONLINE_SEATS });
+      const label = this.waitingLabel();
       if (this.status.textContent !== label) this.say(label);
+      if (this.platform && this.matchmaking && this.canStartRoom && this.lastReceived - this.lastAutoStart >= ROOM_CONTROL_RETRY_MS) {
+        this.lastAutoStart = this.lastReceived;
+        void this.platform.send({ startRace: true }).catch(() => {});
+      }
     } else {
-      if (this.lineupTimer && (snapshot.phase !== 'playing' || snapshot.data.clock >= LINEUP_CLEAR_CLOCK)) this.hide();
       this.begin();
     }
   }
@@ -556,23 +599,38 @@ export class OnlineRace {
   }
 
   begin() {
-    if (!this.booted || !this.current || this.current.phase === 'waiting' || this.raceId === this.roomId) return;
+    if (!this.booted || !this.current?.data || isWaiting(this.current) || this.raceId === this.roomId) return;
     this.raceId = this.roomId;
     this.itemVisuals ??= import('./items.js').then(module => {
       this.buildItemVisual = module.buildItemVisual;
     }).catch(() => { /* The race remains playable if item visuals fail to load. */ });
-    const lineupTime = Math.min(LINEUP_FLASH_MS, LINEUP_CLEAR_CLOCK - this.current.data.clock);
-    if (this.matchmaking && !this.overlay.hidden && this.current.phase === 'playing' && lineupTime > 0) {
-      this.lineupTimer = setTimeout(() => this.hide(), lineupTime);
+    const launch = () => { this.hide(); this.h.start(this.current); };
+    if (this.matchmaking && !this.overlay.hidden && this.current.data.staging?.phase === 'loading') {
+      this.lineupTimer = setTimeout(launch, LINEUP_FLASH_MS);
       this.overlay.inert = true;
       this.renderLobby();
       this.say(t('racersReady'));
-    } else this.hide();
-    this.h.start(this.current);
+    } else launch();
+  }
+
+  async waitUntilLoaded(roomId) {
+    let lastReady = -Infinity;
+    while (this.raceId === roomId && this.current?.roomId === roomId) {
+      const { data, seat } = this.current;
+      if (!data?.staging) return true;
+      if (!data.staging.ready[seat] && performance.now() - lastReady >= ROOM_CONTROL_RETRY_MS) {
+        lastReady = performance.now();
+        const action = { readyForRace: true };
+        const send = this.platform ? this.platform.send(action) : this.request('input', { roomId, input: action });
+        void send.catch(() => {});
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    return false;
   }
 
   send(raw) {
-    if (this.current?.phase !== 'playing') return;
+    if (this.current?.phase !== 'playing' || this.current.data?.staging) return;
     const now = performance.now();
     const active = (this.overlay.hidden || !!this.lineupTimer) && !document.hidden;
     const itemReady = active && canUseItem(this.current.data, this.current.seat);
@@ -594,7 +652,8 @@ export class OnlineRace {
     const changed = !prior || next.f !== prior.f || next.b !== prior.b || next.d !== prior.d ||
       next.h !== prior.h || next.l !== prior.l || Math.abs(next.s - prior.s) > 0.08;
     if (!changed && !itemPressed && !itemReleased && !driftPressed && now - this.lastSent < HOLD_INTERVAL) return;
-    const action = { ...next, i: itemPressed, r: itemReleased, p: driftPressed };
+    const sequence = ++this.seq;
+    const action = { ...next, i: itemPressed, r: itemReleased, p: driftPressed, q: sequence };
     let probe;
     // Measure the race server's echo through an existing controls packet.
     if (active && now - this.lastPingSent >= PING_INTERVAL &&
@@ -609,8 +668,9 @@ export class OnlineRace {
     this.outgoing = action;
     const id = this.roomId;
     this.sending = true;
+    this.motion.recordSent(sequence, now);
     const sent = this.platform ? this.platform.send(action)
-      : this.request('input', { roomId: id, input: { ...action, seq: ++this.seq } });
+      : this.request('input', { roomId: id, input: { ...action, seq: sequence } });
     void sent
       .catch(() => {
         if (probe && this.pingProbe === probe) this.pingProbe = null;
@@ -682,7 +742,10 @@ export class OnlineRace {
       const contact = live.bumpWith === localSeat ? live : racer;
       if (contact.bumpCount > (bumpCounts[seat] ?? contact.bumpCount)) {
         const impact = contact.bumpImpact;
-        bus.emit('kart:bump', { a: kart, b: world.karts[contact.bumpWith], intensity: Math.min(1, impact / 20), impactSpeed: impact });
+        const position = Number.isFinite(contact.bumpAt) && Number.isFinite(contact.bumpLat)
+          ? trackItemPosition(world.track, data.length, contact.bumpAt, contact.bumpLat) : null;
+        if (position) position.y += 0.6 + (contact.bumpHeight ?? 0);
+        bus.emit('kart:bump', { a: kart, b: world.karts[contact.bumpWith], position, intensity: Math.min(1, impact / 20), impactSpeed: impact });
       }
       bumpCounts[seat] = Math.max(bumpCounts[seat] ?? 0, contact.bumpCount ?? 0);
       if (racer === before) continue;
@@ -828,12 +891,14 @@ export class OnlineRace {
     this.playItemAndContactEvents(world, data, presentedRacers, localSeat);
     world.items?.syncOnlineRoulette(world.karts[localSeat], data.racers[localSeat], data.elapsed + localAge * 1000);
     world.race.raceTime = Math.max(0, data.elapsed / 1000 + localAge);
-    world.race.phase = data.done ? 'done' : data.elapsed > 0 ? 'racing' : 'countdown';
+    world.race.onlineElapsed = data.elapsed / 1000;
+    world.race.finishDeadline = data.finishDeadline == null ? null : data.finishDeadline / 1000;
+    world.race.phase = data.done || phase === 'ended' ? 'done' : data.elapsed > 0 ? 'racing' : 'countdown';
     const standings = world.race.standings;
     standings.sort((a, b) => Number(data.racers[a.index].abandoned) - Number(data.racers[b.index].abandoned) ||
       (a.finishTime ?? Infinity) - (b.finishTime ?? Infinity) || b.raceProgress - a.raceProgress || a.index - b.index);
     standings.forEach((kart, place) => { kart.place = place + 1; });
     world.race.presentOnlineRace(data.racers[localSeat], dt);
-    world.items?.update(dt, visualTime, data);
+    world.items?.update(dt, visualTime, data, world.karts[localSeat]);
   }
 }

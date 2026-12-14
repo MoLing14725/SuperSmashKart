@@ -1,10 +1,8 @@
 // RaceManager: grid, countdown, laps (with checkpoint guard), standings, finish, wrong-way detection.
-import * as THREE from 'three';
 import { bus } from './events.js';
 import { RACE } from './config.js';
 import { RACE_RULES } from './race-rules.js';
 
-const _fwd = new THREE.Vector3();
 const goAt = RACE_RULES.countdownMs / 1000;
 const countdownMarks = [goAt - 3, goAt - 2, goAt - 1, goAt];
 
@@ -30,7 +28,8 @@ export class RaceManager {
     this.standings = karts.slice();
     this.playerFinished = false;
     this.ended = false;
-    this.endTimer = -1;
+    this.finishDeadline = null;
+    this.onlineElapsed = null;
     this.results = null;
     this.wrongWay = false;
     this._wrongTimer = 0;
@@ -53,7 +52,6 @@ export class RaceManager {
     k._lapStart = 0;
     k.lapTimes = [];
     k.raceProgress = 0;
-    k._startProgress = null;
   }
 
   /** Put karts on grid slots. order[i] = kart that goes into startPositions[i]. */
@@ -94,6 +92,11 @@ export class RaceManager {
     for (const k of this.karts) k.controlsLocked = false;
   }
 
+  get finishTimeRemaining() {
+    return this.phase === 'racing' && this.finishDeadline !== null
+      ? Math.min(RACE_RULES.finishWindowMs / 1000, Math.max(0, this.finishDeadline - (this.onlineElapsed ?? this.raceTime))) : null;
+  }
+
   update(dt) {
     if (this.phase === 'countdown') {
       this.countdownTime += dt;
@@ -113,18 +116,17 @@ export class RaceManager {
       this._sortPlaces();
       return;
     }
-    if (this.phase !== 'racing' && this.phase !== 'done') { this._updateProgress(); this._sortPlaces(); return; }
+    if (this.phase === 'done') return;
+    if (this.phase !== 'racing') { this._updateProgress(); this._sortPlaces(); return; }
 
-    this.raceTime += dt;
-    for (const k of this.karts) this._updateLaps(k);
+    const previousTime = this.raceTime;
+    this.raceTime = Math.min(previousTime + dt, this.finishDeadline ?? Infinity);
+    for (const k of this.karts) if (!k.finished) this._updateLaps(k, previousTime);
     this._updateProgress();
     this._sortPlaces();
     this._updateRaceFeedback(dt);
 
-    if (this.endTimer >= 0) {
-      this.endTimer -= dt;
-      if (this.endTimer < 0 && !this.ended) this._end();
-    }
+    if (this.player && (this.finishTimeRemaining === 0 || this._finishCount === this.karts.length)) this._end();
   }
 
   // The room owns lap and finish state. The same race feedback consumes its transitions.
@@ -153,7 +155,7 @@ export class RaceManager {
     this._emit('race:finish', { kart, place: kart.place, time: kart.finishTime });
   }
 
-  _updateLaps(k) {
+  _updateLaps(k, previousTime) {
     const t = this._tOf(k);
     const prev = k._prevT == null ? t : k._prevT;
     k._prevT = t;
@@ -165,10 +167,11 @@ export class RaceManager {
         k._lapCount++;
         k._checkpoint = false;
         if (k._lapCount >= 2) {
-          const lapTime = this.raceTime - k._lapStart;
+          const crossedAt = this.raceTime - (this.raceTime - previousTime) * t / Math.max(1e-8, 1 + d);
+          const lapTime = crossedAt - k._lapStart;
           k.lapTimes.push(lapTime);
-          k._lapStart = this.raceTime;
-          if (k._lapCount > this.laps) { this._finish(k); return; }
+          k._lapStart = crossedAt;
+          if (k._lapCount > this.laps) { this._finish(k, crossedAt); return; }
           k.lap = k._lapCount;
           this._emitLap(k, lapTime);
         }
@@ -183,30 +186,27 @@ export class RaceManager {
     if (!k.finished) k.lap = Math.max(1, Math.min(this.laps, k._lapCount));
   }
 
-  _finish(k) {
-    if (k.finished) return;
+  _finish(k, crossedAt = this.raceTime) {
+    if (k.finished || this.ended || this.finishDeadline !== null && crossedAt > this.finishDeadline) return;
     k.finished = true;
-    k.finishTime = this.raceTime;
+    k.finishTime = crossedAt;
     k.lap = this.laps;
     this._finishCount++;
-    k._finishOrder = this._finishCount;
-    this._sortPlaces();
-    this._emitFinish(k);
+    if (this.player) this.finishDeadline = Math.min(this.finishDeadline ?? Infinity, crossedAt + RACE_RULES.finishWindowMs / 1000);
     if (k === this.player) {
       this.playerFinished = true;
-      this.endTimer = 3.8;
       this._setWrongWay(false);
     }
-    if (this._finishCount >= this.karts.length && this.endTimer < 0 && !this.ended && this.player) this.endTimer = 1;
+    this._sortPlaces();
+    this._emitFinish(k);
   }
 
   _updateProgress() {
     for (const k of this.karts) {
-      if (k.finished) { k.raceProgress = this.laps + 1 + (100 - (k._finishOrder ?? 0)) * 1e-4; continue; }
+      if (k.finished) { k.raceProgress = this.laps + 1; continue; }
       const t = this._tOf(k);
       // behind the line on the grid -> t close to 1, lapCount 0 -> progress just below 1
       k.raceProgress = k._lapCount + t;
-      if (k._startProgress == null && this.phase === 'racing') k._startProgress = k.raceProgress;
     }
   }
 
@@ -227,9 +227,8 @@ export class RaceManager {
     let tan;
     try { tan = this.track.getTangentAt(this._tOf(k)); } catch (e) { return; }
     if (!tan) return;
-    _fwd.set(Math.sin(k.heading || 0), 0, Math.cos(k.heading || 0));
     const tl = Math.hypot(tan.x, tan.z) || 1;
-    const dot = (_fwd.x * tan.x + _fwd.z * tan.z) / tl;
+    const dot = (Math.sin(k.heading || 0) * tan.x + Math.cos(k.heading || 0) * tan.z) / tl;
     // moving backwards along the track also counts (e.g. reversing wrong way)
     const vx = k.velocity ? k.velocity.x : 0, vz = k.velocity ? k.velocity.z : 0;
     const vdot = (vx * tan.x + vz * tan.z) / tl;
@@ -250,40 +249,24 @@ export class RaceManager {
   _end() {
     this.ended = true;
     this.phase = 'done';
+    this._setWrongWay(false);
+    for (const kart of this.karts) if (!kart.finished) kart.controlsLocked = true;
     this.results = this.computeResults();
     this._emit('race:end', { results: this.results });
   }
 
-  /** Final standings; unfinished karts get an estimated finish time from remaining distance & average speed. */
+  /** Keep the progress order for racers who did not finish. Only finishers have a time. */
   computeResults() {
-    const len = (this.track && this.track.length) || 2000;
-    const rows = [];
-    const unfinished = [];
-    for (const k of this.karts) {
-      if (k.finished) rows.push({ kart: k, time: k.finishTime, estimated: false });
-      else unfinished.push(k);
-    }
-    rows.sort((a, b) => a.time - b.time);
-    unfinished.sort((a, b) => b.raceProgress - a.raceProgress);
-    let lastTime = rows.length ? rows[rows.length - 1].time : this.raceTime;
-    for (const k of unfinished) {
-      const covered = Math.max(0.05, k.raceProgress - (k._startProgress ?? 0.95)) * len;
-      const avg = Math.max(12, covered / Math.max(1, this.raceTime));
-      const remaining = Math.max(0, (this.laps + 1 - k.raceProgress)) * len;
-      let est = this.raceTime + remaining / avg;
-      if (est <= lastTime) est = lastTime + 0.3 + Math.random() * 0.8;
-      lastTime = est;
-      rows.push({ kart: k, time: est, estimated: true });
-    }
-    return rows.map((r, i) => ({
+    this._sortPlaces();
+    return this.standings.map((kart, i) => ({
       place: i + 1,
-      kart: r.kart,
-      character: r.kart.character,
-      name: r.kart.character?.name ?? `Racer ${i + 1}`,
-      isPlayer: !!r.kart.isPlayer,
-      time: r.time,
-      estimated: r.estimated,
-      bestLap: r.kart.lapTimes && r.kart.lapTimes.length ? Math.min(...r.kart.lapTimes) : null,
+      kart,
+      character: kart.character,
+      name: kart.onlineName ?? kart.character?.name ?? `Racer ${i + 1}`,
+      isPlayer: !!kart.isPlayer,
+      time: kart.finishTime,
+      dnf: !kart.finished,
+      bestLap: kart.lapTimes.length ? Math.min(...kart.lapTimes) : null,
     }));
   }
 

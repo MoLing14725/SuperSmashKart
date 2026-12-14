@@ -19,6 +19,7 @@ try {
 const BOX_RESPAWN = 2.0;
 const BOX_SCALE_IN = 0.4;
 const BOX_PICK_RADIUS = 1.2;
+const ONLINE_BOX_PREDICTION_SECONDS = 0.28;
 const ROULETTE_PLAYER = RACE_RULES.itemDraw;
 const ROULETTE_AI_MIN = 0.45;
 const ROULETTE_AI_MAX = 0.9;
@@ -63,6 +64,12 @@ function rouletteDisplay(pool, seed, elapsed, duration) {
   const fast = Math.floor(Math.min(elapsed, slowAt) / 0.07);
   const slow = Math.floor(Math.max(0, elapsed - slowAt) / 0.14);
   return pool[(seed + fast + slow) % pool.length];
+}
+
+function closeToItemBox(kart, box) {
+  const dx = kart.position.x - box.base.x, dz = kart.position.z - box.base.z;
+  const dy = kart.position.y + 0.6 - box.base.y;
+  return dx * dx + dz * dz < 2.35 ** 2 && Math.abs(dy) < 2.25;
 }
 
 function itemChassisContact(item, kart, shell) {
@@ -248,6 +255,8 @@ export class ItemSystem {
     this.trailing = new Map(); // kart -> held item mesh
     this.roulettes = new Map(); // kart -> { slot, timer, duration, seed, final }
     this._onlineRoulette = { kart: null, slot: null, timer: 0, duration: ROULETTE_PLAYER, seed: 0 };
+    this._predictedBox = null;
+    this._rejectedBox = null;
     this.kartState = new Map(); // kart -> { prevItem, cooldown }
     this._hazards = [];
     this._rouletteOut = { spinning: false, displayItem: null, slot: null, count: 0 };
@@ -269,11 +278,11 @@ export class ItemSystem {
   }
 
   // ------------------------------------------------------------------ public API
-  update(dt, time, onlineRace = null) {
+  update(dt, time, onlineRace = null, onlinePlayer = null) {
     if (!(dt > 0) && !onlineRace) return;
     dt = THREE.MathUtils.clamp(dt, 0, 0.1);
     this.time = Number.isFinite(time) ? time : this.time + dt;
-    try { this._updateBoxes(dt, onlineRace); } catch (err) { console.error('[items] boxes', err); }
+    try { this._updateBoxes(dt, onlineRace, onlinePlayer); } catch (err) { console.error('[items] boxes', err); }
     if (!dt) return;
     try { this._updateRoulettes(dt); } catch (err) { console.error('[items] roulette', err); }
     try { this._updateUse(dt); } catch (err) { console.error('[items] use', err); }
@@ -366,8 +375,29 @@ export class ItemSystem {
   }
 
   // ------------------------------------------------------------------ boxes
-  _updateBoxes(dt, onlineRace) {
+  predictOnlineBox(race, kart) {
+    const racer = race?.racers?.[kart?.index];
+    const eligible = racer && race.elapsed > 0 && !race.done && !kart.itemUseBlocked && !racer.reserveItem && !racer.drawUntil;
+    const previous = this._predictedBox;
+    if (previous) {
+      const { box, until } = previous;
+      if (race.boxes[box.index] <= race.elapsed) {
+        if (eligible && this.time < until) return box;
+        this._rejectedBox = box;
+        box.scaleT = 0.24;
+      }
+      this._predictedBox = null;
+    }
+    if (!eligible) return null;
+    if (this._rejectedBox && !closeToItemBox(kart, this._rejectedBox)) this._rejectedBox = null;
+    const box = this.boxes.find(b => b !== this._rejectedBox && race.boxes[b.index] <= race.elapsed && closeToItemBox(kart, b));
+    if (box) this._predictedBox = { box, until: this.time + ONLINE_BOX_PREDICTION_SECONDS };
+    return box;
+  }
+
+  _updateBoxes(dt, onlineRace, onlinePlayer) {
     const t = this.time;
+    const predicted = onlinePlayer ? this.predictOnlineBox(onlineRace, onlinePlayer) : null;
     for (const b of this.boxes) {
       const h = b.holder;
       if (onlineRace) {
@@ -376,8 +406,9 @@ export class ItemSystem {
           if (available) b.scaleT = 0;
           else bus.emit('item:pickup', { position: b.base });
         }
-        b.active = h.visible = available;
-        if (!available) continue;
+        b.active = available;
+        h.visible = available && b !== predicted;
+        if (!h.visible) continue;
       } else if (!b.active) {
         b.timer -= dt;
         if (b.timer <= 0) { b.active = true; b.scaleT = 0; h.visible = true; }

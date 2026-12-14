@@ -9,7 +9,7 @@ function sharedSection(roomSource, name) {
   return roomSource.slice(start + startMarker.length, end).trim();
 }
 
-const ruleExports = 'RACE_RULES, ONLINE_ITEM_CYCLE, CLASS_SPEED, RACER_STATS, RAMP_LAYOUT, RAMP_SAMPLES, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount';
+const ruleExports = 'RACE_RULES, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, RAMP_LAYOUT, RAMP_SAMPLES, physicsSubsteps, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount';
 
 export function raceRulesSource(roomSource) {
   return `// Generated from room.server.js by tools/online-driving-source.mjs.\n${sharedSection(roomSource, 'RACE RULES')}\n\nexport { ${ruleExports} };\n`;
@@ -37,13 +37,20 @@ export function racerTrackVelocity(racer, reversed) {
 }
 
 export function projectDriver(racer, input, dtMs, elapsed, settings) {
+  if (!(dtMs > 0)) return;
   racer.input = input;
-  const seconds = dtMs / 1000;
-  const disabled = racer.spin > 0 || racer.respawn > 0;
+  const count = physicsSubsteps(dtMs);
+  const tickMs = 1000 / RACE_RULES.physicsHz;
   const smart = settings.driveMode === 'assist';
   const classSpeed = CLASS_SPEED[settings.difficulty];
-  prepareDriver(racer, seconds, disabled, smart, classSpeed);
-  advanceDriver(racer, seconds, elapsed, settings.laps, disabled, smart, classSpeed, settings.reversed);
+  for (let i = 0; i < count && racer.finish === null; i++) {
+    // Match the authority on full ticks and use one partial tick for rendering between them.
+    const remaining = dtMs - i * tickMs;
+    const seconds = (remaining + 1e-8 >= tickMs ? tickMs : remaining) / 1000;
+    const disabled = racer.spin > 0 || racer.respawn > 0;
+    prepareDriver(racer, seconds, disabled, smart, classSpeed);
+    advanceDriver(racer, seconds, elapsed - Math.max(0, remaining - tickMs), settings.laps, disabled, smart, classSpeed, settings.reversed);
+  }
 }
 `;
 }

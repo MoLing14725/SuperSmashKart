@@ -6,7 +6,7 @@ import { bus } from './events.js';
 import { InputController } from './input.js';
 import {
   RACE_RULES, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift,
-  driftChargeFor, driftLevelFor, driftBlendFor, driftYawFor, driftGripFor, driftPushFor,
+  driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor,
   assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartDriftYaw, jumpVelocity,
 } from './race-rules.js';
 
@@ -145,6 +145,7 @@ export class Kart {
     this.driftLevel = 0;
     this.driftCharge = 0;
     this.driftTime = 0;
+    this.driftEntrySpeed = 0;
     this.boostTimer = 0;
     this.boostStrength = 1;
     this.boostSource = null;
@@ -372,6 +373,7 @@ export class Kart {
     this.driftLevel = 0;
     this.driftCharge = 0;
     this.driftTime = 0;
+    this.driftEntrySpeed = 0;
     bus.emit('kart:driftEnd', { kart: this, level, fired: !!(fireTurbo && level > 0) });
     if (fireTurbo && level > 0) {
       const time = PHYSICS.miniTurboTimes?.[level - 1] ?? 0.5;
@@ -380,12 +382,13 @@ export class Kart {
     }
   }
 
-  _startDrift(dir) {
+  _startDrift(dir, entrySpeed) {
     this.drifting = true;
     this.driftDir = dir >= 0 ? 1 : -1;
     this.driftLevel = 0;
     this.driftCharge = 0;
     this.driftTime = 0;
+    this.driftEntrySpeed = entrySpeed;
     this._driftPending = 0;
     this._driftArmed = false;
     bus.emit('kart:driftStart', { kart: this, dir: this.driftDir });
@@ -481,7 +484,7 @@ export class Kart {
     const right = this.right;
     let vF = this.velocity.x * fwd.x + this.velocity.z * fwd.z;
     let vR = this.velocity.x * right.x + this.velocity.z * right.z;
-    const top = this._topSpeed();
+    let top = this._topSpeed();
     const boosting = this.boostTimer > 0;
 
     // --- longitudinal
@@ -490,6 +493,9 @@ export class Kart {
       this._boostKick = 0;
     }
     if (!this.airborne) {
+      if (driftHeld && this.drifting && !boosting && this.starTimer <= 0 && this.surface !== 'offroad') {
+        top = driftTopSpeed(top, this.driftEntrySpeed, this.driftTime + dt);
+      }
       const boostAccel = boosting ? RACE_RULES.boostAccel : this.starTimer > 0 && throttle > 0 ? this.stats.accel * 1.8 : 0;
       const spinDrag = this.spinTimer > 0 ? (this.hitKind === 'tumble' ? 30 : 22) : 0;
       vF = drivingSpeed(vF, top, this.stats.accel, throttle, brake, boostAccel, spinDrag,
@@ -510,7 +516,7 @@ export class Kart {
       if (this.hopY <= 0) {
         this.hopY = 0; this.hopVel = 0; this.hopping = false;
         if (!this.isPlayer && driftHeld && !this.drifting && vF > RACE_RULES.driftMinSpeed) {
-          if (Math.abs(steer) > 0.25) this._startDrift(Math.sign(steer));
+          if (Math.abs(steer) > 0.25) this._startDrift(Math.sign(steer), vF);
           else this._driftPending = DRIFT_PENDING_WINDOW;
         }
       }
@@ -529,13 +535,13 @@ export class Kart {
     }
     if (this._driftPending > 0 && !this.drifting) {
       if (!driftHeld) this._driftPending = 0;
-      else if (Math.abs(steer) > 0.3 && vF > RACE_RULES.driftMinSpeed) this._startDrift(Math.sign(steer));
+      else if (Math.abs(steer) > 0.3 && vF > RACE_RULES.driftMinSpeed) this._startDrift(Math.sign(steer), vF);
     }
     // Smart steering keeps a held press armed through the hop or a ramp landing.
     if (this.smartSteering && driftPressed && driftHeld && !this.drifting) this._driftArmed = true;
     if (!driftHeld || (!this.smartSteering && this.airborne)) this._driftArmed = false;
     if (this._driftArmed && !this.airborne && (!this.smartSteering || !this.hopping) && canStartDrift(vF, steer)) {
-      this._startDrift(Math.sign(steer));
+      this._startDrift(Math.sign(steer), vF);
     }
     if (this.drifting) {
       if (!driftHeld) this._cancelDrift(true);

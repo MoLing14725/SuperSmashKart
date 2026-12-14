@@ -262,6 +262,10 @@ export class HUD {
 
     // overlays
     this.countEl = el('div', 'hud-countdown', r);
+    this.finishClock = el('div', 'hud-finish-clock', r, `<span>${t('finishCountdown')}</span><strong></strong>`);
+    this.finishClock.hidden = true;
+    this.finishClock.setAttribute('role', 'timer');
+    this.finishClockValue = this.finishClock.querySelector('strong');
     this.bannerEl = el('div', 'hud-banner', r);
     this.wrongEl = el('div', 'hud-wrongway', r, `<div class="ww-arrow"></div><div class="ww-text">${t('wrongWay')}</div>`);
     this.flashEl = el('div', 'hud-flash', uiRoot);
@@ -390,6 +394,7 @@ export class HUD {
     this.itemWrap.classList.remove('blocked');
     this.splitsEl.innerHTML = '';
     this.countEl.className = 'hud-countdown';
+    this.setFinishClock(null);
     this.bannerEl.className = 'hud-banner';
     this.wrongEl.classList.remove('show');
     this.finishEl.className = 'hud-finish';
@@ -408,6 +413,14 @@ export class HUD {
     this.countEl.className = 'hud-countdown';
     void this.countEl.offsetWidth;
     this.countEl.className = `hud-countdown show ${cls}`;
+  }
+
+  setFinishClock(seconds) {
+    if (this._last.finishSeconds === seconds) return;
+    this._last.finishSeconds = seconds;
+    this.finishClock.hidden = seconds === null;
+    this.finishClock.classList.toggle('urgent', seconds !== null && seconds <= 3);
+    if (seconds !== null) this.finishClockValue.textContent = String(seconds);
   }
 
   banner(text, cls = '') {
@@ -625,6 +638,8 @@ export class HUD {
     const rt = race ? (race.phase === 'racing' || race.phase === 'done' ? (player.finished ? player.finishTime : race.raceTime) : 0) : 0;
     const ts = formatTime(rt);
     if (L.ts !== ts) { L.ts = ts; this.timerEl.textContent = ts; }
+    const remaining = race?.finishTimeRemaining;
+    this.setFinishClock(remaining > 0 ? Math.ceil(remaining) : null);
 
     // splits
     const lt = player.lapTimes || [];
@@ -685,6 +700,7 @@ export class HUD {
 
   // ------------------------------------------------------------------ results
   showResults(results, { onRestart, onMenu, laps } = {}) {
+    this.setFinishClock(null);
     const R = this.resultsEl;
     const rows = results.map((r, i) => {
       const img = this.portrait(r.character);
@@ -695,11 +711,11 @@ export class HUD {
         <div class="res-portrait" style="--kc:${col}">${img ? `<img src="${img}" alt="">` : `<span>${escapeHtml((r.name || '?')[0])}</span>`}</div>
         <div class="res-name">${escapeHtml(r.name)}${r.isPlayer ? ` <em>${t('you')}</em>` : ''}</div>
         <div class="res-best">${r.bestLap ? t('best', { time: formatTime(r.bestLap) }) : ''}</div>
-        <div class="res-time">${r.estimated ? '~' : ''}${formatTime(r.time)}</div>
+        <div class="res-time${r.dnf ? ' res-dnf' : ''}">${r.dnf ? t('didNotFinish') : formatTime(r.time)}</div>
       </div>`;
     }).join('');
     const me = results.find((r) => r.isPlayer);
-    const title = t(me ? (me.place === 1 ? 'victory' : me.place <= 3 ? 'podium' : 'complete') : 'results');
+    const title = t(me ? (me.dnf ? 'complete' : me.place === 1 ? 'victory' : me.place <= 3 ? 'podium' : 'complete') : 'results');
     R.innerHTML = `
       <div class="res-panel">
         <div class="res-title">${title}</div>

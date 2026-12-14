@@ -264,8 +264,18 @@ async function pollStaging(api, path, stagingId) {
 }
 
 async function uploadRelease(origin, project, token, input) {
-  const { zip, cover, video, ...details } = JSON.parse(await readFile(input, "utf8"));
+  const { zip, cover, video, screenshots, ...details } = JSON.parse(await readFile(input, "utf8"));
   if (!zip) throw new Error("Add a zip path to listing.json.");
+  if (screenshots !== undefined) {
+    if (!Array.isArray(screenshots) || screenshots.length > 6 || screenshots.some(item => typeof item !== "string" || !item)) {
+      throw new Error("Provide up to 6 non-empty screenshot paths in listing.json.");
+    }
+    for (const shot of screenshots) {
+      const shotPath = await realpath(resolve(dirname(input), shot));
+      const shotInfo = await stat(shotPath);
+      if (!shotInfo.isFile() || !shotInfo.size) throw new Error(`Choose a non-empty screenshot file: ${shot}.`);
+    }
+  }
   const directory = dirname(await credentialPath(origin));
   const files = [];
   for (const [kind, file] of [["zip", zip], ["cover", cover], ["video", video]]) {

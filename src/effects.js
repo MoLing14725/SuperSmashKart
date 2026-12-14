@@ -673,8 +673,11 @@ export class Effects {
       this.burst('sparks', _v3, { intensity: d.intensity });
     });
     on('kart:bump', (d) => {
-      if (!d.a?.position || !d.b?.position) return;
-      _v3.addVectors(d.a.position, d.b.position).multiplyScalar(0.5); _v3.y += 0.6;
+      if (d.position) _v3.copy(d.position);
+      else {
+        if (!d.a?.position || !d.b?.position) return;
+        _v3.addVectors(d.a.position, d.b.position).multiplyScalar(0.5); _v3.y += 0.6;
+      }
       this.burst('sparks', _v3, { intensity: d.intensity, small: true });
     });
     on('kart:driftLevel', ({ kart, level }) => {

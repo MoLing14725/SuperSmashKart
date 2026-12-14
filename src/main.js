@@ -39,6 +39,9 @@ const { renderer, camera, fallbackScene, composer, renderPass, resize } = create
 const materialOptions = readMaterialOptions() ?? DEFAULT_MATERIAL_OPTIONS;
 const materialAssets = {};
 const GROUND_WAIT_MS = 3000;
+const RACE_ASSET_WAIT_MS = 8000;
+let groundLoading = Promise.resolve();
+let raceMaterialsLoading;
 let pausedViewDirty = true;
 let viewportWidth = 0;
 let viewportPixelRatio = 0;
@@ -150,7 +153,8 @@ const online = sdk?.player?.get ? new OnlineRace(uiRoot, sdk, {
   leave: configure => goToTitle(configure),
   back: () => menu.showSelect('online'),
   lobby: () => {
-    if (state === 'racing') window.ShortGame?.finish();
+    raceLoad++;
+    finishGameplay();
     hud.hide(); hud.hideResults();
     menu.hideAll(); setState('select');
   },
@@ -163,9 +167,11 @@ let input = null;
 let state = 'boot';
 let prevState = null;
 let world = null;
+let raceLoad = 0;
 let lastSettings = { characterIndex: 0, difficulty: 'normal', laps: RACE.laps, driveMode: 'manual' };
 let introTimer = 0;
 let resultsShown = false;
+let gameplayActive = false;
 let time = 0;
 const clock = new THREE.Clock();
 const NEUTRAL = Object.freeze({ throttle: 0, brake: 0, steer: 0, drift: false, item: false, lookBack: false });
@@ -175,6 +181,12 @@ function setState(s) {
   state = s;
   document.body.dataset.state = s;
   bus.emit('game:state', { state: s });
+}
+
+function finishGameplay() {
+  if (!gameplayActive) return;
+  gameplayActive = false;
+  window.ShortGame?.finish();
 }
 
 const RACE_STATES = new Set(['intro', 'countdown', 'racing', 'finished']);
@@ -297,7 +309,8 @@ function buildAttract() {
 }
 
 function goToTitle(configure = false) {
-  if (state === 'racing' || (state === 'paused' && prevState === 'racing')) window.ShortGame?.finish();
+  const load = ++raceLoad;
+  finishGameplay();
   hud.hide(); hud.hideResults();
   audio.setPaused(false);
   audio.setGameplayActive(false);
@@ -305,6 +318,7 @@ function goToTitle(configure = false) {
   menu.showLoading();
   setState('loading');
   setTimeout(() => {
+    if (load !== raceLoad) return;
     buildAttract();
     if (configure === true) {
       menu.showSelect('online');
@@ -317,66 +331,85 @@ function goToTitle(configure = false) {
   }, 30);
 }
 
-function startRace(settings) {
-  if (state === 'paused' && prevState === 'racing') window.ShortGame?.finish();
-  lastSettings = { ...lastSettings, ...settings };
+async function prepareRace(load, label, settings, stillCurrent) {
   hud.hide(); hud.hideResults();
-  menu.showLoading(t('getReady'));
+  hideIntroCard();
+  menu.showLoading(label);
   audio.setPaused(false);
   audio.stopMusic();
   setState('loading');
-  setTimeout(() => {
+  // Let the overlay paint before creating the scene. The render loop prewarms it behind the overlay.
+  await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  if (load !== raceLoad || !stillCurrent()) return false;
+  const minimum = new Promise(resolve => setTimeout(resolve, RACE_RULES.loadingMinMs));
+  let assetTimeout;
+  try {
+    const assetDeadline = new Promise(resolve => { assetTimeout = setTimeout(resolve, RACE_ASSET_WAIT_MS); });
+    const raceMaterials = loadRaceMaterials();
     disposeWorld();
-    try {
-      world = buildWorld({ mode: 'race', ...lastSettings });
-    } catch (e) {
-      report('buildWorld', e);
-      menu.showLoading(t('loadFailed'));
-      setTimeout(goToTitle, 2500);
-      return;
-    }
-    resultsShown = false;
-    introTimer = 0;
-    seenErrors.clear();
-    hud.reset({ player: world.player, track: world.track, laps: lastSettings.laps });
-    hud.show();
-    menu.hideAll();
-    audio.setGameplayActive(true);
-    uiRoot.classList.remove('no-world');
-    setState('intro');
-    showIntroCard();
-  }, 40);
+    const raceWorld = buildWorld({ mode: 'race', ...settings });
+    world = raceWorld;
+    const raceVfx = raceWorld.effects?.unityVfx;
+    const vfxReady = raceVfx?.ready.catch(error => report('effects.load', error));
+    const primaryAssets = Promise.all([groundLoading, raceMaterials, vfxReady]);
+    await Promise.all([minimum, Promise.race([primaryAssets, assetDeadline])]);
+    raceVfx?.finishLoading();
+    raceWorld.materialsLocked = true;
+  } finally { clearTimeout(assetTimeout); }
+  return load === raceLoad && stillCurrent();
 }
 
-function startOnlineRace(snapshot) {
-  hud.hide(); hud.hideResults();
-  menu.showLoading(t('joiningRace'));
-  audio.setPaused(false);
-  audio.stopMusic();
-  setState('loading');
-  setTimeout(() => {
-    if (online.raceId !== snapshot.roomId) return;
-    disposeWorld();
-    try {
-      world = buildWorld({ mode: 'race', room: snapshot, ...snapshot.config });
-      world.boostCounts = [];
-      world.flightSnapshots = [];
-      resultsShown = false;
-      seenErrors.clear();
-      hud.reset({ player: world.player, track: world.track, laps: world.laps });
-      hud.show();
-      menu.hideAll();
-      audio.setGameplayActive(true);
-      uiRoot.classList.remove('no-world');
-      setState('countdown');
-      online.apply(world, 0);
-      world.chase.snap(world.player);
-    } catch (error) {
-      report('online.buildWorld', error);
-      online.open();
-      online.say(t('onlineLoadFailed'));
+function activatePreparedRace() {
+  resultsShown = false;
+  introTimer = 0;
+  seenErrors.clear();
+  hud.reset({ player: world.player, track: world.track, laps: world.laps });
+  hud.show();
+  menu.hideAll();
+  audio.setGameplayActive(true);
+  uiRoot.classList.remove('no-world');
+}
+
+async function startRace(settings) {
+  finishGameplay();
+  lastSettings = { ...lastSettings, ...settings };
+  const load = ++raceLoad;
+  try {
+    if (!await prepareRace(load, t('getReady'), lastSettings, () => true)) return;
+    activatePreparedRace();
+    setState('intro');
+    showIntroCard();
+  } catch (e) {
+    if (load !== raceLoad) return;
+    report('buildWorld', e);
+    menu.showLoading(t('loadFailed'));
+    setTimeout(() => { if (load === raceLoad) goToTitle(); }, 2500);
+  }
+}
+
+async function startOnlineRace(snapshot) {
+  const load = ++raceLoad;
+  const current = () => online.raceId === snapshot.roomId;
+  try {
+    if (!await prepareRace(load, t('joiningRace'), { room: snapshot, ...snapshot.config }, current)) return;
+    if (online.current.data.staging) {
+      menu.showLoading(t('waitingForLoadedRacers'));
+      if (!await online.waitUntilLoaded(snapshot.roomId) || load !== raceLoad) return;
     }
-  }, 40);
+    world.boostCounts = [];
+    world.flightSnapshots = [];
+    activatePreparedRace();
+    setState('countdown');
+    online.apply(world, 0);
+    world.chase.snap(world.player);
+  } catch (error) {
+    if (load !== raceLoad || !current()) return;
+    report('online.buildWorld', error);
+    menu.hideAll();
+    setState('select');
+    online.open();
+    online.say(t('onlineLoadFailed'));
+  }
 }
 
 let introCard = null;
@@ -421,32 +454,31 @@ function resume() {
 bus.on('race:go', () => {
   if (state === 'countdown' || (state === 'paused' && prevState === 'countdown')) {
     if (state === 'paused') prevState = 'racing'; else setState('racing');
+    gameplayActive = true;
     window.ShortGame?.start();
     audio.playMusic('race');
   }
 });
 bus.on('race:finish', (d) => {
   if (!world || world.room || !d?.kart?.isPlayer) return;
-  window.ShortGame?.finish();
   setState('finished');
   // hand the player's kart to an AI so it keeps cruising during the finish camera
   const AIClass = mods.ai && mods.ai.AIDriver;
   world.playerAI = (AIClass && safe('ai.player', () => new AIClass(world.player, world.track, { difficulty: 'easy' }))) || new FallbackAI(world.player, world.track);
 });
 bus.on('race:end', (d) => {
-  if (!world || world.mode !== 'race') return;
+  if (!world || world.mode !== 'race' || world.room || resultsShown) return;
+  if (state === 'paused') resume();
+  finishGameplay();
+  setState('finished');
   resultsShown = true;
   const results = (d && d.results) || world.race.computeResults();
-  if (state === 'paused') resume();
-  setTimeout(() => {
-    if (!world || !resultsShown) return;
-    audio.playMusic('menu');
-    hud.showResults(results, {
-      laps: world.race.laps,
-      onRestart: () => startRace(lastSettings),
-      onMenu: () => goToTitle(),
-    });
-  }, 200);
+  audio.playMusic('menu');
+  hud.showResults(results, {
+    laps: world.race.laps,
+    onRestart: () => startRace(lastSettings),
+    onMenu: () => goToTitle(),
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -472,7 +504,7 @@ window.addEventListener('keydown', (e) => {
 canvas.addEventListener('click', () => { if (state === 'intro') beginCountdown(); });
 document.addEventListener('visibilitychange', () => {
   hud.resetFrameSample();
-  if (document.hidden && !world?.room && (state === 'racing' || state === 'countdown')) pause();
+  if (document.hidden && !world?.room && (state === 'racing' || state === 'countdown' || gameplayActive)) pause();
   if (!document.hidden) {
     pausedViewDirty = true;
     clock.getDelta();
@@ -557,24 +589,28 @@ function simulateOnline(w, dt) {
       }
     }
   }
-  if (phase === 'ended' && !resultsShown) {
-    if (state === 'racing') window.ShortGame?.finish();
+  if ((phase === 'ended' || data.done) && !resultsShown) {
+    finishGameplay();
     setState('finished');
     resultsShown = true;
     audio.playMusic('menu');
     online.hide();
     hud.showResults(w.race.standings.map(kart => ({
       character: kart.character, name: kart.onlineName, isPlayer: kart === w.player,
-      place: kart.place, bestLap: (data.racers[kart.index].bestLap ?? 0) / 1000, time: kart.finishTime ?? data.elapsed / 1000,
-      estimated: !kart.finished,
+      place: kart.place, bestLap: (data.racers[kart.index].bestLap ?? 0) / 1000, time: kart.finishTime,
+      dnf: !kart.finished,
     })), { laps: w.laps, onRestart: () => void online.leave(true), onMenu: () => void online.leave() });
   }
 }
 
-function simulate(w, dt) {
+function simulate(w, dt, rawDt) {
+  const racing = w.mode === 'race';
+  const raceDt = racing && w.race.phase === 'racing' ? rawDt : dt;
+  const remaining = w.race.finishTimeRemaining;
+  // Keep the finish clock accurate on slow frames and stop motion at the deadline.
+  if (remaining !== null && raceDt > remaining) dt *= remaining / raceDt;
   time += dt;
   w.ctx.time = time;
-  const racing = w.mode === 'race';
   const player = w.player;
 
   // player input (always drain the controller so edge-triggered presses don't queue up)
@@ -606,7 +642,7 @@ function simulate(w, dt) {
   }
   if (mods.kart && mods.kart.resolveKartCollisions) safe('resolveKartCollisions', () => mods.kart.resolveKartCollisions(w.karts));
   if (w.items) safe('items.update', () => w.items.update(dt, time));
-  safe('race.update', () => w.race.update(dt));
+  safe('race.update', () => w.race.update(raceDt));
   if (w.effects) safe('effects.update', () => w.effects.update(dt, w.karts));
   safe('track.update', () => w.track.update && w.track.update(dt, time));
   // keep the sun's shadow frustum centred on whatever the camera is following
@@ -631,7 +667,7 @@ function frame() {
     const running = state !== 'paused' && state !== 'loading' && state !== 'boot';
     if (running) {
       if (w.room) safe('online.update', () => simulateOnline(w, dt));
-      else simulate(w, dt);
+      else simulate(w, dt, rawDt);
     }
 
     if (w.mode === 'race' && w.player) {
@@ -664,15 +700,23 @@ function frame() {
 // ---------------------------------------------------------------------------------------------
 function applyMaterial(key, asset) {
   materialAssets[key] = asset;
-  if (!world) return;
+  const w = world;
+  if (!w || w.materialsLocked) return;
   safe('materials.apply', () => {
     if (key === 'paint') {
-      for (const kart of world.karts) kart.model?.setPaintReflection?.(asset);
+      for (const kart of w.karts) kart.model?.setPaintReflection?.(asset);
     } else {
-      world.track.setMaterials(materialOptions, materialAssets);
+      w.track.setMaterials(materialOptions, materialAssets);
     }
     pausedViewDirty = true;
   });
+}
+
+function loadRaceMaterials() {
+  return raceMaterialsLoading ??= loadMaterialAssets(renderer, {
+    paint: materialOptions.paint && !materialAssets.paint,
+    asphalt: materialOptions.asphalt && !materialAssets.asphalt,
+  }, applyMaterial).finally(() => { raceMaterialsLoading = undefined; });
 }
 
 async function boot() {
@@ -681,6 +725,7 @@ async function boot() {
   requestAnimationFrame(frame);
   let groundTimeout;
   const ground = loadMaterialAssets(renderer, { ground: materialOptions.ground }, applyMaterial);
+  groundLoading = ground;
   const groundBudget = new Promise(resolve => { groundTimeout = setTimeout(resolve, GROUND_WAIT_MS); });
   await Promise.all([loadModules(), Promise.race([ground, groundBudget])]);
   clearTimeout(groundTimeout);
@@ -695,7 +740,6 @@ async function boot() {
   setState('title');
   audio.playMusic('menu');
   online?.ready();
-  void loadMaterialAssets(renderer, { ...materialOptions, ground: false }, applyMaterial);
 }
 boot();
 

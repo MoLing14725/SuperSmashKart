@@ -32,7 +32,7 @@ export interface RoomState<T extends JSONValue = JSONValue> extends SeatEvent {
     /** Room processing mode. */
     mode: "turn" | "realtime";
     /** Configured simulation interval in milliseconds. */
-    stepMs: 33 | 50 | 100;
+    stepMs: 16 | 33 | 50 | 100;
     /** Latest authoritative frame. */
     frame: number;
     /** Last action sequence acknowledged by the room. */

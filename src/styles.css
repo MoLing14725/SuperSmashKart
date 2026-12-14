@@ -81,7 +81,8 @@ button { font: inherit; color: inherit; }
 
 /* ---- loading */
 .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
-  background: radial-gradient(ellipse at center, rgba(26,30,90,0.85), rgba(8,10,28,0.96)); }
+  background: #0b1020; }
+.loading-screen, .loading-screen.active { transition: none; }
 .spinner { width: 64px; height: 64px; border-radius: 50%; border: 8px solid rgba(255,255,255,0.18); border-top-color: var(--gold); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .loading-text { font-family: var(--display); font-size: 30px; letter-spacing: 3px; text-shadow: var(--outline); }
@@ -403,6 +404,21 @@ button { font: inherit; color: inherit; }
 @keyframes cdPop { 0% { opacity: 0; transform: scale(2.6); } 25% { opacity: 1; transform: scale(1); } 75% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(0.6); } }
 @keyframes goPop { 0% { opacity: 0; transform: scale(0.3) rotate(-10deg); } 25% { opacity: 1; transform: scale(1.15) rotate(3deg); } 70% { opacity: 1; transform: scale(1.1); } 100% { opacity: 0; transform: scale(2.2); } }
 
+.hud-finish-clock {
+  position: absolute; top: clamp(10px, 2.1cqh, 22px); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: clamp(7px, 1.5cqmin, 12px);
+  padding: 4px clamp(8px, 1.9cqmin, 15px); border: 1px solid rgba(191,230,255,0.52); border-radius: 10px;
+  background: rgba(10,12,36,0.9); color: #fff; white-space: nowrap;
+  font: 900 clamp(12px, 2.05cqmin, 17px)/1.15 var(--body); box-shadow: 0 3px 0 rgba(4,7,22,0.65);
+}
+.hud-finish-clock[hidden] { display: none; }
+.hud-finish-clock strong {
+  min-width: 2ch; text-align: center; font: 900 clamp(23px, 4.3cqmin, 38px)/1 var(--display);
+  font-variant-numeric: tabular-nums; color: var(--gold);
+}
+.hud-finish-clock.urgent { border-color: #ff8a8a; }
+.hud-finish-clock.urgent strong { color: #ff9c97; }
+
 /* banners */
 .hud-banner {
   position: absolute; left: 0; right: 0; top: 24%; text-align: center; font-size: clamp(56px, 10cqmin, 110px);
@@ -437,8 +453,9 @@ button { font: inherit; color: inherit; }
 @keyframes flash { 0% { opacity: var(--flash-opacity); } 100% { opacity: 0; } }
 
 .hud-finish { position: absolute; left: 0; right: 0; top: 20%; text-align: center; opacity: 0; }
-.hud-finish.show { animation: finishIn 0.7s cubic-bezier(.2,1.6,.4,1) forwards; }
+.hud-finish.show { animation: finishIn 0.7s cubic-bezier(.2,1.6,.4,1) both, finishFade 0.28s ease-out 2.6s forwards; }
 @keyframes finishIn { from { opacity: 0; transform: scale(3) rotate(8deg); } to { opacity: 1; transform: none; } }
+@keyframes finishFade { to { opacity: 0; } }
 .fin-title {
   display: inline-block; font-size: clamp(80px, 15cqmin, 160px); font-style: italic; padding: 0 40px;
   color: #fff; -webkit-text-stroke: 10px var(--ink); paint-order: stroke fill; text-shadow: 0 10px 0 var(--ink);
@@ -490,6 +507,8 @@ button { font: inherit; color: inherit; }
 .res-name em { font-style: normal; font-size: 12px; padding: 2px 7px; border-radius: 6px; background: var(--ink); color: var(--gold); vertical-align: middle; margin-left: 6px; }
 .res-best { font-weight: 900; font-size: 12px; opacity: 0.75; font-variant-numeric: tabular-nums; }
 .res-time { font-weight: 900; font-size: 22px; text-align: right; font-variant-numeric: tabular-nums; }
+.res-dnf { color: #ffc9b4; font-size: 17px; white-space: nowrap; }
+.res-row.me .res-dnf { color: #4a190f; }
 .res-buttons { display: flex; justify-content: center; gap: 18px; margin-top: 12px; flex-wrap: wrap; }
 
 /* ================================================================ accessibility */

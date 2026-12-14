@@ -45,6 +45,47 @@ test('predicts newly pressed controls and bounds movement when snapshots stop ar
   assert.equal(motion.sampleRemote(1200), null);
 });
 
+test('the authoritative clock echo covers time spent in transit before replaying steering', () => {
+  const motion = new OnlineMotion();
+  const state = runningRace();
+  const sent = { ...drive, s: 0 };
+  Object.assign(state.racers[0], { input: sent, inputAck: 2, inputClock: state.clock - 30 });
+  motion.recordControls(sent, 0);
+  motion.recordSent(2, 0);
+  motion.receive(state, 130, 0);
+  const frame = motion.frames.at(-1);
+  assert.equal(frame.simAt, 80);
+  assert.equal(frame.confirmedControlAt, 0);
+  const turn = { ...sent, s: 0.6 };
+  motion.recordControls(turn, 120);
+  const target = 150;
+  const expected = { ...state.racers[0] };
+  projectDriver(expected, sent, 40, state.elapsed + 40, state);
+  projectDriver(expected, turn, 30, state.elapsed + 70, state);
+  const pose = motion.replay(frame, 0, target, {});
+  assert.equal(pose.at, expected.at);
+  assert.equal(pose.angle, expected.angle);
+  assert(pose.at > state.racers[0].at + 1.4);
+  assert.equal(motion.sentControls.length, 0);
+});
+
+test('an already confirmed reversal is skipped when rebasing a delayed snapshot', () => {
+  const motion = new OnlineMotion();
+  const state = runningRace();
+  const left = { ...drive, s: -0.7 }, straight = { ...drive, s: 0 }, right = { ...drive, s: 0.7 };
+  const racer = state.racers[0];
+  racer.input = straight;
+  motion.recordControls(left, 30);
+  motion.recordControls(straight, 75);
+  motion.recordControls(right, 90);
+  const actual = motion.replay({ data: state, simAt: 10, confirmedControlAt: 75 }, 0, 115, {});
+  const expected = { ...racer };
+  projectDriver(expected, straight, 80, state.elapsed + 80, state);
+  projectDriver(expected, right, 25, state.elapsed + 105, state);
+  assert.equal(actual.angle, expected.angle);
+  assert.equal(actual.lat, expected.lat);
+});
+
 test('renders on server time while irregular packets arrive, and stops extrapolating after a gap', () => {
   const motion = new OnlineMotion();
   const initialState = runningRace();

@@ -9,7 +9,8 @@ const NEUTRAL = { f: 0, b: 0, s: 0, d: false, i: false, h: false, r: false, l: f
 // BEGIN SHARED RACE RULES
 // Browser rules are generated from this section. Keep it independent of either track representation.
 const RACE_RULES = {
-  countdownMs: 3500, maxSpeed: 38, accel: 22, reverseSpeed: 12, brake: 45, coast: 8,
+  physicsHz: 60, countdownMs: 3500, finishWindowMs: 10000, loadingMinMs: 3000, loadingTimeoutMs: 15000,
+  maxSpeed: 38, accel: 22, reverseSpeed: 12, brake: 45, coast: 8,
   boostAccel: 60, boostKick: 5, boostSpeed: 16, offroadSpeed: 0.45, overspeed: 16, offroadOverspeed: 48,
   gravity: 38, hopGravity: 40, hopVelocity: 4.8, wallImpact: 3, wallDriftCancel: 12, wallCooldown: 0.25,
   wallRestitution: 0.35, kartRestitution: 0.55, kartRadius: 1.3,
@@ -17,10 +18,15 @@ const RACE_RULES = {
   itemCooldown: 0.28, itemDraw: 1.6, itemDrawRecovery: 0.2,
   mushroomBoost: 1.3, hitProtection: 1.4, spinTime: 1.1, tumbleTime: 1.6,
   padBoost: 1, padCooldown: 0.35, trickBoost: 0.7, trickStrength: 0.8, rampCooldown: 0.6, rampMinSpeed: 6,
-  driftMinSpeed: 9.6, driftCancelSpeed: 8, driftSteer: 0.22,
+  driftMinSpeed: 9.6, driftCancelSpeed: 8, driftSteer: 0.22, driftSpeedFactor: 0.88,
   driftThresholds: [0.9, 1.9, 3.0], turboTimes: [0.55, 0.45, 0.5], turboStrength: [0.72, 0.86, 1],
 };
 const CLASS_SPEED = { easy: 0.86, normal: 1, hard: 1.14 };
+const DIFFICULTY = {
+  easy: { aiSpeedFactor: 0.86, aiSkill: 0.55, rubberBand: 0.08 },
+  normal: { aiSpeedFactor: 0.94, aiSkill: 0.75, rubberBand: 0.12 },
+  hard: { aiSpeedFactor: 1, aiSkill: 0.95, rubberBand: 0.16 },
+};
 const ONLINE_ITEM_CYCLE = ['mushroom', 'banana', 'green_shell', 'red_shell'];
 const RACER_STATS = [
   { speed: 3, accel: 3, handling: 3, weight: 3 },
@@ -36,6 +42,10 @@ const RACER_STATS = [
 const RAMP_LAYOUT = [[0.649, 10, 1.7], [0.244, 9, 1.5]];
 const RAMP_SAMPLES = 2000;
 const ROCKET_STARTS = { full: [1.2, 1], partial: [0.5, 0.7], stall: [0.9, 0] };
+
+function physicsSubsteps(dtMs) {
+  return Math.max(1, Math.ceil(dtMs * RACE_RULES.physicsHz / 1000 - 1e-9));
+}
 
 function rocketStart(heldMs) {
   if (heldMs < 200) return null;
@@ -92,6 +102,11 @@ function driftLevelFor(charge, assist) {
 function driftBlendFor(seconds) {
   const t = Math.min(1, seconds / 0.15);
   return t * t * (3 - 2 * t);
+}
+function driftTopSpeed(roadTop, entrySpeed, driftingFor) {
+  const entry = Math.min(roadTop, entrySpeed > 0 ? entrySpeed : roadTop);
+  const target = Math.max(Math.min(entry, RACE_RULES.driftMinSpeed + 1.5), entry * RACE_RULES.driftSpeedFactor);
+  return entry + (target - entry) * driftBlendFor(driftingFor);
 }
 function driftYawFor(yaw, dir, steer, turnRate, blend) {
   return yaw + (dir * 0.54 * (1 + steer * dir) * turnRate * 1.08 - yaw) * blend;
@@ -170,12 +185,10 @@ function kartHullHit(x, y, dx, dy, fx, fy, radius, scale = 1) {
   const f = x * fx + y * fy, s = y * fx - x * fy;
   const df = dx * fx + dy * fy, ds = dy * fx - dx * fy;
   if (boxSweep(f, s, df, ds, length + radius, width + radius) === Infinity) return Infinity;
-  let time = Math.min(boxSweep(f, s, df, ds, length + radius, width), boxSweep(f, s, df, ds, length, width + radius));
+  const time = Math.min(boxSweep(f, s, df, ds, length + radius, width), boxSweep(f, s, df, ds, length, width + radius));
   if (time === 0) return time;
-  for (const cx of [-length, length]) for (const cy of [-width, width]) {
-    time = Math.min(time, circleSweep(f - cx, s - cy, df, ds, radius));
-  }
-  return time;
+  return Math.min(time, circleSweep(f + length, s + width, df, ds, radius), circleSweep(f + length, s - width, df, ds, radius),
+    circleSweep(f - length, s + width, df, ds, radius), circleSweep(f - length, s - width, df, ds, radius));
 }
 function jumpVelocity(speed) { return 9.5 + 0.17 * speed; }
 function hopHeight(seconds = 0) { return Math.max(0, seconds * (RACE_RULES.hopVelocity - RACE_RULES.hopGravity * seconds * 0.5)); }
@@ -213,6 +226,7 @@ function valid(input) {
     input.f >= 0 && input.f <= 1 && input.b >= 0 && input.b <= 1 && Math.abs(input.s) <= 1 &&
     typeof input.d === 'boolean' && typeof input.i === 'boolean' &&
     (input.p === undefined || typeof input.p === 'boolean') &&
+    (input.q === undefined || (Number.isSafeInteger(input.q) && input.q > 0)) &&
     (input.h === undefined || typeof input.h === 'boolean') && (input.r === undefined || typeof input.r === 'boolean') &&
     (input.l === undefined || typeof input.l === 'boolean') &&
     (input.ping === undefined || (Number.isSafeInteger(input.ping) && input.ping > 0));
@@ -220,19 +234,26 @@ function valid(input) {
 function driver(seat, name = null) {
   return { name, characterIndex: seat % 8, bot: false, abandoned: false, at: -8 - Math.floor(seat / 2) * 5.2,
     lat: seat % 2 ? 4.5 : -4.5, angle: 0, speed: 0, slip: 0,
-    steer: 0, throttle: 0, input: NEUTRAL, silence: 0, drift: 0, charge: 0, level: 0,
-    hop: 0, bodyYaw: 0, driftTime: 0, driftArmed: false, assist: 0, item: null, reserveItem: null, itemCooldown: 0,
+    steer: 0, throttle: 0, input: NEUTRAL, inputAck: 0, inputClock: 0, silence: 0, drift: 0, charge: 0, level: 0,
+    hop: 0, bodyYaw: 0, driftTime: 0, driftEntrySpeed: 0, driftArmed: false, assist: 0, item: null, reserveItem: null, itemCooldown: 0,
     pickupCount: 0, pickupSlot: 0, pickupBox: 0, drawUntil: 0, awardCount: 0, awardItem: null,
     itemUseCount: 0, itemUsed: null, trailingItem: null, itemBlockCount: 0, blockAt: 0, blockLat: 0,
     boost: 0, boostKind: '', boostCount: 0, boostStrength: 1, padLock: 0, launchHeldAt: null,
     airHeight: 0, airVy: 0, rampLock: false, rampCooldown: 0, driftHeld: false, trickTime: null,
     jumpCount: 0, landCount: 0, landImpact: 0,
     spin: 0, spinDuration: 0, stall: false, invuln: 0, respawn: 0, hitCount: 0, hitBy: -1, hitItem: null,
-    bumpCooldown: 0, bumpCount: 0, bumpWith: -1, bumpImpact: 0, wallCooldown: 0, wallCount: 0, wallImpact: 0,
+    bumpCooldown: 0, bumpCount: 0, bumpWith: -1, bumpImpact: 0, bumpClock: 0,
+    wallCooldown: 0, wallCount: 0, wallImpact: 0,
     lap: 1, lapStarted: 0, bestLap: null, finish: null };
 }
 
 function validCharacter(index) { return Number.isInteger(index) && index >= 0 && index < 8; }
+
+function changeDriver(state, racers, seat) {
+  if (!state.pendingInputs) return { ...state, racers };
+  const pendingInputs = state.pendingInputs.map((actions, index) => index === seat ? [] : actions);
+  return { ...state, racers, pendingInputs };
+}
 
 export function initial(seats, rng, setup) {
   const selectedCharacters = setup?.characters ?? [];
@@ -245,7 +266,9 @@ export function initial(seats, rng, setup) {
     return racer;
   });
   return { racers, boxes: COURSE.boxes.map(() => 0), bananas: [], nextBananaId: 1, shells: [], nextShellId: 1,
-    clock: 0, elapsed: 0, length: COURSE.length, difficulty: Object.hasOwn(CLASS_SPEED, setup?.difficulty) ? setup.difficulty : 'normal',
+    ...(setup?.startGate === 'waiting' || setup?.startGate === 'loading'
+      ? { staging: { phase: setup.startGate, ms: 0, ready: racers.map(() => false) } } : {}),
+    clock: 0, elapsed: 0, finishDeadline: null, length: COURSE.length, difficulty: Object.hasOwn(CLASS_SPEED, setup?.difficulty) ? setup.difficulty : 'normal',
     reversed: setup?.map === 'palm-cove-reverse',
     driveMode: setup?.driveMode === 'assist' ? 'assist' : 'manual',
     laps: [1, 3, 5].includes(setup?.laps) ? setup.laps : 1, done: false };
@@ -261,7 +284,7 @@ export function onJoin(state, seat, player) {
   racers[seat] = { ...(activeSeat ? current : driver(seat)), name,
     characterIndex: !activeSeat && validCharacter(player?.characterIndex) ? player.characterIndex : current.characterIndex,
     bot: computer, abandoned: false, input: NEUTRAL, silence: 0 };
-  return { ...state, racers };
+  return changeDriver(state, racers, seat);
 }
 
 export function onLeave(state, seat) {
@@ -269,11 +292,11 @@ export function onLeave(state, seat) {
   const racers = state.racers.slice();
   if (state.clock > 0 || racers.every(racer => racer.name !== null)) {
     racers[seat] = { ...racers[seat], abandoned: true, input: NEUTRAL, speed: 0, slip: 0,
-      drift: 0, charge: 0, level: 0, boost: 0, trailingItem: null, drawUntil: 0 };
+      drift: 0, driftEntrySpeed: 0, charge: 0, level: 0, boost: 0, trailingItem: null, drawUntil: 0 };
   } else {
     racers[seat] = driver(seat);
   }
-  return { ...state, racers };
+  return changeDriver(state, racers, seat);
 }
 
 function consumeSlot(racer) {
@@ -303,7 +326,7 @@ function trailingPosition(racer) {
     lat: racer.lat - Math.sin(racer.angle) * TRAIL_DISTANCE };
 }
 
-function consumeItem(racer, seat, elapsed, classSpeed, items, settings) {
+function consumeItem(racer, seat, elapsed, classSpeed, room) {
   const item = racer.item;
   consumeSlot(racer);
   racer.itemUseCount = (racer.itemUseCount ?? 0) + 1;
@@ -313,14 +336,14 @@ function consumeItem(racer, seat, elapsed, classSpeed, items, settings) {
     return;
   }
   if (item !== 'banana') {
-    addShell(item, racer, seat, elapsed, items, settings);
+    addShell(item, racer, seat, elapsed, room);
     return;
   }
   const at = wrap(racer.at - Math.cos(racer.angle) * 3, COURSE.length);
-  const [, left, right] = street(at, settings.reversed);
+  const [, left, right] = street(at, room.reversed);
   const lat = clamp(racer.lat - Math.sin(racer.angle) * 3, -left + 0.75, right - 0.75);
-  if (items.bananas.length >= BANANA_LIMIT) items.bananas.shift();
-  items.bananas.push({ id: items.nextBananaId++, owner: seat, at, lat, born: elapsed, expires: elapsed + BANANA_LIFETIME });
+  if (room.bananas.length >= BANANA_LIMIT) room.bananas.shift();
+  room.bananas.push({ id: room.nextBananaId++, owner: seat, at, lat, born: elapsed, expires: elapsed + BANANA_LIFETIME });
 }
 
 // BEGIN SHARED KART MOTION
@@ -373,7 +396,7 @@ function updateJump(racer, previousAt, seconds, disabled, classSpeed, reversed) 
 }
 
 function endDrift(racer) {
-  racer.drift = racer.driftTime = racer.charge = racer.level = 0;
+  racer.drift = racer.driftTime = racer.driftEntrySpeed = racer.charge = racer.level = 0;
   racer.driftArmed = false;
 }
 
@@ -405,6 +428,7 @@ function prepareDriver(racer, seconds, disabled, smart, classSpeed, driftPressed
   if (!d || airborne && !smart) racer.driftArmed = false;
   if (racer.driftArmed && !airborne && (!smart || !racer.hop) && canStartDrift(racer.speed, s)) {
     racer.drift = Math.sign(s);
+    racer.driftEntrySpeed = racer.speed;
     racer.driftArmed = false;
   }
   if (racer.drift && (!d || racer.speed < RACE_RULES.driftCancelSpeed)) {
@@ -428,9 +452,10 @@ function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpee
   const airborne = racer.airHeight > 0;
   const tuning = kartTuning(RACER_STATS[racer.characterIndex]);
   const boosting = racer.boost > 0;
-  const top = roadTopSpeed(tuning.maxSpeed * classSpeed, boosting ? racer.boostStrength ?? 1 : 0, offroad);
+  let top = roadTopSpeed(tuning.maxSpeed * classSpeed, boosting ? racer.boostStrength ?? 1 : 0, offroad);
   let speed = racer.speed;
   if (!airborne) {
+    if (racer.drift && !boosting && !offroad) top = driftTopSpeed(top, racer.driftEntrySpeed, racer.driftTime);
     const spinDrag = racer.spin > 0 ? (racer.hitItem && racer.hitItem !== 'banana' && !racer.stall ? 30 : 22) : 0;
     speed = drivingSpeed(speed, top, tuning.accel, f, b, boosting ? RACE_RULES.boostAccel : 0, spinDrag, offroad, seconds);
   }
@@ -510,7 +535,7 @@ function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpee
 
 function launch(racer, previousClock, clock, classSpeed) {
   const COUNTDOWN = RACE_RULES.countdownMs;
-  if (racer.bot || previousClock > COUNTDOWN) return;
+  if (previousClock > COUNTDOWN) return;
   if (racer.input.f <= 0.5) racer.launchHeldAt = null;
   else racer.launchHeldAt ??= previousClock;
   if (clock <= COUNTDOWN || racer.launchHeldAt === null) return;
@@ -530,25 +555,25 @@ function clearance(racer, reversed) {
   return racer.airHeight > 0 ? racer.airHeight - Math.max(0, rampRise(racer.at, racer.lat, reversed)) : 0;
 }
 
-function move(racer, seat, seconds, itemPressed, itemReleased, driftPressed, elapsed, boxes, settings, items) {
+function move(racer, seat, seconds, itemPressed, itemReleased, driftPressed, elapsed, room) {
   const disabled = racer.spin > 0 || racer.respawn > 0;
   const itemReady = !disabled && racer.item && !(racer.itemCooldown > 0);
-  const smart = settings.driveMode === 'assist';
-  const classSpeed = CLASS_SPEED[settings.difficulty];
+  const smart = room.driveMode === 'assist';
+  const classSpeed = CLASS_SPEED[room.difficulty];
   prepareDriver(racer, seconds, disabled, smart, classSpeed, driftPressed);
   if (!itemReady || (racer.trailingItem && racer.trailingItem !== racer.item)) racer.trailingItem = null;
   else if (racer.trailingItem && !racer.input.h) {
     racer.trailingItem = null;
-    if (itemReleased) consumeItem(racer, seat, elapsed, classSpeed, items, settings);
+    if (itemReleased) consumeItem(racer, seat, elapsed, classSpeed, room);
   } else if (!racer.trailingItem && itemPressed) {
     if (racer.input.h && racer.item !== 'mushroom') racer.trailingItem = racer.item;
-    else consumeItem(racer, seat, elapsed, classSpeed, items, settings);
+    else consumeItem(racer, seat, elapsed, classSpeed, room);
   }
-  advanceDriver(racer, seconds, elapsed, settings.laps, disabled, smart, classSpeed, settings.reversed);
+  advanceDriver(racer, seconds, elapsed, room.laps, disabled, smart, classSpeed, room.reversed);
   if (racer.finish !== null) return;
   // The start, item boxes and boost pads occupy the same world positions in either direction.
-  const at = wrap(settings.reversed ? -racer.at : racer.at, COURSE.length);
-  const lat = settings.reversed ? -racer.lat : racer.lat;
+  const at = wrap(room.reversed ? -racer.at : racer.at, COURSE.length);
+  const lat = room.reversed ? -racer.lat : racer.lat;
   if (!disabled && !(racer.airHeight > 0) && !racer.padLock) {
     for (const [start, lateral, length, width] of COURSE.pads) {
       if (wrap(at - start, COURSE.length) < length && Math.abs(lat - (lateral - 128)) < width) {
@@ -558,15 +583,15 @@ function move(racer, seat, seconds, itemPressed, itemReleased, driftPressed, ela
       }
     }
   }
-  if (!disabled && !racer.reserveItem && !racer.drawUntil && clearance(racer, settings.reversed) < 2.25) {
+  if (!disabled && !racer.reserveItem && !racer.drawUntil && clearance(racer, room.reversed) < 2.25) {
     for (let index = 0; index < COURSE.boxes.length; index++) {
       const [atBox, latBox] = COURSE.boxes[index];
-      if (boxes[index] <= elapsed && Math.hypot(loopDelta(at, atBox), lat - (latBox - 128)) < 2.7) {
+      if (room.boxes[index] <= elapsed && Math.hypot(loopDelta(at, atBox), lat - (latBox - 128)) < 2.7) {
         racer.pickupSlot = racer.item ? 1 : 0;
         racer.pickupBox = index;
         racer.pickupCount = (racer.pickupCount ?? 0) + 1;
         racer.drawUntil = elapsed + RACE_RULES.itemDraw * 1000;
-        boxes[index] = elapsed + 4200;
+        room.boxes[index] = elapsed + 4200;
         break;
       }
     }
@@ -574,28 +599,33 @@ function move(racer, seat, seconds, itemPressed, itemReleased, driftPressed, ela
   completeItemDraw(racer, seat, elapsed);
 }
 
-function itemChassisContact(from, item, previous, racer, reversed) {
-  const x = loopDelta(from.at, previous.at), y = from.lat - previous.lat;
-  const dx = loopDelta(item.at, from.at) - (racer.at - previous.at);
-  const dy = item.lat - from.lat - (racer.lat - previous.lat);
-  if (Math.abs(x) > 3.5 + Math.abs(dx) || Math.abs(y) > 2.5 + Math.abs(dy)) return Infinity;
+function itemChassis(previous, racer, reversed) {
   const [curve] = street(racer.at, reversed);
-  const scale = clamp(1 - curve * racer.lat, 0.6, 1.4);
   const heading = racer.angle - (racer.bodyYaw ?? 0);
-  const time = kartHullHit(x * scale, y, dx * scale, dy, Math.cos(heading), Math.sin(heading), 0.75);
+  return {
+    at: previous.at, lat: previous.lat, along: racer.at - previous.at, side: racer.lat - previous.lat,
+    scale: clamp(1 - curve * racer.lat, 0.6, 1.4), fx: Math.cos(heading), fy: Math.sin(heading),
+    fromHeight: clearance(previous, reversed) + hopHeight(previous.hop), toHeight: clearance(racer, reversed) + hopHeight(racer.hop),
+  };
+}
+
+function itemChassisContact(from, along, side, chassis) {
+  const x = loopDelta(from.at, chassis.at), y = from.lat - chassis.lat;
+  const dx = along - chassis.along, dy = side - chassis.side;
+  if (Math.abs(x) > 3.5 + Math.abs(dx) || Math.abs(y) > 2.5 + Math.abs(dy)) return Infinity;
+  const time = kartHullHit(x * chassis.scale, y, dx * chassis.scale, dy, chassis.fx, chassis.fy, 0.75);
   if (time === Infinity) return time;
-  const verticalGap = mix(clearance(previous, reversed) + hopHeight(previous.hop),
-    clearance(racer, reversed) + hopHeight(racer.hop), time);
+  const verticalGap = mix(chassis.fromHeight, chassis.toHeight, time);
   return verticalGap < 1.25 ? time : Infinity;
 }
 
-function hitBananas(racers, previous, bananas, elapsed, reversed) {
+function hitBananas(racers, previous, chassis, bananas, elapsed) {
   for (let i = bananas.length - 1; i >= 0; i--) {
     const banana = bananas[i];
     for (const [seat, racer] of racers.entries()) {
       if (!canContact(racer) || racer.invuln > 0 || !canContact(previous[seat])) continue;
       if (seat === banana.owner && elapsed - banana.born < BANANA_GRACE) continue;
-      if (itemChassisContact(banana, banana, previous[seat], racer, reversed) === Infinity) continue;
+      if (itemChassisContact(banana, 0, 0, chassis[seat]) === Infinity) continue;
       hitRacer(racer, banana.owner, 'banana');
       bananas.splice(i, 1);
       break;
@@ -619,22 +649,22 @@ function hitRacer(racer, owner, item) {
   endDrift(racer);
 }
 
-function addShell(type, racer, seat, elapsed, items, settings) {
+function addShell(type, racer, seat, elapsed, room) {
   const back = racer.input.l === true;
   const angle = racer.angle + (back ? Math.PI : 0);
   const at = wrap(racer.at + Math.cos(angle) * 2.7, COURSE.length);
-  const [, left, right] = street(at, settings.reversed);
+  const [, left, right] = street(at, room.reversed);
   const lat = clamp(racer.lat + Math.sin(angle) * 2.7, -left + 0.75, right - 0.75);
   let target = -1, nearest = Infinity;
   if (type === 'red_shell' && !back) {
-    for (const [index, opponent] of settings.racers.entries()) {
+    for (const [index, opponent] of room.racers.entries()) {
       if (index === seat || !canContact(opponent)) continue;
       const ahead = loopDelta(opponent.at, racer.at);
       if (ahead > 0 && ahead < nearest) { target = index; nearest = ahead; }
     }
   }
-  if (items.shells.length >= SHELL_LIMIT) items.shells.shift();
-  items.shells.push({ id: items.nextShellId++, type, owner: seat, at, lat, angle, target,
+  if (room.shells.length >= SHELL_LIMIT) room.shells.shift();
+  room.shells.push({ id: room.nextShellId++, type, owner: seat, at, lat, angle, target,
     speed: (type === 'red_shell' ? 58 : 62) + (back ? 0 : Math.max(0, racer.speed) * 0.35),
     bounces: 0, born: elapsed, expires: elapsed + (type === 'red_shell' ? 11000 : 8000) });
 }
@@ -646,7 +676,7 @@ function shellContact(from, shell, start, end, radius) {
   return circleSweep(x, y, dx, dy, radius);
 }
 
-function moveShells(racers, previous, items, elapsed, seconds, reversed) {
+function moveShells(racers, previous, hulls, items, elapsed, seconds, reversed) {
   for (let index = items.shells.length - 1; index >= 0; index--) {
     const shell = items.shells[index];
     const from = { at: shell.at, lat: shell.lat };
@@ -666,10 +696,11 @@ function moveShells(racers, previous, items, elapsed, seconds, reversed) {
       if (++shell.bounces > (shell.type === 'red_shell' && shell.target < 0 ? 0 : 5)) { items.shells.splice(index, 1); continue; }
     }
 
+    const along = loopDelta(shell.at, from.at), side = shell.lat - from.lat;
     let time = Infinity, struckSeat = -1, blocked = false, struckBanana = -1;
     for (const [seat, racer] of racers.entries()) {
       if (!canContact(racer) || (seat === shell.owner && elapsed - shell.born < BANANA_GRACE)) continue;
-      const chassis = racer.invuln > 0 ? Infinity : itemChassisContact(from, shell, previous[seat], racer, reversed);
+      const chassis = racer.invuln > 0 ? Infinity : itemChassisContact(from, along, side, hulls[seat]);
       let guard = racer.trailingItem && seat !== shell.owner
         ? shellContact(from, shell, trailingPosition(previous[seat]), trailingPosition(racer), 1.4) : Infinity;
       if (guard < Infinity && mix(clearance(previous[seat], reversed), clearance(racer, reversed), guard) >= 1.45) guard = Infinity;
@@ -709,7 +740,7 @@ function kartHeight(racer, reversed) {
   return Math.max(racer.airHeight ?? 0, rampRise(racer.at, racer.lat, reversed)) + hopHeight(racer.hop ?? 0);
 }
 
-function resolveContacts(racers, previous, classSpeed, reversed) {
+function resolveContacts(racers, previous, classSpeed, reversed, clock) {
   const reach = 2 * Math.hypot(RACE_RULES.kartHalfLength, RACE_RULES.kartHalfWidth);
   for (let i = 0; i < racers.length; i++) {
     const a = racers[i];
@@ -755,43 +786,124 @@ function resolveContacts(racers, previous, classSpeed, reversed) {
       b.slip = clamp(b.slip + bSide * impulse / mb, -15, 15);
       if (impact > RACE_RULES.bumpImpact && !(a.bumpCooldown > 0 || b.bumpCooldown > 0)) {
         a.bumpCooldown = b.bumpCooldown = RACE_RULES.bumpCooldown;
+        a.bumpClock = b.bumpClock = clock;
         a.bumpCount = (a.bumpCount ?? 0) + 1;
         a.bumpWith = j;
         a.bumpImpact = impact;
+        a.bumpAt = a.at + loopDelta(b.at, a.at) * 0.5;
+        a.bumpLat = (a.lat + b.lat) * 0.5;
+        a.bumpHeight = Math.max(0, (clearance(a, reversed) + clearance(b, reversed) + hopHeight(a.hop) + hopHeight(b.hop)) * 0.5);
       }
     }
   }
 }
 
-export function bot({ racer, reversed }, seat) {
-  if (!racer) return null;
-  const speed = Math.max(0, racer.speed);
-  const curvature = street(racer.at + speed * 0.22, reversed)[0];
-  const lane = (seat % 4 - 1.5) * 2.0;
-  const targetHeading = clamp((lane - racer.lat) * 0.055, -0.65, 0.65);
-  const steer = clamp((curvature * speed + (targetHeading - racer.angle) * 3) / 1.9, -1, 1);
-  const cruise = 24 + (seat * 7 % 8);
-  const targetSpeed = Math.min(cruise, 1.55 / Math.max(0.022, Math.abs(curvature)));
-  return { f: speed < targetSpeed ? 1 : 0.35, b: speed > targetSpeed + 5 ? 0.42 : 0,
-    s: steer, d: false, i: !!racer.item && Math.abs(curvature) < 0.035 && Math.abs(racer.lat) < 8 };
+function botLane(racer, reversed, elapsed, lane, look, nearby, bananas, boxes) {
+  const range = 14 + Math.max(0, racer.speed) * 0.58;
+  const direction = reversed ? -1 : 1;
+  let choice = Infinity, aim = lane;
+  for (const [at, lateral, length] of COURSE.pads) {
+    const ahead = loopDelta(direction * at - (reversed ? length : 0) + length * 0.5, racer.at);
+    const target = direction * (lateral - 128);
+    const score = Math.abs(target - racer.lat) * 2 + Math.max(0, ahead) * 0.18;
+    if (ahead >= -2 && ahead < range && score < choice && (ahead > 5 || Math.abs(target - racer.lat) < 4)) {
+      choice = score;
+      aim = target;
+    }
+  }
+  if (choice === Infinity && !racer.reserveItem && !racer.drawUntil && Math.abs(look) < 0.036) {
+    for (let i = 0; i < COURSE.boxes.length; i++) {
+      if (boxes[i] > elapsed) continue;
+      const [at, lateral] = COURSE.boxes[i];
+      const ahead = loopDelta(direction * at, racer.at);
+      const target = direction * (lateral - 128);
+      const score = Math.abs(target - lane) + Math.abs(target - racer.lat) + Math.max(0, ahead) * 0.2;
+      if (ahead >= -1 && ahead < range - 2 && score < choice && (ahead > 7 || Math.abs(target - racer.lat) < 2.7)) {
+        choice = score;
+        aim = target;
+      }
+    }
+  }
+  for (const [ahead, lat, speed] of nearby) {
+    if (ahead <= 0 || ahead > 10 + Math.max(0, racer.speed - speed) * 0.8 || Math.abs(aim - lat) >= 2.3) continue;
+    aim = lat + (racer.lat < lat || racer.lat === lat && lane < lat ? -2.9 : 2.9);
+  }
+  for (const [ahead, lat] of bananas) {
+    if (ahead < 1 || ahead > 14 || Math.abs(aim - lat) > 2.2) continue;
+    aim = lat + (racer.lat < lat ? -3 : 3);
+  }
+  return clamp(aim, -9, 9);
 }
 
-export function step(state, inputs, dtMs) {
-  if (state.done || !state.racers.every(racer => racer.name !== null)) return { state };
-  const clock = state.clock + dtMs;
+function botItem(racer, turn, nearby) {
+  if (!racer.item || racer.itemCooldown > 0 || racer.spin > 0 || racer.respawn > 0) return false;
+  if (racer.item === 'mushroom') return !racer.boost && (Math.abs(racer.lat) > 12 ||
+    Math.abs(turn) < 0.016 && Math.abs(racer.angle) < 0.25 && racer.airHeight <= 0);
+  return nearby.some(([ahead, lat]) => {
+    const offset = Math.abs(lat - racer.lat);
+    if (racer.item === 'banana') return ahead < -3 && ahead > -22 && offset < 3;
+    if (racer.item === 'red_shell') return ahead > 5 && ahead < 48;
+    return ahead > 4 && ahead < 28 && Math.abs(lat - racer.lat - Math.tan(racer.angle) * ahead) < 2.5;
+  }) || (!!racer.reserveItem && racer.item !== 'red_shell' && Math.abs(turn) < 0.016);
+}
+
+export function bot({ racer, reversed, difficulty = 'normal', clock = RACE_RULES.countdownMs,
+  boxes = [], nearby = [], bananas = [] }, seat) {
+  if (!racer) return null;
+  if (clock < RACE_RULES.countdownMs) {
+    // Use the same launch window as players. Stagger starts without relying on every tick arriving.
+    const held = difficulty === 'easy' && seat % 3 === 0 ? 0 : 540 + (seat * 67 % 350);
+    return { f: clock >= RACE_RULES.countdownMs - held ? 1 : 0, b: 0, s: 0, d: false, i: false };
+  }
+  const speed = Math.max(0, racer.speed);
+  const tuning = kartTuning(RACER_STATS[racer.characterIndex ?? seat % RACER_STATS.length]);
+  const { aiSpeedFactor, aiSkill } = DIFFICULTY[difficulty];
+  const cruise = tuning.maxSpeed * (aiSpeedFactor + Math.max(0, CLASS_SPEED[difficulty] - 1) - (seat * 5 % 7) * 0.004);
+  const rate = steeringRate(Math.max(1, speed), tuning);
+  const curve = street(racer.at, reversed)[0];
+  const near = street(racer.at + 3 + speed * 0.2, reversed)[0];
+  const look = street(racer.at + 10 + speed * 0.5, reversed)[0];
+  const lane = (seat % 4 - 1.5) * 1.5 + clamp((near * 0.45 + look * 0.55) * 85, -3, 3);
+  const aim = botLane(racer, reversed, clock - RACE_RULES.countdownMs, lane, look, nearby, bananas, boxes);
+  const follow = mix(curve, near, 0.28) * speed / clamp(1 - curve * racer.lat, 0.6, 1.4);
+  const air = racer.airHeight > 0;
+  const desiredSide = clamp(((Math.abs(racer.lat) > 10 ? lane : aim) - racer.lat) * 1.4, -8, 8);
+  const heading = clamp(desiredSide / Math.max(speed, 9) + follow / 13, -0.53, 0.53);
+  const yaw = follow + (heading - racer.angle) * 4.2;
+  const steer = clamp(yaw / (rate * (air ? 0.4 : 1)), -1, 1);
+
+  let target = cruise;
+  for (let distance = 0; distance <= 48; distance += 6) {
+    const curvature = street(racer.at + distance, reversed)[0];
+    const safeCurve = Math.abs(curvature) / clamp(1 - curvature * aim, 0.65, 1.35);
+    const corner = tuning.turnRate * (0.48 + aiSkill * 0.18) / Math.max(0.015, safeCurve);
+    target = Math.min(target, Math.sqrt(corner * corner + 2 * 14 * distance));
+  }
+  if (Math.abs(racer.lat) > 10 || Math.abs(racer.angle) > 0.6) target = Math.min(target, 15);
+  const throttle = clamp((target - speed) * 0.48 + 0.35, 0, 1);
+  const brake = clamp((speed - target - 1.1) * 0.18, 0, 0.85);
+  return { f: throttle, b: brake, s: steer, d: false, p: air && racer.trickTime === null, i: botItem(racer, look, nearby) };
+}
+
+function simulateSubstep(state, inputs, clock, dtMs) {
   const elapsed = Math.max(0, clock - RACE_RULES.countdownMs);
-  const boxes = state.boxes.slice();
-  const items = { bananas: (state.bananas ?? []).filter(banana => banana.expires > elapsed), nextBananaId: state.nextBananaId ?? 1,
-    shells: (state.shells ?? []).filter(shell => shell.expires > elapsed).map(shell => ({ ...shell })), nextShellId: state.nextShellId ?? 1 };
+  const { bananas, shells } = state;
+  for (let i = bananas.length - 1; i >= 0; i--) if (bananas[i].expires <= elapsed) bananas.splice(i, 1);
+  for (let i = shells.length - 1; i >= 0; i--) if (shells[i].expires <= elapsed) shells.splice(i, 1);
   const racers = state.racers.map((previous, seat) => {
     const racer = { ...previous };
     if (racer.abandoned || (racer.bot && racer.finish !== null)) return racer;
     const driving = racer.finish === null;
     if (driving) racer.silence += dtMs;
-    const actions = inputs[seat] ?? [];
+    const actions = inputs?.[seat] ?? [];
     let item = false, released = false, driftPressed = false;
     for (const action of actions) {
       if (!valid(action)) continue;
+      if (action.q !== undefined) {
+        if (action.q <= (racer.inputAck ?? 0)) continue;
+        racer.inputAck = action.q;
+        racer.inputClock = clock;
+      }
       if (action.ping !== undefined) racer.ping = action.ping;
       if (!driving) continue;
       driftPressed ||= action.p === true || action.d && !racer.input.d;
@@ -808,32 +920,105 @@ export function step(state, inputs, dtMs) {
     racer.item = itemKind(racer.item);
     racer.reserveItem = itemKind(racer.reserveItem);
     if (elapsed > 0) move(racer, seat, dtMs / 1000, item && state.elapsed > 0, released && state.elapsed > 0,
-      driftPressed && state.elapsed > 0, elapsed, boxes, state, items);
+      driftPressed && state.elapsed > 0, elapsed, state);
     return racer;
   });
   if (elapsed > 0) {
-    moveShells(racers, state.racers, items, elapsed, dtMs / 1000, state.reversed);
-    hitBananas(racers, state.racers, items.bananas, elapsed, state.reversed);
-    resolveContacts(racers, state.racers, CLASS_SPEED[state.difficulty], state.reversed);
+    if (shells.length || bananas.length) {
+      const hulls = racers.map((racer, seat) => itemChassis(state.racers[seat], racer, state.reversed));
+      moveShells(racers, state.racers, hulls, state, elapsed, dtMs / 1000, state.reversed);
+      hitBananas(racers, state.racers, hulls, bananas, elapsed);
+    }
+    resolveContacts(racers, state.racers, CLASS_SPEED[state.difficulty], state.reversed, clock);
   }
-  const limit = LIMIT * state.laps;
-  const first = Math.min(...racers.map(racer => racer.finish ?? limit));
-  const done = elapsed >= limit || racers.every(racer => racer.finish !== null || racer.abandoned) || elapsed >= first + 15000;
-  return { state: { ...state, ...items, clock, elapsed, racers, boxes, done } };
+  if (state.finishDeadline == null) {
+    const first = Math.min(...racers.map(racer => racer.finish ?? Infinity));
+    if (first < Infinity) state.finishDeadline = first + RACE_RULES.finishWindowMs;
+  }
+  const timeout = state.finishDeadline ?? LIMIT * state.laps;
+  state.clock = clock;
+  state.elapsed = elapsed;
+  state.racers = racers;
+  state.done = elapsed >= timeout || racers.every(racer => racer.finish !== null || racer.abandoned);
+}
+
+function startHostSeat(state) {
+  return state.racers.findIndex(racer => racer.name !== null && !racer.bot && !racer.abandoned);
+}
+
+function stageRace(state, inputs, dtMs) {
+  const stage = state.staging;
+  if (stage.phase === 'waiting') {
+    const hostSeat = startHostSeat(state);
+    if (state.racers.some(racer => racer.abandoned)) return state;
+    if (hostSeat >= 0 && !inputs?.[hostSeat]?.some(action => action?.startRace === true)) return state;
+    return { ...state, staging: { ...stage, phase: 'loading' } };
+  }
+  const ms = stage.ms + dtMs;
+  const ready = stage.ready.map((confirmed, seat) =>
+    confirmed || inputs?.[seat]?.some(action => action?.readyForRace === true) || false);
+  const everyoneReady = state.racers.every((racer, seat) => racer.bot || racer.abandoned || ready[seat]);
+  return { ...state, staging: ms >= RACE_RULES.loadingMinMs && (everyoneReady || ms >= RACE_RULES.loadingTimeoutMs)
+    ? null : { ...stage, ms, ready } };
+}
+
+function cutoffClock(state) {
+  return (state.finishDeadline ?? LIMIT * state.laps) + RACE_RULES.countdownMs;
+}
+
+export function step(state, inputs, dtMs) {
+  if (state.done || !Number.isFinite(dtMs) || dtMs <= 0 || !state.racers.every(racer => racer.name !== null)) return { state };
+  if (state.staging) return { state: stageRace(state, inputs, dtMs) };
+  // Accumulate platform time so 33 ms packets still advance physics in exact 1/60 s steps.
+  const networkClock = Math.max(state.networkClock ?? 0, state.clock) + dtMs;
+  const hz = RACE_RULES.physicsHz;
+  const first = Math.floor(state.clock * hz / 1000 + 1e-8) + 1;
+  if (state.pendingInputs) inputs = state.pendingInputs.map((pending, seat) => pending.concat(inputs?.[seat] ?? []));
+  if (Math.min(first * 1000 / hz, cutoffClock(state)) > networkClock + 1e-9) {
+    const pendingInputs = state.racers.map((_, seat) => (inputs?.[seat] ?? []).filter(valid));
+    return { state: { ...state, networkClock, pendingInputs } };
+  }
+  // Keep snapshots immutable while reusing the mutable item lists within this room update.
+  state = { ...state, networkClock, boxes: state.boxes.slice(), bananas: state.bananas?.slice() ?? [], nextBananaId: state.nextBananaId ?? 1,
+    shells: state.shells?.map(shell => ({ ...shell })) ?? [], nextShellId: state.nextShellId ?? 1 };
+  if (state.pendingInputs) delete state.pendingInputs;
+  // Apply input edges once. Held controls carry over to the remaining physics ticks.
+  for (let tick = first; !state.done; tick++) {
+    const nextClock = tick * 1000 / hz;
+    const clock = Math.min(nextClock, cutoffClock(state));
+    if (clock > networkClock + 1e-9) break;
+    simulateSubstep(state, tick === first ? inputs : null, clock, 1000 / hz - (nextClock - clock));
+  }
+  return { state };
 }
 
 export function view(state, seat) {
   const racer = state.racers[seat];
   if (racer?.bot) {
-    if (state.done || racer.finish !== null || racer.abandoned) return { racer: null };
-    const { at, lat, angle, speed, item } = racer;
-    return { racer: { at, lat, angle, speed, item }, reversed: state.reversed };
+    if (state.staging || state.done || racer.finish !== null || racer.abandoned) return { racer: null };
+    const { at, lat, angle, speed, item, characterIndex, airHeight, trickTime, boost, itemCooldown, spin, respawn,
+      drawUntil, reserveItem } = racer;
+    const nearby = [], bananas = [];
+    for (const other of state.racers) {
+      if (other === racer || !canContact(other)) continue;
+      const ahead = loopDelta(other.at, at);
+      if (ahead > -25 && ahead < 50) nearby.push([ahead, other.lat, other.speed]);
+    }
+    for (const hazard of state.bananas) {
+      const ahead = loopDelta(hazard.at, at);
+      if (ahead > 0 && ahead < 15 && (hazard.owner !== seat || state.elapsed >= hazard.born + BANANA_GRACE)) {
+        bananas.push([ahead, hazard.lat]);
+      }
+    }
+    return { racer: { at, lat, angle, speed, item, characterIndex, airHeight, trickTime, boost, itemCooldown, spin, respawn,
+      drawUntil, reserveItem }, reversed: state.reversed, difficulty: state.difficulty, clock: state.clock, boxes: state.boxes, nearby, bananas };
   }
+  if (state.staging?.phase === 'waiting') return { ...state, hostSeat: startHostSeat(state) };
   return state;
 }
 
 export function result(state) {
   if (!state.done) return { done: false };
   const scores = state.racers.map(racer => racer.finish === null ? Math.max(0, Math.round(racer.at)) : 500000 - racer.finish);
-  return { done: true, scores };
+  return { done: true, scores, report: { dnf: state.racers.map(racer => racer.finish === null) } };
 }

@@ -2,7 +2,7 @@
 
 Use Node 24 and run the bundled CLI from the same game project directory for each command. Use the trusted ShortGame origin that supplied the Skill, or its loopback origin for a local run.
 
-1. Prepare and playtest the ZIP, listing and cover. For preparation alone, return the verified files and paths without requesting account access.
+1. Prepare and playtest the ZIP, listing, cover, and optional screenshots and gameplay video. For preparation alone, return the verified files and paths without requesting account access.
 2. When the owner requests an upload, start the pairing and stage the files in one command:
 
 ```sh

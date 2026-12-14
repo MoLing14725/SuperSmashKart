@@ -1,5 +1,5 @@
 // Shared tuning + roster. Every module reads from here; do not duplicate these values.
-import { RACE_RULES, RACER_STATS } from './race-rules.js';
+import { DIFFICULTY, RACE_RULES, RACER_STATS } from './race-rules.js';
 
 export const GAME_TITLE_LINES = ['SuperSmash', 'Kart'];
 export const GAME_TITLE = GAME_TITLE_LINES.join('');
@@ -45,11 +45,7 @@ export const CHARACTERS = [
 
 export const ITEMS = ['mushroom', 'triple_mushroom', 'banana', 'green_shell', 'red_shell', 'star', 'lightning', 'blue_shell'];
 
-export const DIFFICULTY = {
-  easy:   { aiSpeedFactor: 0.86, aiSkill: 0.55, rubberBand: 0.08 },
-  normal: { aiSpeedFactor: 0.94, aiSkill: 0.75, rubberBand: 0.12 },
-  hard:   { aiSpeedFactor: 1.00, aiSkill: 0.95, rubberBand: 0.16 },
-};
+export { DIFFICULTY };
 
 export const ITEM_TRAIL_DISTANCE = 2.45;
 export const ITEM_TRAIL_HEIGHT = 0.34;

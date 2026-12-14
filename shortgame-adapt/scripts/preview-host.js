@@ -8,7 +8,7 @@ const invite = document.querySelector("#invite");
 const errorLine = document.querySelector("#error");
 let port;
 let room;
-let poll;
+let stream;
 let opening;
 let queued;
 let player;
@@ -30,22 +30,29 @@ async function call(operation, payload) {
 
 function post(message) { port?.postMessage({ channel, ...message }); }
 function emit(event) { post({ type: "room", event }); }
-function sync() {
-  const active = room;
-  if (!active) return;
-  clearTimeout(poll);
-  call("rooms.state", { room: active.roomId }).then(state => {
-    if (room === active) emit(state);
-  }).catch(error => {
-    if (room === active) errorLine.textContent = error.message;
-  }).finally(() => {
-    if (room === active) poll = setTimeout(sync, stateInterval);
-  });
+function subscribe({ roomId, seat }) {
+  const source = new EventSource("/room-events?" + new URLSearchParams({ room: roomId, tab }));
+  stream = source;
+  let received = false;
+  let reconnecting = false;
+  source.onmessage = ({ data }) => {
+    if (stream !== source) return;
+    if (reconnecting) emit({ type: "reconnect", roomId, seat });
+    reconnecting = false;
+    received = true;
+    emit(JSON.parse(data));
+  };
+  source.onerror = () => {
+    if (stream !== source) return;
+    reconnecting = received;
+    emit({ type: "offline" });
+    if (source.readyState === EventSource.CLOSED) errorLine.textContent = "The preview room is unavailable.";
+  };
 }
-const stateInterval = 80;
 function setRoom(value) {
+  stream?.close();
+  stream = undefined;
   room = value;
-  clearTimeout(poll);
   if (value) {
     page.searchParams.set("room", value.roomId);
     invite.href = value.invite;
@@ -61,7 +68,7 @@ async function adopt(result) {
   if (room) await handle("rooms.leave");
   setRoom({ roomId: result.roomId, invite: result.invite });
   emit({ type: result.reconnect ? "reconnect" : "join", roomId: result.roomId, seat: result.seat });
-  sync();
+  subscribe(result);
   return room;
 }
 
@@ -135,8 +142,9 @@ async function handle(operation, payload) {
     return null;
   }
   if (operation === "rooms.send") {
-    const result = await call(operation, { ...payload, room: room?.roomId });
-    if (result?.reject) emit({ type: "reject", reason: result.reject, seq: payload.seq });
+    const active = room;
+    const result = await call(operation, { ...payload, room: active?.roomId });
+    if (room === active && result?.reject) emit({ type: "reject", reason: result.reject, seq: payload.seq });
     return null;
   }
   return call(operation, payload);

@@ -2,7 +2,7 @@
   "mode": "realtime",
   "seats": 8,
   "lateJoin": false,
-  "stepMs": 50,
+  "stepMs": 33,
   "accounts": "signed-in",
   "bots": { "afterSeconds": 60, "privateAfterSeconds": false },
   "queues": {
@@ -14,6 +14,8 @@
     "assist-150cc": {}
   },
   "actions": [
+    {"startRace":true},
+    {"readyForRace":true},
     {"f":1,"b":0,"s":0,"d":false,"i":false,"ping":1},
     {"f":1,"b":0,"s":0.45,"d":true,"i":false},
     {"f":1,"b":0,"s":0,"d":false,"i":false,"p":true},

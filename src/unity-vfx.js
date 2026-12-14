@@ -292,6 +292,8 @@ const orientation = new THREE.Quaternion();
 const farthestFirst = (a, b) => b.depth - a.depth;
 
 export class UnityVfx {
+  #loadingFinished = false;
+
   constructor(group, camera, random = Math.random) {
     this.random = random;
     this.camera = camera;
@@ -299,7 +301,7 @@ export class UnityVfx {
     this.spare = [];
     this.transparent = [];
     this.ready = loadAtlas().then(texture => {
-      if (!texture || this.disposed) return false;
+      if (!texture || this.disposed || this.#loadingFinished) return false;
       this.light = new ParticleBatch(group, texture, true);
       this.smoke = new ParticleBatch(group, texture, false);
       this.aura = new ParticleBatch(group, texture, true, true);
@@ -308,6 +310,11 @@ export class UnityVfx {
   }
 
   get available() { return !!this.light; }
+
+  finishLoading() {
+    // Keep the fallback for this race if the shared atlas finishes after the loading screen closes.
+    this.#loadingFinished = true;
+  }
 
   createEmitter(name) {
     return {

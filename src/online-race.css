@@ -53,6 +53,7 @@
 .online-copy-status { grid-column: 1 / -1; }
 .online-panel .online-back { justify-self: start; }
 .online-panel .online-status { min-height: 1.4em; }
+.online-footer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 .online-panel:is([data-lobby="private"], [data-lobby="match"]) {
   position: relative;
@@ -95,6 +96,7 @@
   gap: 8px;
   text-align: right;
 }
+.online-panel[data-lobby="private"] .online-footer-actions .btn { height: 48px; }
 .online-panel[data-lobby="private"] .online-back { justify-self: end; }
 
 .online-room-options {

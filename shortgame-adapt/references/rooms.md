@@ -4,7 +4,7 @@ ShortGame injects `window.ShortGame` before game code. See [SDK declarations](sh
 
 ## Build files
 
-Put `room.json` and `room.server.js` at the root. Choose `turn` for discrete moves or `realtime` for simultaneous controls. Use 2–16 seats, optional `lateJoin` (default false) and `stepMs` of 33, 50 or 100 (default 50). Supply legal object actions for the checker.
+Put `room.json` and `room.server.js` at the root. Choose `turn` for discrete moves or `realtime` for simultaneous controls. Use 2–16 seats, optional `lateJoin` (default false) and `stepMs` of 16, 33, 50 or 100 (default 50). Use 16 ms only for action-heavy realtime games with up to 8 seats. It increases bandwidth and server load. Supply legal object actions for the checker.
 
 ```json
 {
@@ -39,7 +39,39 @@ Use synchronous named functions, immutable module constants and JSON state. Quic
 
 At match formation for scored or rated queues, or when a regular room first starts, ShortGame runs the account script’s `setup` export when provided. Otherwise it sends a synchronous `match.prepare` webhook when configured. The response is `{ setup, season? }`. Setup has a 32 KB limit and season has a 32-character limit. The value is persisted for all clients and across realtime restarts. Webhook preparation has a five-second attempt limit and two retries. An unsuccessful queue attempt returns players to waiting. Without a setup provider the snapshot contains `null`.
 
-Listen to `rooms.on("state", render)` before joining. Read state from the server, including on reconnect. A room preparing setup can emit `data: null` while waiting. Send actions only during `playing` and keep at most 32 unacknowledged actions. Run the bundled `room-check` and play a complete match with two tabs before publishing.
+Listen to `rooms.on("state", listener)` before joining. Read state from the server, including on reconnect. A room preparing setup can emit `data: null` while waiting. Send actions only during `playing` and keep at most 32 unacknowledged actions. Run the bundled `room-check` and play a complete match with two tabs before publishing.
+
+## Rendering realtime games
+
+Keep the latest state in the listener and draw from `requestAnimationFrame`. Sample buffered server frames for other players and use prediction for your own controls. `predictLocalStep` applies the same movement rules as the server to the local seat.
+
+```js
+const { rooms } = ShortGame;
+let state;
+rooms.on("state", next => { state = next; });
+const live = await rooms.connect({
+  predict: (data, controls, dt, frame) =>
+    predictLocalStep(data, state.seat, controls, dt, frame),
+});
+function render() {
+  requestAnimationFrame(render);
+  const sample = live.sample();
+  const predicted = live.predict();
+  if (!sample?.from.data || !sample.to.data || !predicted) return;
+  const { from, to, alpha } = sample;
+  clearArena();
+  to.data.dots.forEach((next, seat) => {
+    if (seat === state.seat) drawDot(predicted.dots[seat]);
+    else drawDot({
+      x: from.data.dots[seat].x + (next.x - from.data.dots[seat].x) * alpha,
+      y: from.data.dots[seat].y + (next.y - from.data.dots[seat].y) * alpha,
+    });
+  });
+}
+requestAnimationFrame(render);
+```
+
+Arena Dots uses this pattern and caps the visual correction after a missed browser frame. To try it with three or four players, change `seats` in its `room.json` and open the preview in that many browser contexts.
 
 ## Existing external multiplayer
 

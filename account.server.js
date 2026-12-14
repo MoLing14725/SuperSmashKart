@@ -13,5 +13,6 @@ export function act(account, name, args) {
 
 export function setup(accounts) {
   const { difficulty, driveMode, laps } = selection(accounts[0]) ?? { difficulty: 'normal', driveMode: 'manual', laps: 1 };
-  return { setup: { difficulty, driveMode, laps, characters: accounts.map(account => selection(account)?.characterIndex ?? null) } };
+  return { setup: { difficulty, driveMode, laps, startGate: 'waiting',
+    characters: accounts.map(account => selection(account)?.characterIndex ?? null) } };
 }

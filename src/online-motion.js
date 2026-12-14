@@ -6,7 +6,8 @@ const MAX_REMOTE_BUFFER_MS = 210;
 const REMOTE_EXTRAPOLATION_MS = 90;
 const LOCAL_PREDICTION_MS = 200;
 const CORRECTION_TIME_MS = 85;
-const MAX_STEP_MS = 50;
+const MAX_CLOCK_LEAD_MS = 100;
+const BUMP_CORRECTION_MS = 45;
 
 export const angleDelta = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -57,8 +58,12 @@ export class OnlineMotion {
     this.frames = [];
     this.remotePoses = [];
     this.controls = [];
+    this.sentControls = [];
+    this.inputAck = 0;
+    this.confirmedControlAt = -Infinity;
     this.anchor = null;
     this.clockOffset = 0;
+    this.clockLead = 0;
     this.remoteDelay = REMOTE_BUFFER_MS;
     this.playhead = null;
     this.localPlayhead = null;
@@ -70,7 +75,7 @@ export class OnlineMotion {
     this.correction.at = this.correction.lat = this.correction.angle = 0;
   }
 
-  receive(data, arrivedAt) {
+  receive(data, arrivedAt, localSeat) {
     if (!Number.isFinite(data?.clock)) return;
     const previous = this.frames.at(-1);
     if (previous && data.clock <= previous.data.clock) return;
@@ -82,7 +87,11 @@ export class OnlineMotion {
       const gap = Math.max(data.clock - previous.data.clock + 20, arrivedAt - previous.at - 10);
       this.remoteDelay = Math.max(clamp(gap, REMOTE_BUFFER_MS, MAX_REMOTE_BUFFER_MS), this.remoteDelay - 3);
     } else this.clockOffset = offset;
-    this.frames.push({ data, at: arrivedAt });
+    const local = data.racers?.[localSeat];
+    if (local?.inputAck > this.inputAck) this.acknowledge(local, data.clock, arrivedAt);
+    const earliest = Math.max(previous?.simAt ?? -Infinity, arrivedAt - MAX_CLOCK_LEAD_MS);
+    const simAt = clamp(data.clock + this.clockOffset - this.clockLead, earliest, arrivedAt);
+    this.frames.push({ data, at: arrivedAt, simAt, confirmedControlAt: this.confirmedControlAt });
     if (this.frames.length > 12) this.frames.shift();
   }
 
@@ -93,11 +102,34 @@ export class OnlineMotion {
     if (this.controls.length > 48) this.controls.shift();
   }
 
+  recordSent(sequence, sentAt) {
+    this.sentControls.push({ sequence, sentAt, inputAt: this.controls.at(-1)?.at ?? sentAt });
+    if (this.sentControls.length > 64) this.sentControls.shift();
+  }
+
+  acknowledge(racer, clock, arrivedAt) {
+    this.inputAck = racer.inputAck;
+    let confirmed;
+    while (this.sentControls[0]?.sequence <= racer.inputAck) {
+      const entry = this.sentControls.shift();
+      if (entry.sequence === racer.inputAck) confirmed = entry;
+    }
+    if (!confirmed) return;
+    const first = this.confirmedControlAt === -Infinity;
+    this.confirmedControlAt = confirmed.inputAt;
+    // The echo reports when the input ran. Exclude the server time between execution and this snapshot.
+    const roundTrip = arrivedAt - confirmed.sentAt;
+    if (!Number.isFinite(racer.inputClock) || racer.inputClock > clock || roundTrip < 0 || roundTrip > 450) return;
+    const lead = clamp((roundTrip - (clock - racer.inputClock)) * 0.5, 0, MAX_CLOCK_LEAD_MS);
+    this.clockLead = first ? lead : mix(this.clockLead, lead, lead < this.clockLead ? 0.25 : 0.07);
+  }
+
   sampleRemote(at) {
     const latest = this.frames.at(-1);
     if (!latest) return null;
-    const localDesired = at - this.clockOffset;
-    const desired = localDesired - this.remoteDelay;
+    const arrivalClock = at - this.clockOffset;
+    const localDesired = arrivalClock + this.clockLead;
+    const desired = arrivalClock - this.remoteDelay;
     const newestClock = latest.data.clock;
     const limit = newestClock + REMOTE_EXTRAPOLATION_MS;
     if (this.playhead === null) {
@@ -150,7 +182,8 @@ export class OnlineMotion {
     const pair = clock === sample.clock ? sample : this.bracket(clock, sample.localClock);
     const { pose, oldPose, correction } = view;
     this.interpolateRacer(seat, pair, pose);
-    if (view.latest && view.latest !== latest && view.clock >= view.latest.clock && !racer.respawn && !racer.abandoned) {
+    const bump = view.near > 0.5 && racer.bumpClock > 0 && latest.clock - racer.bumpClock <= 120;
+    if (view.latest && view.latest !== latest && view.clock >= view.latest.clock && !racer.respawn && !racer.abandoned && !bump) {
       extrapolatePose(view.latest, view.previous, seat, clock, oldPose);
       correction.at += oldPose.at - pose.at;
       correction.lat += oldPose.lat - pose.lat;
@@ -160,7 +193,7 @@ export class OnlineMotion {
       correction.angle = clamp(correction.angle, -0.5, 0.5);
     }
     if (racer.respawn || racer.abandoned) correction.at = correction.lat = correction.angle = 0;
-    const remaining = Math.exp(-dt / 0.11);
+    const remaining = Math.exp(-dt / (bump ? 0.045 : 0.11));
     pose.at += correction.at *= remaining;
     pose.lat += correction.lat *= remaining;
     pose.angle += correction.angle *= remaining;
@@ -197,6 +230,7 @@ export class OnlineMotion {
     const target = at + Math.min(12, dt * 1000);
     const pose = this.replay(latest, seat, target, this.predicted);
     const error = this.correction;
+    const bump = racer.bumpClock > 0 && latest.data.clock - racer.bumpClock <= 120;
     if (this.anchor && this.anchor !== latest) {
       const priorRacer = this.anchor.data.racers[seat];
       const prior = this.replay(this.anchor, seat, target, this.previousPrediction);
@@ -205,10 +239,14 @@ export class OnlineMotion {
       error.angle += angleDelta(pose.angle, prior.angle);
       if (racer.hitCount !== priorRacer.hitCount || Math.hypot(error.at, error.lat) > 4.5 || Math.abs(error.angle) > 0.8) {
         this.clearCorrection();
+      } else if (bump && racer.bumpClock !== priorRacer.bumpClock) {
+        const size = Math.hypot(error.at, error.lat);
+        if (size > 1.2) { error.at *= 1.2 / size; error.lat *= 1.2 / size; }
+        error.angle = clamp(error.angle, -0.3, 0.3);
       }
     }
     this.anchor = latest;
-    const remaining = Math.exp(-dt * 1000 / CORRECTION_TIME_MS);
+    const remaining = Math.exp(-dt * 1000 / (bump ? BUMP_CORRECTION_MS : CORRECTION_TIME_MS));
     error.at *= remaining;
     error.lat *= remaining;
     error.angle *= remaining;
@@ -219,25 +257,21 @@ export class OnlineMotion {
   }
 
   replay(frame, seat, target, result) {
-    const { data, at } = frame;
+    const { data, simAt: at, confirmedControlAt } = frame;
     Object.assign(result, data.racers[seat]);
     const end = Math.min(target, at + LOCAL_PREDICTION_MS);
     let cursor = at;
     let input = result.input;
     for (const entry of this.controls) {
+      if (entry.at <= confirmedControlAt) continue;
       if (entry.at >= end) break;
-      while (cursor < entry.at && result.finish === null) {
-        const step = Math.min(MAX_STEP_MS, entry.at - cursor);
-        cursor += step;
-        projectDriver(result, input, step, data.elapsed + cursor - at, data);
+      if (cursor < entry.at && result.finish === null) {
+        projectDriver(result, input, entry.at - cursor, data.elapsed + entry.at - at, data);
+        cursor = entry.at;
       }
       input = entry.input;
     }
-    while (cursor < end && result.finish === null) {
-      const step = Math.min(MAX_STEP_MS, end - cursor);
-      cursor += step;
-      projectDriver(result, input, step, data.elapsed + cursor - at, data);
-    }
+    if (cursor < end && result.finish === null) projectDriver(result, input, end - cursor, data.elapsed + end - at, data);
     return result;
   }
 }
