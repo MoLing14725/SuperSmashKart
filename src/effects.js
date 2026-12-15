@@ -5,6 +5,7 @@ import { bus } from './events.js';
 import { TireMarks } from './tire-marks.js';
 import { BoostTrails } from './boost-trails.js';
 import { UnityVfx } from './unity-vfx.js';
+import { RACE } from './config.js';
 
 const ADD_COUNT = 3000;     // additive glow / spark particles
 const SMOKE_COUNT = 1200;   // alpha-blended smoke / dust particles
@@ -506,6 +507,44 @@ const STREAK_FRAG = /* glsl */`
 `;
 
 // ---------------------------------------------------------------------------------------------
+// A single instanced decal batch for the chassis and all four tire footprints.
+// Use the road normal, not the kart's suspension, so the decal stays on the slope.
+function createContactShadows() {
+  const plane = new THREE.PlaneGeometry(2.7, 3.5).rotateX(-Math.PI / 2);
+  const opacity = new THREE.InstancedBufferAttribute(new Float32Array(RACE.racers), 1);
+  plane.setAttribute('contact', opacity.setUsage(THREE.DynamicDrawUsage));
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    vertexShader: /* glsl */`
+      attribute float contact;
+      varying float strength;
+      varying vec2 local;
+      void main() {
+        local = position.xz;
+        strength = contact;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */`
+      varying float strength;
+      varying vec2 local;
+      void main() {
+        vec2 d = abs(local);
+        vec2 body = max(d - vec2(0.36, 0.62), 0.0) / vec2(0.93, 1.04);
+        vec2 wheel = (d - vec2(0.65, 0.72)) / vec2(0.36, 0.49);
+        float ao = 0.67 * (1.0 - smoothstep(0.0, 1.0, dot(body, body)));
+        ao += 0.37 * (1.0 - smoothstep(0.0, 1.0, dot(wheel, wheel)));
+        gl_FragColor = vec4(0.009, 0.006, 0.027, strength * min(ao, 0.93));
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.InstancedMesh(plane, material, RACE.racers);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.name = 'kart-contact';
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  return mesh;
+}
+
 // Effects
 // ---------------------------------------------------------------------------------------------
 export class Effects {
@@ -518,6 +557,8 @@ export class Effects {
     this.group.name = 'Effects';
     scene?.add(this.group);
     this.tireMarks = new TireMarks(this.group);
+    this.contacts = createContactShadows();
+    this.group.add(this.contacts);
     this.boostTrails = new BoostTrails(this.group);
     this.unityVfx = new UnityVfx(this.group, camera);
 
@@ -776,7 +817,10 @@ export class Effects {
     dt = Math.min(dt, 0.1);
     this.time += dt;
     try {
+      this.contacts.count = 0;
       if (karts) for (const k of karts) if (k) this._emitKart(k, dt);
+      this.contacts.instanceMatrix.needsUpdate = true;
+      this.contacts.geometry.attributes.contact.needsUpdate = true;
     } catch (err) { console.error('[effects] emit', err); }
     try {
       this.tireMarks.update(dt, karts);
@@ -837,7 +881,7 @@ export class Effects {
 
     const normal = kart.groundNormal ?? _up;
     const density = distance > 26 ** 2 ? 0.35 : kart.isPlayer ? 1 : 0.65;
-    const smokeDensity = density * (launchRev > 0 ? 1.4 + 2.2 * launchRev : Math.min(7, 1.1 + 0.145 * Math.abs(finite(kart.speed))));
+    const smokeDensity = density * (launchRev > 0 ? 1.4 + 2.2 * launchRev : Math.min(6, 1.1 + 0.125 * Math.abs(finite(kart.speed))));
     const opacity = this.reduceMotion?.matches ? 0.62 : 1;
     const hue = TURBO_HUES[state.boostLevel];
     _tireBack.copy(normal).multiplyScalar(fwd.dot(normal)).sub(fwd).normalize();
@@ -853,7 +897,7 @@ export class Effects {
         this._contact(kart, i === 0, _v);
         _v.addScaledVector(_tireBack, 0.13 * scale);
         fx.emit(smoke, dt, { position: _v, axis: _tireAxis, scale: (launchRev > 0 ? 0.94 : 0.82) * scale,
-          density: smokeDensity, opacity,
+          density: smokeDensity, opacity: opacity * (launchRev > 0 ? 0.92 : 0.68),
           motion: smokeMotion, ground: _particleGround, normal });
       } else {
         fx.emit(smoke, dt, { active: false });
@@ -861,7 +905,7 @@ export class Effects {
       if (boost > 0 || trigger || burst.emitting || burst.layers.some(layer => layer.count > 0)) {
         this._exhaust(kart, i === 0, _v, _jet);
         fx.emit(burst, dt, { position: _v, axis: _jet, scale: 0.62 * scale, trigger, hue, opacity });
-        fx.emit(flame, dt, { position: _v, axis: _jet, scale: 0.61 * scale, active: boost > 0,
+        fx.emit(flame, dt, { position: _v, axis: _jet, scale: 0.51 * scale, active: boost > 0,
           hue, density, opacity, motion: kart.velocity, ground: _particleGround, normal });
       } else {
         fx.emit(flame, dt, { active: false });
@@ -869,8 +913,29 @@ export class Effects {
     }
   }
 
+  _contactShadow(k) {
+    const ground = k.groundHeight;
+    if (!Number.isFinite(ground) || !this.camera || k.respawnTimer > 0 || k.object3D?.visible === false) return;
+    const dist = this.camera.position.distanceToSquared(k.position);
+    const lift = Math.max(0, k.position.y - ground + finite(k.bodyGroup?.position?.y));
+    if (dist > 95 ** 2 || lift > 3 || this.contacts.count >= RACE.racers) return;
+    const normal = k.groundNormal ?? _up;
+    const yaw = finite(k.heading) + finite(k.bodyGroup?.rotation?.y);
+    _v.set(Math.sin(yaw), 0, Math.cos(yaw));
+    _v2.crossVectors(normal, _v).normalize();
+    _v.crossVectors(_v2, normal);
+    const scale = (k.model?.root?.scale.x ?? 1) * (1 + lift * 0.12);
+    _m.makeBasis(_v2, normal, _v).scale(_s.set(scale, 1, scale));
+    _m.setPosition(k.position.x, ground + (k.surface === 'boost' ? 0.052 : 0.032), k.position.z);
+    const i = this.contacts.count++;
+    this.contacts.setMatrixAt(i, _m);
+    const fade = 1 - THREE.MathUtils.smoothstep(dist, 60 ** 2, 95 ** 2);
+    this.contacts.geometry.attributes.contact.setX(i, fade * (1 - lift / 3) / (1 + lift * 1.8));
+  }
+
   _emitKart(k, dt) {
     if (!k.position) return;
+    this._contactShadow(k);
     const st = this._state(k);
     if (st.pendingTurbo && !this.unityVfx.available) {
       this._burstMiniTurbo(k.position, { kart: k, level: st.pendingTurbo });
@@ -899,13 +964,13 @@ export class Effects {
           st.spark -= 1;
           const side = Math.random() < (dir < 0 ? 0.63 : 0.37) ? -1 : 1;
           this._driftSparkContact(k, side, scale, _v);
-          const out = side * rand(2.7, 5.6);
-          const back = rand(2.2, 6.0);
+          const out = side * rand(2.4, 5.2);
+          const back = rand(3.6, 7.8);
           const sx = vx * 0.7 - fwd.x * back + _right.x * out;
           const sz = vz * 0.7 - fwd.z * back + _right.z * out;
-          const sy = rand(1.4, 4.4);
+          const sy = rand(1.2, 3.6);
           if (Math.random() < 0.52) {
-            this._streak(_v, sx, sy, sz, rand(0.10, 0.16), rand(0.53, 0.79) * scale, hot, col, 0.95, 15, 1.8);
+            this._streak(_v, sx, sy, sz, rand(0.09, 0.15), rand(0.62, 0.94) * scale, hot, col, 0.98, 15, 1.8);
           } else {
             add.spawn(_v.x, _v.y, _v.z, sx, sy, sz, rand(0.11, 0.18), rand(0.28, 0.47) * scale, 0.09 * scale,
               hot, col, 0.94, 15, 1.8, 1);
@@ -1366,8 +1431,8 @@ export class Effects {
     s.ang = Math.random() * Math.PI * 2;
     s.k = rand(0.71, 1.15);
     s.d = initial ? rand(12, 39) : rand(33, 46);
-    s.len = rand(5, 12);
-    s.w = rand(0.035, 0.105);
+    s.len = rand(6, 14);
+    s.w = rand(0.023, 0.076);
     s.spd = rand(36, 63);
     s.bright = rand(0.36, 0.9);
   }
@@ -1428,6 +1493,7 @@ export class Effects {
 
   // ------------------------------------------------------------------ lifecycle
   clear() {
+    this.contacts.count = 0;
     this.tireMarks.clear();
     this.boostTrails.clear();
     this.unityVfx.clear();
@@ -1448,6 +1514,9 @@ export class Effects {
     this.unsubs.length = 0;
     this.scene?.remove(this.group);
     this.tireMarks.dispose();
+    this.contacts.geometry.dispose();
+    this.contacts.material.dispose();
+    this.contacts.dispose();
     this.boostTrails.dispose();
     this.unityVfx.dispose();
     this.add.dispose(); this.smoke.dispose(); this.chunks.dispose();

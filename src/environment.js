@@ -3,12 +3,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { waterCellPattern } from './water-cell-pattern.js';
+import { addPalmBayScenery } from './palm-bay.js';
 
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
-const DAY_SKY = { top: 0x4292c9, horizon: 0xb1d6e5, bottom: 0x9ccbdc, sun: 0xffefd0 };
-const DAY_HEMI = { sky: 0xdeebf2, ground: 0xbfb6a6, intensity: 1.34 };
-const DAY_SUN = { color: 0xfff4db, intensity: 2.32 };
+const DAY_SKY = { top: 0x629afa, horizon: 0xffe3df, bottom: 0xbaddf3, sun: 0xfff3de };
+const DAY_HEMI = { sky: 0xf0f5ff, ground: 0xd7c9e9, intensity: 1.92 };
+const DAY_SUN = { color: 0xfff0dd, intensity: 1.98 };
 
 function hash(ix, iz) {
   let h = Math.imul(ix | 0, 374761393) ^ Math.imul(iz | 0, 668265263);
@@ -121,7 +122,7 @@ export function createEnvironment(scene, renderer, root, L) {
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
-        float skyGradient = 1.0 - exp(-max(d.y, 0.0) * 6.0);
+        float skyGradient = 1.0 - exp(-max(d.y, 0.0) * 6.8);
         vec3 col = mix(uHorizon, uTop, skyGradient);
         col = mix(col, uBottom, smoothstep(0.0, 0.22, -d.y));
         float sd = max(dot(d, uSunDir), 0.0);
@@ -158,14 +159,14 @@ export function createEnvironment(scene, renderer, root, L) {
     }
   } catch (e) { envRT = null; }
   scene.background = COL.horizon.clone();
-  scene.fog = new THREE.Fog(COL.horizon.clone(), 200, 1240);
+  scene.fog = new THREE.Fog(0xc7ddfa, 66, 670);
 
   // ------------------------------------------------------------------ lights
   const hemi = new THREE.HemisphereLight(DAY_HEMI.sky, DAY_HEMI.ground, DAY_HEMI.intensity);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(DAY_SUN.color, DAY_SUN.intensity);
   sun.castShadow = true;
-  sun.shadow.intensity = 0.84;
+  sun.shadow.intensity = 0.68;
   sun.shadow.mapSize.set(2048, 2048);
   const SH = 75;
   Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH, near: 1, far: 600 });
@@ -233,8 +234,8 @@ export function createEnvironment(scene, renderer, root, L) {
   tGeo.computeVertexNormals();
   {
     const c = new THREE.Color();
-    const sandWet = new THREE.Color(0xb9aa7e), sand = new THREE.Color(0xe8d5a5);
-    const g1 = new THREE.Color(0x72954f), g2 = new THREE.Color(0xa1b869), g3 = new THREE.Color(0x537d54);
+    const sandWet = new THREE.Color(0xe5bb90), sand = new THREE.Color(0xffdfa8);
+    const g1 = new THREE.Color(0x67b876), g2 = new THREE.Color(0xb1da76), g3 = new THREE.Color(0x55a684);
     const rock = new THREE.Color(0x9c9588), under = new THREE.Color(0x8fae8f);
     const nrm = tGeo.attributes.normal;
     for (let k = 0; k < tPos.count; k++) {
@@ -322,8 +323,8 @@ export function createEnvironment(scene, renderer, root, L) {
       uTime: { value: 0 },
       uStylized: { value: false },
       uSunDir: { value: SUN_DIR.clone() },
-      uDeep: { value: new THREE.Color(0x2677a7) },
-      uShallow: { value: new THREE.Color(0x62c7ba) },
+      uDeep: { value: new THREE.Color(0x158cca) },
+      uShallow: { value: new THREE.Color(0x54dfce) },
       uSky: { value: new THREE.Color(0x8bc4e4) },
       uFoam: { value: new THREE.Color(0xffffff) },
       uDepth: { value: null },
@@ -420,7 +421,7 @@ export function createEnvironment(scene, renderer, root, L) {
     COL.bottom.setHex(enabled ? 0xe5a096 : DAY_SKY.bottom);
     COL.sun.setHex(enabled ? 0xffbb70 : DAY_SKY.sun);
     SUN_DIR.set(...(enabled ? [-0.57, 0.25, -0.71] : [0.48, 0.82, -0.31])).normalize();
-    scene.fog.color.copy(COL.horizon);
+    scene.fog.color.setHex(enabled ? 0xffc8ac : 0xc7ddfa);
     scene.background.copy(COL.horizon);
     sun.color.setHex(enabled ? 0xffbd78 : DAY_SUN.color);
     sun.intensity = enabled ? 2.85 : DAY_SUN.intensity;
@@ -436,8 +437,8 @@ export function createEnvironment(scene, renderer, root, L) {
   {
     const rnd = mulberry(99);
     const geos = [];
-    const haze = COL.horizon.clone();
-    const foothill = new THREE.Color(0x438b68), ridge = new THREE.Color(0x8bb9ab);
+    const haze = scene.fog.color.clone();
+    const foothill = new THREE.Color(0x689bba), ridge = new THREE.Color(0x95c6ce);
     const count = 22;
     for (let m = 0; m < count; m++) {
       const ang = (m / count) * Math.PI * 2 + rnd() * 0.2;
@@ -454,7 +455,8 @@ export function createEnvironment(scene, renderer, root, L) {
         const width = rad * (1 + variation * 0.42 - y * 0.31);
         pos.setXYZ(k, x * width + y * y * rad * 0.25, y * hgt * (0.92 + variation * 0.35), z * width);
         c.copy(foothill).lerp(ridge, smoothstep(0.27, 0.96, y + variation * 0.58));
-        c.lerp(haze, 0.28 + 0.27 * (dist - 1080) / 380);
+        c.multiplyScalar(1 + 0.36 * variation + 0.12 * x);
+        c.lerp(haze, 0.39 + 0.35 * (dist - 1080) / 380);
         c.toArray(colors, k * 3);
       }
       g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -466,9 +468,7 @@ export function createEnvironment(scene, renderer, root, L) {
     }
     const mg = keep(mergeGeometries(geos));
     geos.forEach((g) => g.dispose());
-    const ridgeMat = keep(new THREE.MeshLambertMaterial({
-      vertexColors: true, emissive: haze, emissiveIntensity: 0.18, fog: false,
-    }));
+    const ridgeMat = keep(new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
     const mm = new THREE.Mesh(mg, ridgeMat);
     mm.name = 'mountains';
     root.add(mm);
@@ -484,19 +484,19 @@ export function createEnvironment(scene, renderer, root, L) {
     for (let k = 0; k < 7; k++) {
       const s = 7 + rnd() * 7;
       const g = new THREE.IcosahedronGeometry(s, 2);
-      g.scale(1.12, 0.68, 1);
+      g.scale(1.48, 0.53, 1.2);
       g.translate((k - 3) * 7 + rnd() * 4, (3 - Math.abs(k - 3)) * 2.5 + rnd() * 3, rnd() * 10 - 5);
       parts.push(stripUV(g));
     }
     const cg = keep(mergeGeometries(parts));
     parts.forEach((g) => g.dispose());
-    const cm = keep(new THREE.MeshLambertMaterial({ color: 0xf2f9ff, emissive: 0xaec9e9, emissiveIntensity: 0.66, fog: false }));
-    const COUNT = 34;
+    const cm = keep(new THREE.MeshLambertMaterial({ color: 0xc6d8ff, emissive: 0xfff2fa, emissiveIntensity: 0.54, fog: false }));
+    const COUNT = 27;
     const im = new THREE.InstancedMesh(cg, cm, COUNT);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
     for (let k = 0; k < COUNT; k++) {
       const a = rnd() * Math.PI * 2, r = 250 + rnd() * 800;
-      p.set(Math.cos(a) * r, 190 + rnd() * 160, Math.sin(a) * r);
+      p.set(Math.cos(a) * r, 130 + rnd() * 135, Math.sin(a) * r);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * Math.PI);
       const sc = 1.2 + rnd() * 2.2;
       s.set(sc, sc * (0.8 + rnd() * 0.4), sc);
@@ -545,7 +545,7 @@ export function createEnvironment(scene, renderer, root, L) {
     ];
     const standGeos = [];
     const crowd = [];
-    const seatCols = [0x9e564c, 0xded9cb, 0x527287, 0xb99d6a];
+    const seatCols = [0xe76b6c, 0xffeddc, 0x439bb5, 0xffb654];
     const SEG_LEN = 10;
     for (const def of defs) {
       const i0 = ((nSteps(def.from) % L.N) + L.N) % L.N, i1 = ((nSteps(def.to) % L.N) + L.N) % L.N;
@@ -586,7 +586,7 @@ export function createEnvironment(scene, renderer, root, L) {
         const roofY = 1 + def.tiers * 0.85 + 4.2;
         standGeos.push(place(paint(stripUV(new THREE.BoxGeometry(SEG_LEN + 0.05, roofY + 3, 0.6)), 0xcfcac0), 0, (roofY - 3) / 2, backZ));
         // roof (sloped canopy) + pillars
-        const roof = paint(stripUV(new THREE.BoxGeometry(SEG_LEN + 0.1, 0.4, def.tiers * 1.6 + 3)), (k / segSamples | 0) % 2 ? 0xb65d51 : 0xeae4d8);
+        const roof = paint(stripUV(new THREE.BoxGeometry(SEG_LEN + 0.1, 0.4, def.tiers * 1.6 + 3)), (k / segSamples | 0) % 2 ? 0xec5364 : 0xfff6e3);
         roof.rotateX(-0.08);
         standGeos.push(place(roof, 0, roofY, backZ - (def.tiers * 1.6 + 3) / 2 + 0.3));
         standGeos.push(place(paint(stripUV(new THREE.CylinderGeometry(0.18, 0.18, roofY - 1, 6)), 0x9aa0a8), -SEG_LEN / 2 + 0.3, (roofY - 1) / 2 + 1, 0.5));
@@ -611,7 +611,7 @@ export function createEnvironment(scene, renderer, root, L) {
     const headMat = keep(withTime(new THREE.MeshLambertMaterial(), bounce));
     const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, crowd.length);
     const heads = new THREE.InstancedMesh(headGeo, headMat, crowd.length);
-    const shirt = [0xbb5b50, 0x648862, 0x4d7f9d, 0xd0aa5f, 0x977aa6, 0xcb8a66, 0x599493, 0xc1899a, 0xe9e3d8];
+    const shirt = [0xf6535a, 0x64c890, 0x489dec, 0xffc74a, 0xab7ee6, 0xff8c60, 0x44cacf, 0xfe82ae, 0xfff4ec];
     const skin = [0xffd2a6, 0xf1c08b, 0xc68a5a, 0x8d5a3b, 0xffe0bd];
     const m4 = new THREE.Matrix4(), c = new THREE.Color();
     crowd.forEach((cr, k) => {
@@ -658,7 +658,7 @@ export function createEnvironment(scene, renderer, root, L) {
       #endif`));
     const poles = new THREE.InstancedMesh(poleGeo, poleMat, flagSpots.length);
     const flags = new THREE.InstancedMesh(flagGeo, flagMat, flagSpots.length);
-    const fcols = [0xe8322f, 0xffd21f, 0x1e6fe8, 0x43a047, 0xff7043, 0xf06292, 0xffffff];
+    const fcols = [0xf84460, 0xffc640, 0x279cfb, 0x15c8b2, 0xff823c, 0xfe6091, 0xfffaf2];
     const m4 = new THREE.Matrix4(), c = new THREE.Color();
     flagSpots.forEach((f, k) => {
       const sc = f.short ? 0.6 : 1;
@@ -724,17 +724,18 @@ export function createEnvironment(scene, renderer, root, L) {
         if (pines.length < 420) pines.push({ x, y: y - 0.3, z, r: rnd() * 6.28, s: 1.1 + rnd() * 0.9 });
       } else if (round.length < 700) round.push({ x, y: y - 0.3, z, r: rnd() * 6.28, s: 1.0 + rnd() * 0.7, hue: rnd() });
     }
-    // palms lining the main straight & lagoon
-    for (let i = 0; i < L.N; i += Math.round(22 / L.ds)) {
+    // Leave the grandstand sightlines open. The beach walk starts after the last stand.
+    for (let i = 0; i < L.N; i += Math.round(17 / L.ds)) {
       const nearLake = Math.hypot(L.px[i] - L.lake.x, L.pz[i] - L.lake.z) < L.lake.r + 90;
-      if (!nearLake) continue;
+      const promenade = i * L.ds > 78 && i / L.N < 0.32;
+      if (!nearLake && !promenade) continue;
       for (const side of [1, -1]) {
-        const lat = side * ((side > 0 ? L.wallR[i] : L.wallL[i]) + 7 + rnd() * 5);
+        const lat = side * ((side > 0 ? L.wallR[i] : L.wallL[i]) + 8 + rnd() * 5);
         const x = L.px[i] + L.rx[i] * lat, z = L.pz[i] + L.rz[i] * lat;
         if (!spot(x, z, 5).ok) continue;
         const y = heightAt(x, z);
         if (y < WATER + 0.3) continue;
-        palms.push({ x, y: y - 0.3, z, r: rnd() * 6.28, s: 0.9 + rnd() * 0.3, tilt: (rnd() - 0.5) * 0.3, tilt2: (rnd() - 0.5) * 0.3 });
+        palms.push({ x, y: y - 0.3, z, r: rnd() * 6.28, s: 1.16 + rnd() * 0.48, tilt: (rnd() - 0.5) * 0.3, tilt2: (rnd() - 0.5) * 0.3 });
       }
     }
     guard = 0;
@@ -763,22 +764,49 @@ export function createEnvironment(scene, renderer, root, L) {
       }
     }
 
+    // The terrain tiles share their colour buffer. Bake soft canopy shade into it once.
+    const shade = new Float32Array(res * res);
+    const gridScale = T_SEG / T_SIZE;
+    for (const tree of [...round, ...pines, ...palms]) {
+      const u = (tree.x - cx) * gridScale + T_SEG / 2;
+      const v = (tree.z - cz) * gridScale + T_SEG / 2;
+      const radius = 6.6 * tree.s * gridScale;
+      for (let z = Math.ceil(v - radius); z <= v + radius; z++) {
+        for (let x = Math.ceil(u - radius); x <= u + radius; x++) {
+          const j = z * res + x;
+          const w = 1 - smoothstep(0, radius * radius, (x - u) ** 2 + (z - v) ** 2);
+          shade[j] = Math.max(shade[j], w);
+        }
+      }
+    }
+    for (let j = 0; j < shade.length; j++) {
+      tCol[j * 3] *= 1 - 0.36 * shade[j];
+      tCol[j * 3 + 1] *= 1 - 0.27 * shade[j];
+      tCol[j * 3 + 2] *= 1 - 0.12 * shade[j];
+    }
     const flat = (opts) => keep(new THREE.MeshLambertMaterial({ flatShading: true, ...opts }));
     // round tree
     const trunkGeo = keep(stripUV(new THREE.CylinderGeometry(0.32, 0.5, 3.4, 6).translate(0, 1.7, 0)));
-    const canopyParts = [
-      stripUV(new THREE.IcosahedronGeometry(2.6, 1).translate(0, 4.6, 0)),
-      stripUV(new THREE.IcosahedronGeometry(1.9, 1).translate(1.3, 4.0, 0.6)),
-      stripUV(new THREE.IcosahedronGeometry(1.7, 1).translate(-1.1, 4.2, -0.8)),
-      stripUV(new THREE.IcosahedronGeometry(1.5, 1).translate(0.2, 6.1, 0.2)),
-    ];
-    const canopyGeo = keep(mergeGeometries(canopyParts)); canopyParts.forEach((g) => g.dispose());
-    const trunkMat = flat({ color: 0x8a5a36 });
-    const roundedLeafMat = keep(new THREE.MeshLambertMaterial());
-    const greens = [0x739653, 0x8ba55b, 0x5b8755, 0x9eb362, 0x769c59, 0xa7b76a];
+    // One continuous, scalloped crown instead of four overlapping spheres.
+    const canopyGeo = keep(stripUV(new THREE.SphereGeometry(1, 14, 7)));
+    const crown = canopyGeo.attributes.position;
+    const leafTint = new Float32Array(crown.count * 3);
+    const bottom = new THREE.Color(0x83b9d6), top = new THREE.Color(0xfff8cf);
     const c = new THREE.Color();
+    for (let j = 0; j < crown.count; j++) {
+      const x = crown.getX(j), y = crown.getY(j), z = crown.getZ(j);
+      const lobe = Math.cos(4 * Math.atan2(z, x) + y) * (1 - y * y);
+      const radius = (3.04 - y * 0.58) * (1 + lobe * 0.088);
+      crown.setXYZ(j, x * radius + y * 0.24, 4.86 + y * 2.78 + lobe * 0.34, z * radius);
+      c.copy(bottom).lerp(top, smoothstep(-0.9, 0.85, y + 0.15 * lobe)).toArray(leafTint, j * 3);
+    }
+    canopyGeo.setAttribute('color', new THREE.BufferAttribute(leafTint, 3));
+    const trunkMat = keep(new THREE.MeshLambertMaterial({ color: 0xac7051 }));
+    const roundedLeafMat = keep(new THREE.MeshLambertMaterial());
+    const greens = [0x63c38d, 0x87d57a, 0x42b9a1, 0xb7da71, 0x6bd488, 0xaddf7e];
     instanced(trunkGeo, trunkMat, round);
-    instanced(canopyGeo, roundedLeafMat, round, { tiled: true, colors: (it) => c.setHex(greens[(it.hue * greens.length) | 0]) });
+    const shadedLeaves = keep(new THREE.MeshLambertMaterial({ vertexColors: true }));
+    instanced(canopyGeo, shadedLeaves, round, { tiled: true, colors: (it) => c.setHex(greens[(it.hue * greens.length) | 0]) });
     // pines
     const pineTrunk = keep(stripUV(new THREE.CylinderGeometry(0.25, 0.4, 2.2, 5).translate(0, 1.1, 0)));
     const pineParts = [
@@ -787,32 +815,36 @@ export function createEnvironment(scene, renderer, root, L) {
       stripUV(new THREE.ConeGeometry(1.5, 2.8, 12).translate(0, 6.9, 0)),
     ];
     const pineGeo = keep(mergeGeometries(pineParts)); pineParts.forEach((g) => g.dispose());
-    const pineGreens = [0x3f754f, 0x52845a, 0x416d4d, 0x568b60];
+    const pineGreens = [0x319887, 0x5aaf80, 0x43a477, 0x52be9a];
     instanced(pineTrunk, trunkMat, pines);
     instanced(pineGeo, roundedLeafMat, pines, { tiled: true, colors: (it, k) => c.setHex(pineGreens[k % pineGreens.length]) });
     // palms: curved trunk + drooping fronds
-    const palmTrunkParts = [];
-    for (let k = 0; k < 6; k++) {
-      const g = stripUV(new THREE.CylinderGeometry(0.3 - k * 0.02, 0.36 - k * 0.02, 1.35, 6));
-      g.translate(k * k * 0.035, 0.65 + k * 1.25, 0);
-      palmTrunkParts.push(g);
-    }
-    const palmTrunkGeo = keep(mergeGeometries(palmTrunkParts)); palmTrunkParts.forEach((g) => g.dispose());
-    const topX = 25 * 0.035, topY = 0.65 + 5 * 1.25 + 0.6;
+    const topX = 1.25, topY = 7.6;
+    const palmTrunkGeo = keep(stripUV(new THREE.CylinderGeometry(0.24, 0.48, topY, 8, 5, true).translate(0, topY / 2, 0)));
+    const trunk = palmTrunkGeo.attributes.position;
+    for (let j = 0; j < trunk.count; j++) trunk.setX(j, trunk.getX(j) + topX * (trunk.getY(j) / topY) ** 2);
+    palmTrunkGeo.computeVertexNormals();
     const frondParts = [];
-    for (let k = 0; k < 8; k++) {
-      const f = stripUV(new THREE.BoxGeometry(3.8, 0.08, 0.9, 7, 1, 1));
+    for (let k = 0; k < 10; k++) {
+      const f = stripUV(new THREE.PlaneGeometry(1, 2, 7, 2));
       const p = f.attributes.position;
-      for (let v = 0; v < p.count; v++) { const xx = p.getX(v) + 1.9; p.setX(v, xx); p.setY(v, p.getY(v) - 0.09 * xx * xx); p.setZ(v, p.getZ(v) * (1 - xx / 4.5)); }
+      const upper = k % 2;
+      const shades = new Float32Array(p.count * 3);
+      for (let v = 0; v < p.count; v++) {
+        const t = p.getX(v) + 0.5, edge = p.getY(v);
+        const width = Math.sin(t * Math.PI) ** 0.68;
+        p.setXYZ(v, t * (5 - upper), (4.6 + 2.1 * upper) * t - 5.9 * t * t - Math.abs(edge) * width * 0.38, -edge * width * 0.91);
+        c.copy(bottom).lerp(top, 0.12 + 0.55 * t + 0.33 * upper).toArray(shades, v * 3);
+      }
+      f.setAttribute('color', new THREE.BufferAttribute(shades, 3));
       f.computeVertexNormals();
-      f.rotateY((k / 8) * Math.PI * 2 + (k % 2) * 0.2);
+      f.rotateY((k / 10) * Math.PI * 2);
       f.translate(topX, topY, 0);
-      frondParts.push(f.toNonIndexed()); f.dispose();
+      frondParts.push(f);
     }
-    frondParts.push(stripUV(new THREE.IcosahedronGeometry(0.45, 0).translate(topX, topY - 0.3, 0)));
     const frondGeo = keep(mergeGeometries(frondParts)); frondParts.forEach((g) => g.dispose());
-    instanced(palmTrunkGeo, flat({ color: 0xa8804f }), palms);
-    instanced(frondGeo, keep(new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })), palms, { tiled: true, colors: (it, k) => c.setHex([0x3fa34d, 0x52b35a, 0x359447][k % 3]) });
+    instanced(palmTrunkGeo, trunkMat, palms);
+    instanced(frondGeo, keep(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })), palms, { tiled: true, colors: (it, k) => c.setHex([0x5bdd97, 0x8de474, 0x3ecc9b][k % 3]) });
     // bushes
     const bushGeo = keep(stripUV(new THREE.IcosahedronGeometry(1.3, 1)));
     instanced(bushGeo, roundedLeafMat, bushes, { colors: (it, k) => c.setHex(greens[(k * 7) % greens.length]).multiplyScalar(0.85) });
@@ -827,18 +859,14 @@ export function createEnvironment(scene, renderer, root, L) {
     instanced(tuftGeo, flat({ color: 0xffffff }), tufts, { cast: false, colors: (it, k) => c.setHex([0x4f9e33, 0x66b83e, 0x3f8a2b][k % 3]) });
   }
 
+  addPalmBayScenery(root, keep, L, heightAt, spot);
+
   // ------------------------------------------------------------------ lighthouse + boats
   const boats = [];
   {
-    const dir = new THREE.Vector2(L.lake.x - cx, L.lake.z - cz).normalize();
-    // walk outward from the island centre until we find the coast
-    let lx = cx, lz = cz;
-    for (let r = ISLAND_R * 0.6; r < ISLAND_R * 1.1; r += 4) {
-      const x = cx + dir.x * r, z = cz + dir.y * r;
-      if (natural(x, z) < WATER + 1.5) break;
-      lx = x; lz = z;
-    }
-    const gy = natural(lx, lz);
+    // Overlook on the far shore of the lagoon, visible from the bridge approach.
+    const lx = L.lake.x + 8, lz = L.lake.z - L.lake.r - 16;
+    const gy = heightAt(lx, lz);
     const parts = [];
     parts.push(paint(stripUV(new THREE.CylinderGeometry(6, 8, 10, 9).translate(0, gy - 4, 0)), 0x8f8a80));
     for (let k = 0; k < 6; k++) {
@@ -849,7 +877,7 @@ export function createEnvironment(scene, renderer, root, L) {
     parts.push(paint(stripUV(new THREE.CylinderGeometry(1.4, 1.4, 2.4, 10).translate(0, topY + 1.6, 0)), 0xfff3b0));
     parts.push(paint(stripUV(new THREE.ConeGeometry(2, 1.8, 10).translate(0, topY + 3.7, 0)), 0xc81e1e));
     const g = keep(mergeGeometries(parts)); parts.forEach((p) => p.dispose());
-    g.translate(lx, 0, lz);
+    g.scale(1.65, 1.65, 1.65).translate(lx, -0.65 * gy, lz);
     const lh = new THREE.Mesh(g, keep(new THREE.MeshLambertMaterial({ vertexColors: true })));
     lh.castShadow = true; lh.name = 'lighthouse';
     root.add(lh);

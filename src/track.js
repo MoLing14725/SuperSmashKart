@@ -454,7 +454,7 @@ export function createTrack(scene, renderer, reversed = false) {
   curbGeos.forEach((g) => g.dispose());
 
   // Offroad bands (grass) + bridge deck edge (concrete)
-  const grassMat = mat(new THREE.MeshStandardMaterial({ map: TX.makeGrassTexture(), roughness: 1 }));
+  const grassMat = mat(new THREE.MeshStandardMaterial({ map: TX.makeGrassTexture(), roughness: 1, vertexColors: true }));
   grassMat.map.repeat.set(1, 1);
   const originalGrass = grassMat.map;
   const concreteMat = mat(new THREE.MeshStandardMaterial({ map: TX.makeConcreteTexture(), roughness: 0.9 }));
@@ -472,7 +472,18 @@ export function createTrack(scene, renderer, reversed = false) {
     deckGeos.push(extrude(a, b, (i) => [[-wallL[i] - 0.8, -2.4], [-wallL[i] - 0.8, -0.02]], { acrossScale: 4, alongScale: 4 }));
     deckGeos.push(extrude(a, b, (i) => [[wallR[i] + 0.8, -2.4], [-wallL[i] - 0.8, -2.4]], { acrossScale: 4, alongScale: 4 }));
   }
-  if (bandGeos.length) addMesh(mergeGeometries(bandGeos), grassMat, { name: 'offroad' });
+  if (bandGeos.length) {
+    const verge = mergeGeometries(bandGeos);
+    const uv = verge.attributes.uv;
+    const shade = new Float32Array(uv.count * 3);
+    const color = new THREE.Color();
+    for (let i = 0; i < uv.count; i++) {
+      const atWall = Math.abs(uv.getX(i)) * 6 > HALF_W;
+      color.setHex(atWall ? 0xc5e6ff : 0xffffff).toArray(shade, i * 3);
+    }
+    verge.setAttribute('color', new THREE.BufferAttribute(shade, 3));
+    addMesh(verge, grassMat, { name: 'offroad' });
+  }
   if (deckGeos.length) addMesh(mergeGeometries(deckGeos), concreteMat, { name: 'deck', cast: true });
   bandGeos.forEach((g) => g.dispose()); deckGeos.forEach((g) => g.dispose());
 
@@ -525,13 +536,16 @@ export function createTrack(scene, renderer, reversed = false) {
       const bottom = kind === 'rail' ? -2.4 : -1.5;
       const h = kind === 'rail' ? 1.1 : WALL_H;
       for (const [a, b] of runs((i) => typ[i] === kind, 4)) {
+        // Rounded enamel cap with a small lip that catches the skylight.
+        wallTops.push(extrude(a, b, (i) => {
+          const x = side > 0 ? W[i] : -W[i] - WALL_T;
+          return [[x, h], [x + 0.11, h + 0.11], [x + WALL_T - 0.11, h + 0.11], [x + WALL_T, h]];
+        }));
         if (side > 0) {
           addBarrierFace(kind, a, b, (i) => [[W[i], bottom], [W[i], h]], [vMap(bottom), vMap(h)], -1);
-          wallTops.push(extrude(a, b, (i) => [[W[i], h], [W[i] + WALL_T, h]], { across: [0, 1], alongScale: TEX_LEN }));
           addBarrierFace(kind, a, b, (i) => [[W[i] + WALL_T, h], [W[i] + WALL_T, bottom]], [vMap(h), vMap(bottom)]);
         } else {
           addBarrierFace(kind, a, b, (i) => [[-W[i] - WALL_T, bottom], [-W[i] - WALL_T, h]], [vMap(bottom), vMap(h)], -1);
-          wallTops.push(extrude(a, b, (i) => [[-W[i] - WALL_T, h], [-W[i], h]], { across: [0, 1], alongScale: TEX_LEN }));
           addBarrierFace(kind, a, b, (i) => [[-W[i], h], [-W[i], bottom]], [vMap(h), vMap(bottom)]);
         }
       }
@@ -548,9 +562,11 @@ export function createTrack(scene, renderer, reversed = false) {
   // Tire stacks (instanced) — inner face sits exactly on the collision line.
   {
     const TR = 0.9;
-    const tireGeo = new THREE.CylinderGeometry(TR, TR, 0.42, 14, 1);
-    const tireMat = mat(new THREE.MeshStandardMaterial({ roughness: 0.8 }));
-    const places = [];
+    // One closed stack instead of three full tires with hidden end caps.
+    const tireGeo = new THREE.CylinderGeometry(TR, TR, 1.3, 14);
+    const { normal, uv } = tireGeo.attributes;
+    for (let j = 0; j < uv.count; j++) if (normal.getY(j) > 0.9) uv.setY(j, 0.95);
+    const places = [[], []];
     for (const side of [1, -1]) {
       const typ = side > 0 ? typeR : typeL;
       const W = side > 0 ? wallR : wallL;
@@ -561,28 +577,20 @@ export function createTrack(scene, renderer, reversed = false) {
           const lat = side * (W[i] + TR);
           const x = px[i] + rx[i] * lat, z = pz[i] + rz[i] * lat;
           acc += Math.hypot(x - lx, z - lz); lx = x; lz = z;
-          if (acc >= TR * 1.95) { acc = 0; places.push({ x, y: py[i], z, stack: stack++ }); }
+          if (acc >= TR * 1.95) { acc = 0; places[stack++ % 2].push({ x, y: py[i], z }); }
         }
       }
     }
-    const colors = [new THREE.Color(0xb65a4e), new THREE.Color(0xede9df), new THREE.Color(0x4a778e), new THREE.Color(0xede9df)];
-    const dark = new THREE.Color(0x2a2c31);
-    const im = new THREE.InstancedMesh(tireGeo, tireMat, places.length * 3);
     const m4 = new THREE.Matrix4();
-    let n = 0;
-    for (const p of places) {
-      for (let l = 0; l < 3; l++) {
-        m4.makeRotationY(p.stack * 0.7 + l);
-        m4.setPosition(p.x, p.y + 0.21 + l * 0.44, p.z);
-        im.setMatrixAt(n, m4);
-        im.setColorAt(n, l === 1 ? colors[(p.stack % 2) * 2] : (l === 0 ? dark : colors[1]));
-        n++;
-      }
+    for (const [i, stacks] of places.entries()) {
+      const map = TX.makeTireStackTexture(i ? '#179bb6' : '#f8445e');
+      const tireMat = mat(new THREE.MeshStandardMaterial({ map, roughness: 0.8 }));
+      const im = new THREE.InstancedMesh(tireGeo, tireMat, stacks.length);
+      stacks.forEach((p, n) => im.setMatrixAt(n, m4.makeTranslation(p.x, p.y + 0.65, p.z)));
+      im.castShadow = true; im.receiveShadow = true;
+      im.name = 'tires';
+      root.add(im);
     }
-    im.count = n;
-    im.castShadow = true; im.receiveShadow = true;
-    im.name = 'tires';
-    root.add(im);
     disposables.push(tireGeo);
   }
 

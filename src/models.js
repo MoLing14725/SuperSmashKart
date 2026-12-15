@@ -196,6 +196,24 @@ function numberDecalTex(num, color, accent) {
   }, 128, 128);
 }
 
+function tailPlate(num) {
+  return cachedTex(`tail-plate:${num}`, (g, w, h) => {
+    g.fillStyle = '#fff0bd'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#20213c';
+    roundRectPath(g, 5, 5, w - 10, h - 10, 12);
+    g.fill();
+    g.fillStyle = '#ffe388';
+    g.font = '900 91px "Lilita One", "Arial Black", sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(String(num).padStart(2, '0'), w / 2, h * 0.55);
+    for (const x of [14, w - 44]) {
+      for (let i = 0; i < 6; i++) {
+        if ((i % 2) === (Math.floor(i / 2) % 2)) g.fillRect(x + (i % 2) * 15, 41 + Math.floor(i / 2) * 15, 15, 15);
+      }
+    }
+  }, 224, 128);
+}
+
 function nameDecalTex(name, color, accent) {
   return cachedTex(`name:${name}:${color}:${accent}`, (g, w, h) => {
     g.clearRect(0, 0, w, h);
@@ -398,7 +416,7 @@ function tireGeometry(R, W) {
 function tireMat() {
   return cached('tire', () => {
     const t = tireTexture();
-    return new THREE.MeshStandardMaterial({ color: 0x3a3a3e, map: t, bumpMap: t, bumpScale: 3, roughness: 0.88, metalness: 0, envMap: envMap(), envMapIntensity: 0.4 });
+    return new THREE.MeshStandardMaterial({ color: 0x505165, map: t, bumpMap: t, bumpScale: 0.72, roughness: 0.71, metalness: 0, envMap: envMap(), envMapIntensity: 0.48 });
   });
 }
 
@@ -524,10 +542,13 @@ function buildChassis(ch) {
     }
   }
   // Rear fenders over the rear wheels (paint) + accent trim
+  const tailLight = stdMat(0xff3249, 0.25, 0.08, { emissive: 0xfa1826, emissiveIntensity: 0.66 }, 'rearLens');
   for (const sx of [-1, 1]) {
     const fr = K.rearR + 0.07;
     b.add(new THREE.CylinderGeometry(fr, fr, K.rearW + 0.08, 24, 1, true, 0.25, 2.35), 'paint', M([sx * K.rearX, K.rearR, K.rearZ], [0, 0, PI / 2]));
     b.add(new THREE.TorusGeometry(fr, 0.022, 6, 24, 2.35), 'accent', M([sx * (K.rearX + sx * (K.rearW / 2 + 0.04)), K.rearR, K.rearZ], [0, -PI / 2, 0.25, 'YXZ']));
+    b.add(new RoundedBoxGeometry(0.292, 0.104, 0.095, 1, 0.035), MAT.chassis, M([sx * K.rearX, 0.5, -1.055]));
+    b.add(new RoundedBoxGeometry(0.238, 0.057, 0.055, 1, 0.023), tailLight, M([sx * K.rearX, 0.504, -1.1]));
   }
   // Rear bumper
   b.add(new THREE.CapsuleGeometry(0.065, 0.62, 4, 12), MAT.chassis, M([0, 0.3, -1.13], [0, 0, PI / 2]));
@@ -877,6 +898,10 @@ export function createKartModel(character) {
 
   // decals
   const num = charIndex(ch);
+  const plate = new THREE.Mesh(cachedGeo('plate', () => new THREE.PlaneGeometry(0.244, 0.14)), decalMat(tailPlate(num)));
+  plate.position.set(0, 0.523, -1.11);
+  plate.rotation.y = PI;
+  body.add(plate);
   const numMat = decalMat(numberDecalTex(num, ch.color, ch.accent));
   const decalGeo = cachedGeo('decalCircle', () => new THREE.CircleGeometry(0.15, 28));
   const hoodDecal = new THREE.Mesh(decalGeo, numMat);
@@ -1130,18 +1155,25 @@ export function createKartModel(character) {
     ownMats.length = 0;
   }
 
-  root.traverse((o) => { if (o.isMesh) { o.castShadow = true; } });
-  // decals are thin; no need to cast
-  hoodDecal.castShadow = false; nameDecal.castShadow = false;
+  // Shadow texels are ~7 cm wide. Only submit the silhouette, not the eyes,
+  // wheel hardware, small trim, badges or decals in the shadow pass.
+  const tire = tireMat();
+  const chassis = MAT.chassis;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const mat = o.material;
+    o.castShadow = mat === tire || mat === paint || mat === chassis ||
+      (mat !== accent && !mat.transparent && !mat.alphaTest && o.geometry.boundingSphere?.radius >= 0.31);
+  });
 
   function setPaintReflection(reflection = null) {
     const map = reflection ?? envMap();
     if (paint.envMap === map) return;
     paint.envMap = accent.envMap = map;
-    paint.roughness = reflection ? 0.15 : 0.25;
-    paint.metalness = reflection ? 0.26 : 0.05;
-    paint.clearcoatRoughness = reflection ? 0.045 : 0.1;
-    paint.envMapIntensity = reflection ? 0.82 : 0.77;
+    paint.roughness = reflection ? 0.21 : 0.25;
+    paint.metalness = reflection ? 0.13 : 0.05;
+    paint.clearcoatRoughness = reflection ? 0.085 : 0.1;
+    paint.envMapIntensity = reflection ? 0.94 : 0.77;
     accent.roughness = reflection ? 0.22 : 0.32;
     accent.envMapIntensity = reflection ? 0.77 : 0.68;
     paint.needsUpdate = accent.needsUpdate = true;

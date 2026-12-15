@@ -91,9 +91,9 @@ export class ChaseCamera {
       this._desiredLook.set(-fx * 4, 0.9, -fz * 4);
       return;
     }
-    const dist = this.distance + speedFrac * 0.7 + boostAmt * 0.8;
+    const dist = this.distance + speedFrac * 0.32 + boostAmt * 0.55;
     const slopeLift = clamp(-this.slope * dist * 0.85, -1.6, 2.4);
-    this._desired.set(-fx * dist, this.height + slopeLift - boostAmt * 0.15, -fz * dist);
+    this._desired.set(-fx * dist, this.height + slopeLift - speedFrac * 0.12 - boostAmt * 0.15, -fz * dist);
     const la = this.lookAhead + speedFrac * 0.8;
     this._desiredLook.set(fx * la, this.lookHeight + this.slope * la * 0.6, fz * la);
   }

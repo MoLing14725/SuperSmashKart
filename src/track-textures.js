@@ -40,7 +40,7 @@ export function makeAsphaltTexture() {
   const W = 512, H = 512;
   const [c, ctx] = canvas(W, H);
   const rand = rng(11);
-  ctx.fillStyle = '#555c64';
+  ctx.fillStyle = '#5b5d70';
   ctx.fillRect(0, 0, W, H);
   // Low contrast patches and fine aggregate keep the painted lines easy to read.
   for (let i = 0; i < 42; i++) {
@@ -82,7 +82,7 @@ export function makeAsphaltTexture() {
     }
   }
   // dashed centre line (yellow)
-  ctx.fillStyle = '#ffd54a';
+  ctx.fillStyle = '#ffe699';
   for (let y = 0; y < H; y += 256) ctx.fillRect(W * 0.5 - 5, y + 40, 10, 150);
   // faint lane dashes (white)
   ctx.fillStyle = 'rgba(245,245,240,0.55)';
@@ -94,8 +94,8 @@ export function makeAsphaltTexture() {
 export function makeCurbTexture() {
   const [c, ctx] = canvas(64, 128);
   const rand = rng(42);
-  ctx.fillStyle = '#da4944'; ctx.fillRect(0, 0, 64, 64);
-  ctx.fillStyle = '#fff7e5'; ctx.fillRect(0, 64, 64, 64);
+  ctx.fillStyle = '#f04458'; ctx.fillRect(0, 0, 64, 64);
+  ctx.fillStyle = '#fff8f4'; ctx.fillRect(0, 64, 64, 64);
   // bevel shading
   const g = ctx.createLinearGradient(0, 0, 64, 0);
   g.addColorStop(0, 'rgba(0,0,0,0.25)');
@@ -156,10 +156,10 @@ export function makeBarrierTexture() {
   const W = 512, H = 64;
   const [c, ctx] = canvas(W, H * BARRIER_ROWS);
   const themes = [
-    { trim: '#ba5148', face: '#e8dcca', dark: '#69413d', name: 'PALM COVE' },
-    { trim: '#ba965b', face: '#e6d9b8', dark: '#695638', name: 'SUNRIDGE' },
-    { trim: '#4e8298', face: '#d9e8e8', dark: '#36566b', name: 'LAGOON' },
-    { trim: '#657f69', face: '#e0dfc6', dark: '#405b4d', name: 'PINE LOOP' },
+    { trim: '#f04460', face: '#fff3ec', dark: '#903b54', name: 'PALM COVE' },
+    { trim: '#ff9e3e', face: '#fff7da', dark: '#975240', name: 'SUNRIDGE' },
+    { trim: '#0cbcd0', face: '#edffff', dark: '#225583', name: 'LAGOON' },
+    { trim: '#1cac98', face: '#f4ffe6', dark: '#225d63', name: 'PINE LOOP' },
   ];
   themes.forEach((theme, row) => {
     const y = row * H;
@@ -198,7 +198,7 @@ export function makeRailTexture() {
   const W = 256, H = 64;
   const [c, ctx] = canvas(W, H);
   ctx.fillStyle = '#eaf0ec'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#4a7995';
+  ctx.fillStyle = '#268cce';
   for (let x = -H; x < W + H; x += 64) {
     ctx.beginPath();
     ctx.moveTo(x, H); ctx.lineTo(x + 32, H); ctx.lineTo(x + 32 + H, 0); ctx.lineTo(x + H, 0);
@@ -206,6 +206,26 @@ export function makeRailTexture() {
   }
   ctx.fillStyle = '#c9ced6'; ctx.fillRect(0, 0, W, 6); ctx.fillRect(0, H - 6, W, 6);
   return finish(c);
+}
+
+// The cylindrical crash barrier reads as three padded rings, including the
+// groove and highlight between layers. The end cap samples the very top row.
+export function makeTireStackTexture(trim) {
+  const [c, ctx] = canvas(8, 192);
+  ['#fff8eb', trim, '#383753'].forEach((color, i) => {
+    const y = i * 64;
+    ctx.fillStyle = color;
+    ctx.fillRect(0, y, 8, 64);
+    const rim = ctx.createLinearGradient(0, y, 0, y + 64);
+    rim.addColorStop(0, 'rgba(24,9,53,0.34)');
+    rim.addColorStop(0.14, 'rgba(255,255,245,0.2)');
+    rim.addColorStop(0.32, 'rgba(255,255,245,0)');
+    rim.addColorStop(0.75, 'rgba(24,9,53,0.05)');
+    rim.addColorStop(1, 'rgba(24,9,53,0.64)');
+    ctx.fillStyle = rim;
+    ctx.fillRect(0, y, 8, 64);
+  });
+  return finish(c, { repeat: false });
 }
 
 // Boost pad: chevrons pointing toward +v (race direction). Scrolled in update().
@@ -273,7 +293,7 @@ export function makeBannerTexture(title) {
   const W = 1024, H = 128;
   const [c, ctx] = canvas(W, H);
   const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#ca6754'); g.addColorStop(1, '#a6463c');
+  g.addColorStop(0, '#ff7562'); g.addColorStop(1, '#db2759');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   // checkered ends
   const S = 16;
