@@ -1,16 +1,18 @@
 import { bus } from './events.js';
 import { CHARACTERS, ITEM_TRAIL_DISTANCE, ITEM_TRAIL_HEIGHT, TRAILABLE_ITEMS } from './config.js';
-import { CIRCUITS, DEFAULT_CIRCUIT, ENGINE_CLASSES, MIN_PRIVATE_SEATS, ONLINE_SEATS, PLATFORM_MATCH_LAPS, onlineSettings, platformQueue, rulesLabel } from './online-settings.js';
-import { t } from './i18n.js';
+import { CIRCUITS, ENGINE_CLASSES, MIN_PRIVATE_SEATS, ONLINE_SEATS, onlineSettings, platformQueue, resolveCircuit, rulesLabel } from './online-settings.js';
+import { t, lapCount } from './i18n.js';
 import { OnlineMotion } from './online-motion.js';
 import { OnlineRoster } from './online-roster.js';
 import { displayRoomCode, platformRoomId, roomCodeFromInput } from './room-code.js';
-import { RACE_RULES, hopHeight } from './race-rules.js';
+import { ONLINE_ITEM_CYCLE, RACE_RULES, courseLaps, hopHeight } from './race-rules.js';
+import { trackItemPosition } from './track-position.js';
 
 const HOLD_INTERVAL = 100;
 const CONTROL_EDGE_MAX_AGE = 200;
 const HOP_DURATION = 2 * RACE_RULES.hopVelocity / RACE_RULES.hopGravity;
 const PING_INTERVAL = 1000;
+const courseLabel = map => `${t(CIRCUITS[map])} · ${lapCount(courseLaps(map))}`;
 const PING_TIMEOUT = 4000;
 const MATCH_ROOM_KEY = 'tkr-match-room';
 const LINEUP_FLASH_MS = 950;
@@ -19,7 +21,8 @@ const NEUTRAL = { f: 0, b: 0, s: 0, d: false, h: false, l: false };
 const mix = (a, b, t) => a + (b - a) * t;
 const wrap = t => ((t % 1) + 1) % 1;
 const timerAt = (value, age) => value > 0 ? Math.max(0, value - age) : 0;
-const itemKind = item => item === true || item === 'mushroom' ? 'mushroom' : TRAILABLE_ITEMS.includes(item) ? item : null;
+const itemKind = item => item === true ? 'mushroom' : ONLINE_ITEM_CYCLE.includes(item) ? item : null;
+const hitKind = item => !item || item === 'banana' || item === 'pulse' ? 'spin' : 'tumble';
 const canUseItem = (data, seat) => {
   const racer = data?.racers?.[seat];
   return data?.elapsed > 0 && racer?.finish === null && !racer.abandoned && !!racer.item &&
@@ -33,16 +36,6 @@ function serviceOrigin(bridge) {
     if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) return url.origin;
   } catch { /* The game can still be played solo. */ }
   return null;
-}
-
-function trackItemPosition(track, length, distance, lateral) {
-  const t = wrap(distance / length);
-  const point = track.getPointAt(t), tangent = track.getTangentAt(t);
-  const xz = Math.hypot(tangent.x, tangent.z) || 1;
-  point.x -= tangent.z * lateral / xz;
-  point.z += tangent.x * lateral / xz;
-  point.y = track.getSurfaceInfo(point, t).height;
-  return point;
 }
 
 export class OnlineRace {
@@ -75,6 +68,7 @@ export class OnlineRace {
 
   buildUI(root) {
     const overlay = document.createElement('div');
+    const mapOptions = Object.keys(CIRCUITS).map(id => `<option value="${id}">${courseLabel(id)}</option>`).join('');
     overlay.className = 'online-overlay';
     overlay.hidden = true;
     overlay.innerHTML = `<section class="online-panel" role="dialog" aria-modal="true" aria-labelledby="online-title">
@@ -82,7 +76,8 @@ export class OnlineRace {
         <h2 id="online-title">${t('online')}</h2>
         <p class="online-rules"></p>
       </header>
-      ${this.platform ? `<p class="online-platform-rules">${t('platformLobbyRules')}</p>` : ''}
+      ${this.platform ? `<p class="online-platform-rules">${t('platformLobbyRules')}</p>
+        <label class="online-host-track">${t('hostCircuit')}<select name="hostMap">${mapOptions}</select></label>` : ''}
       <div class="online-actions">
         <button class="btn primary" type="button" data-create>${t('create')}</button>
         <button class="btn" type="button" data-quick>${t('quick')}</button>
@@ -114,14 +109,9 @@ export class OnlineRace {
             return `<option value="${capacity}">${capacity}</option>`;
           }).join('')}
         </select></label>
-        <label><span>${t('roomCircuit')}</span><select name="map">
-          ${Object.entries(CIRCUITS).map(([id, label]) => `<option value="${id}">${t(label)}</option>`).join('')}
-        </select></label>
+        <label><span>${t('roomCircuit')}</span><select name="map">${mapOptions}</select></label>
         <label><span>${t('roomEngineClass')}</span><select name="difficulty">
           ${Object.entries(ENGINE_CLASSES).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}
-        </select></label>
-        <label><span>${t('roomLaps')}</span><select name="laps">
-          ${[1, 3, 5].map(laps => `<option value="${laps}">${laps}</option>`).join('')}
         </select></label>
         <p class="online-options-error" role="status" hidden></p>
       </fieldset>
@@ -144,6 +134,7 @@ export class OnlineRace {
     this.status = overlay.querySelector('.online-status');
     this.rules = overlay.querySelector('.online-rules');
     this.platformRules = overlay.querySelector('.online-platform-rules');
+    this.hostMap = overlay.querySelector('[name="hostMap"]');
     this.signInButton = overlay.querySelector('[data-sign-in]');
     this.form = overlay.querySelector('.online-form');
     this.actions = overlay.querySelector('.online-actions');
@@ -151,7 +142,6 @@ export class OnlineRace {
     this.capacity = this.roomOptions.querySelector('[name="capacity"]');
     this.roomMap = this.roomOptions.querySelector('[name="map"]');
     this.roomDifficulty = this.roomOptions.querySelector('[name="difficulty"]');
-    this.roomLaps = this.roomOptions.querySelector('[name="laps"]');
     this.roomOptionsError = this.roomOptions.querySelector('.online-options-error');
     this.roomOptions.addEventListener('change', () => void this.updateRoomOptions());
     this.roomCode = overlay.querySelector('.online-code');
@@ -162,7 +152,6 @@ export class OnlineRace {
     this.startButton.addEventListener('click', () => void this.startHostedRace());
     const create = overlay.querySelector('[data-create]');
     const quick = overlay.querySelector('[data-quick]');
-    this.quickButton = quick;
     const join = overlay.querySelector('[data-join]');
     this.buttons = [create, quick, join];
     this.signInButton?.addEventListener('click', () => void this.signIn());
@@ -248,9 +237,8 @@ export class OnlineRace {
       this.roomOptions.disabled = !!this.pending;
       if (!this.pending) {
         this.capacity.value = this.current.capacity;
-        this.roomMap.value = this.current.config.map ?? DEFAULT_CIRCUIT;
+        this.roomMap.value = resolveCircuit(this.current.config.map);
         this.roomDifficulty.value = this.current.config.difficulty;
-        this.roomLaps.value = this.current.config.laps;
         const humans = this.current.roster.filter(racer => !racer.bot).length;
         for (const option of this.capacity.options) option.disabled = Number(option.value) < humans;
       }
@@ -279,15 +267,16 @@ export class OnlineRace {
     for (const button of this.buttons) button.disabled = !!this.pending || !this.identity || !this.settings;
     if (this.platformRules) {
       this.platformRules.hidden = !!this.roomId || waitingForMatch;
-      this.quickButton.disabled ||= this.settings?.laps !== PLATFORM_MATCH_LAPS;
+      this.hostMap.parentElement.hidden = this.platformRules.hidden;
+      this.hostMap.disabled = !!this.pending;
     }
     if (this.signInButton) {
       this.signInButton.hidden = !this.isGuest || waitingForMatch;
       this.signInButton.disabled = !!this.pending;
     }
-    const mapName = t(CIRCUITS[this.current?.config?.map ?? DEFAULT_CIRCUIT]);
+    const map = this.current?.config?.map ?? this.hostedMap;
     this.rules.textContent = this.settings
-      ? `${CHARACTERS[this.settings.characterIndex].name} · ${rulesLabel(this.settings)}${waitingInRoom ? ` · ${mapName}` : ''}`
+      ? `${CHARACTERS[this.settings.characterIndex].name} · ${rulesLabel(this.settings)}${waitingInRoom && map ? ` · ${courseLabel(resolveCircuit(map))}` : ''}`
       : t('onlineTrack');
   }
 
@@ -306,7 +295,7 @@ export class OnlineRace {
   updateRoomOptions() {
     return this.updateHostedRoom('room-settings', {
       capacity: Number(this.capacity.value), map: this.roomMap.value,
-      difficulty: this.roomDifficulty.value, laps: Number(this.roomLaps.value),
+      difficulty: this.roomDifficulty.value,
     });
   }
 
@@ -397,14 +386,16 @@ export class OnlineRace {
 
   async enter(operation, code) {
     if (this.pending || !this.identity || !this.settings) return;
-    if (this.platform && operation === 'queue' && this.settings.laps !== PLATFORM_MATCH_LAPS) return;
     this.matchmaking = operation === 'queue';
     this.pending = true;
     this.renderLobby();
     this.say(t(operation === 'queue' ? 'finding' : operation === 'create' ? 'creatingRoom' : 'joiningRoom'));
     try {
       if (this.platform) {
-        const settings = this.settings;
+        // ShortGame reads the host's selection when the room is initialized.
+        // Queue and guest selections must never override the host's course.
+        this.hostedMap = operation === 'create' ? this.hostMap.value : null;
+        const settings = this.hostedMap ? { ...this.settings, map: this.hostedMap } : this.settings;
         await this.sdk.account.call('select-race', settings);
         const room = operation === 'queue' ? await this.platform.queue(platformQueue(settings))
           : operation === 'create' ? await this.platform.create() : await this.platform.join(platformRoomId(code));
@@ -457,6 +448,7 @@ export class OnlineRace {
       } catch { /* Storage is optional in the iframe. */ }
     }
     this.roomId = this.raceId = this.current = null;
+    this.hostedMap = null;
     this.lastAutoStart = -Infinity;
     this.roomOptionsError.hidden = true;
     this.matchmaking = false;
@@ -515,7 +507,7 @@ export class OnlineRace {
     const roster = data?.racers?.flatMap((racer, seat) => racer.name === null ? [] :
       [{ seat, name: racer.name, characterIndex: racer.characterIndex, bot: racer.bot }]) ?? [];
     const config = data && { difficulty: data.difficulty, driveMode: data.driveMode, laps: data.laps,
-      map: data.reversed ? 'palm-cove-reverse' : DEFAULT_CIRCUIT };
+      map: resolveCircuit(data.map) };
     this.receive({ ...snapshot, config, roster });
   }
 
@@ -682,13 +674,18 @@ export class OnlineRace {
   syncBananas(world, data) {
     const bananas = data.bananas;
     if (!this.buildItemVisual || (!bananas?.length && !world.onlineBananas)) return;
-    if (world.onlineBananaState === bananas) return;
+    if (world.onlineBananaState === bananas && !world.track.bridgeHeight) return;
     world.onlineBananaState = bananas;
     const current = world.onlineBananas ??= new Map();
     const visible = new Set();
     for (const banana of bananas ?? []) {
       visible.add(banana.id);
-      if (current.has(banana.id)) continue;
+      if (current.has(banana.id)) {
+        if (world.track.onBridge?.(banana.at/data.length)) {
+          current.get(banana.id).position.copy(trackItemPosition(world.track, data.length, banana.at, banana.lat));
+        }
+        continue;
+      }
       const model = this.buildItemVisual('banana');
       model.name = 'onlineBanana';
       model.position.copy(trackItemPosition(world.track, data.length, banana.at, banana.lat));
@@ -753,6 +750,15 @@ export class OnlineRace {
         bus.emit('item:roulette', { kart, slot: racer.pickupSlot });
       }
       if (!before) continue;
+      if (racer.coinPickups > before.coinPickups) {
+        const position = world.coins?.positions[racer.lastCoinId]
+          ?? world.coins?.landings?.get(racer.lastCoinId)?.position ?? kart.position;
+        bus.emit('coin:pickup', { kart, position, amount: racer.coinPickups - before.coinPickups });
+      }
+      if (racer.coinLosses > before.coinLosses) {
+        bus.emit('coin:loss', { kart, position: kart.position, amount: racer.coinLosses - before.coinLosses });
+      }
+      if (racer.shieldBlocks > before.shieldBlocks) bus.emit('shield:block', { kart, position: kart.position });
       if (racer.awardCount > (before.awardCount ?? 0)) {
         bus.emit('item:got', { kart, slot: racer.pickupSlot, item: racer.awardItem });
       }
@@ -764,9 +770,10 @@ export class OnlineRace {
       }
       if (racer.hitCount > (before.hitCount ?? 0)) {
         const item = racer.hitItem ?? 'banana';
-        bus.emit('kart:hit', { kart, kind: item === 'banana' ? 'spin' : 'tumble' });
+        bus.emit('kart:hit', { kart, kind: hitKind(item) });
         bus.emit('item:hit', { kart, item, by: world.karts[racer.hitBy] });
       }
+      if (racer.crossingHits > (before.crossingHits ?? 0)) kart.crossingImpact(racer.crossingSpeed);
       if (racer.wallCount > (before.wallCount ?? 0)) {
         const impact = racer.wallImpact;
         bus.emit('kart:wallBump', { kart, intensity: Math.min(1, impact / 25), impactSpeed: impact });
@@ -783,6 +790,8 @@ export class OnlineRace {
     const sample = data.done ? null : this.motion.sampleRemote(renderAt);
     const displayState = sample?.state ?? data;
     const localAge = countdown ? 0 : ((sample?.localClock ?? data.clock) - data.clock) / 1000;
+    world.track.elapsedMs = Math.max(0, data.elapsed + localAge * 1000);
+    world.track.stage = data.stage ?? 1;
     const ownPose = data.done ? data.racers[localSeat] : this.motion.localPose(localSeat, renderAt, dt);
     const presentedRacers = world.onlinePresentedRacers ??= [];
     for (const [seat, kart] of world.karts.entries()) {
@@ -802,7 +811,7 @@ export class OnlineRace {
       const distance = pose.at;
       const lateral = pose.lat;
       const t = wrap(distance / data.length);
-      const point = world.track.getPointAt(t), tangent = world.track.getTangentAt(t);
+      const point = world.track.getPointAt(t,lateral), tangent = world.track.getTangentAt(t,lateral);
       point.x -= tangent.z * lateral / Math.hypot(tangent.x, tangent.z);
       point.z += tangent.x * lateral / Math.hypot(tangent.x, tangent.z);
       const ground = world.track.getSurfaceInfo(point, t);
@@ -839,6 +848,9 @@ export class OnlineRace {
       kart.boostTimer = timerAt(presented.boost, timerAge);
       kart.boostStrength = presented.boostStrength ?? 1;
       kart.boostSource = presented.boostKind;
+      kart.coins = presented.coins ?? 0;
+      kart.shieldTimer = timerAt(presented.shieldTimer, timerAge);
+      kart.magnetTimer = timerAt(presented.magnetTimer, timerAge);
       kart.steeringAssist = presented.assist;
       kart.item = itemKind(presented.item);
       kart.itemCount = kart.item ? 1 : 0;
@@ -847,7 +859,7 @@ export class OnlineRace {
       kart.spinDuration = presented.spinDuration ?? 0;
       kart.spinTimer = Math.min(kart.spinDuration, timerAt(presented.spin, timerAge));
       kart.stallTimer = presented.stall ? kart.spinTimer : 0;
-      kart.hitKind = kart.spinTimer > 0 ? (presented.stall ? 'stall' : presented.hitItem && presented.hitItem !== 'banana' ? 'tumble' : 'spin') : null;
+      kart.hitKind = kart.spinTimer > 0 ? (presented.stall ? 'stall' : hitKind(presented.hitItem)) : null;
       kart.invulnTimer = timerAt(presented.invuln, timerAge);
       kart.respawnTimer = timerAt(presented.respawn, timerAge);
       kart.controlsLocked = data.elapsed <= 0;
@@ -882,7 +894,7 @@ export class OnlineRace {
       if (held) {
         const trail = trackItemPosition(world.track, data.length, distance - Math.cos(angle) * ITEM_TRAIL_DISTANCE,
           lateral - Math.sin(angle) * ITEM_TRAIL_DISTANCE);
-        trail.y += ITEM_TRAIL_HEIGHT + kart.hopY + kart.position.y - ground.height;
+        trail.y += ITEM_TRAIL_HEIGHT + kart.hopY + (world.track.itemLift?.(t) ? 0 : kart.position.y - ground.height);
         world.items?.syncTrailingItem(kart, held, trail);
       } else if (kart.trailingItem) world.items?.syncTrailingItem(kart, null);
     }

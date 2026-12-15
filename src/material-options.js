@@ -56,7 +56,7 @@ export async function loadMaterialAssets(renderer, chosen, onLoad) {
       graded.width = source.width;
       graded.height = source.height;
       const ctx = graded.getContext('2d');
-      ctx.filter = 'saturate(0.52) brightness(1.02) hue-rotate(15deg)';
+      ctx.filter = 'saturate(0.54) brightness(1.01) hue-rotate(2deg)';
       ctx.drawImage(source, 0, 0);
       grass.image = graded;
       grass.needsUpdate = true;

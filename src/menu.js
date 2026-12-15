@@ -1,12 +1,19 @@
 // Title screen, character and race settings, pause menu, gamepad navigation.
+import * as THREE from 'three';
 import { bus } from './events.js';
 import { CHARACTERS, GAME_TITLE, GAME_TITLE_LINES } from './config.js';
 import { t, driveLabel, lapCount } from './i18n.js';
-import { ENGINE_CLASSES } from './online-settings.js';
+import { CIRCUITS, DEFAULT_CIRCUIT, ENGINE_CLASSES, resolveCircuit, rulesLabel } from './online-settings.js';
+import { ROUTES, adventureCurve } from './adventure-layout.js';
+import { buildBranchPaths } from './branch-paths.js';
+import { bridgeSpans, courseOutline, splitCourseMap } from './course-map.js';
+import { RAMP_SAMPLES, courseLaps } from './race-rules.js';
+import { worldCardArt } from './world-cards.js';
 
 const hex = (c) => '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6);
 const DIFFS = Object.keys(ENGINE_CLASSES);
-const LAPS = [1, 3, 5];
+const COURSES = Object.keys(CIRCUITS);
+const COURSE_COLUMNS = 4;
 const STAT_KEYS = [['speed', 'shortSpeed'], ['accel', 'shortAccel'], ['handling', 'shortHandling'], ['weight', 'shortWeight']];
 
 function el(tag, cls, parent, html) {
@@ -31,13 +38,13 @@ const CONTROLS_HTML = `
 export class Menu {
   constructor(uiRoot, handlers = {}) {
     this.uiRoot = uiRoot;
-    this.h = handlers; // { onStart({characterIndex, difficulty, laps, driveMode}), onResume, onRestart, onQuit }
+    this.h = handlers; // { onStart({characterIndex, difficulty, laps, driveMode, map}), onResume, onRestart, onQuit }
     this.screen = null;
     this.portraitFn = null;
     this.charIndex = 0;
     this.diffIndex = 1;
-    this.lapsIndex = 1;
     this.driveMode = 'manual';
+    this.map = DEFAULT_CIRCUIT;
     this.zone = 'grid';
     this.optIndex = 0;
     this.pauseIndex = 0;
@@ -47,8 +54,8 @@ export class Menu {
       const s = JSON.parse(localStorage.getItem('tkr-settings') || '{}');
       if (s.charIndex >= 0 && s.charIndex < CHARACTERS.length) this.charIndex = s.charIndex;
       if (s.diffIndex >= 0 && s.diffIndex < DIFFS.length) this.diffIndex = s.diffIndex;
-      if (s.lapsIndex >= 0 && s.lapsIndex < LAPS.length) this.lapsIndex = s.lapsIndex;
       if (s.driveMode === 'assist') this.driveMode = s.driveMode;
+      this.map = resolveCircuit(s.map);
     } catch (e) { /* storage unavailable */ }
 
     this._buildTitle();
@@ -140,9 +147,8 @@ export class Menu {
           </div>
           <div class="opts">
             <div class="opt" data-i="0"><span class="opt-lbl">${t('raceClass')}</span><span class="opt-arrow l">◀</span><span class="opt-val"></span><span class="opt-arrow r">▶</span></div>
-            <div class="opt" data-i="1"><span class="opt-lbl">${t('laps')}</span><span class="opt-arrow l">◀</span><span class="opt-val"></span><span class="opt-arrow r">▶</span></div>
-            <div class="opt" data-i="2"><span class="opt-lbl">${t('drive')}</span><span class="opt-arrow l">◀</span><span class="opt-val" aria-live="polite"></span><span class="opt-arrow r">▶</span></div>
-            <button class="btn primary race-btn" data-i="3">${t('race')}</button>
+            <div class="opt" data-i="1"><span class="opt-lbl">${t('drive')}</span><span class="opt-arrow l">◀</span><span class="opt-val" aria-live="polite"></span><span class="opt-arrow r">▶</span></div>
+            <button class="btn primary race-btn" data-i="2">${t('selectCircuit')}</button>
           </div>
         </div>
       </div>
@@ -157,7 +163,7 @@ export class Menu {
         <div class="card-name">${ch.name}</div>
         <div class="card-stats">${STAT_KEYS.map(([key, short]) => `<div class="st"><span>${t(short)}</span>${statBar(ch.stats[key])}</div>`).join('')}</div>`;
       card.addEventListener('click', () => { if (this.screen === 'select') { this._setChar(i, true); this._confirmChar(); } });
-      card.addEventListener('dblclick', () => { if (this.screen === 'select') this._start(); });
+      card.addEventListener('dblclick', () => { if (this.screen === 'select') this._confirmSettings(); });
       return { card, img: card.querySelector('img'), initial: card.querySelector('.initial') };
     });
     this.pv = {
@@ -177,12 +183,127 @@ export class Menu {
         o.querySelector('.r').addEventListener('click', (e) => { e.stopPropagation(); this.zone = 'opts'; this.optIndex = i; this._changeOpt(1); });
         o.querySelector('.opt-val').addEventListener('click', () => { this.zone = 'opts'; this.optIndex = i; this._changeOpt(1); });
       } else {
-        o.addEventListener('click', () => this._start());
+        o.addEventListener('click', () => this._confirmSettings());
       }
     });
     s.querySelector('.sel-back').addEventListener('click', () => this._backFromSelect());
     this._refreshPreview();
     this._refreshOpts();
+  }
+
+  _buildCourses() {
+    const panel = this.courseEl = el('section', 'screen course-screen');
+    this.uiRoot.insertBefore(panel, this.loadingEl);
+    panel.setAttribute('aria-labelledby', 'course-title');
+    panel.style.setProperty('--course-columns', COURSE_COLUMNS);
+    panel.innerHTML = `
+      <header class="sel-header">
+        <div class="sel-title" id="course-title">${t('selectCircuit')}</div>
+        <div class="course-summary"></div>
+        <button type="button" class="sel-back">${t('selectBack')}</button>
+      </header>
+      <div class="course-grid">
+        ${COURSES.map((map, i) => `
+          <button type="button" class="course-card" data-map="${map}">
+            <svg viewBox="0 0 384 256" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+              <g id="card-${map}">${courseArt(map)}</g>
+            </svg>
+            <span class="course-number" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span>
+            <span class="course-label">
+              <span class="course-name">${t(CIRCUITS[map])}</span>
+            </span>
+          </button>`).join('')}
+      </div>
+      <footer class="course-footer">
+        <svg class="course-preview" viewBox="0 0 384 192" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><use/></svg>
+        <div class="course-details">
+          <div class="course-meta">
+            <span class="course-style" id="course-style"></span>
+            <span id="course-distance"><span id="course-length"></span><strong id="course-laps"></strong></span>
+          </div>
+          <div class="course-title"></div>
+          <svg class="course-plan" viewBox="0 0 280 124" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+            <path id="course-shape"/>
+            <path id="course-branches"/>
+            <path id="course-widths"/>
+            <path id="course-air" stroke="#77eaff" stroke-width="3.5" stroke-dasharray="2 5"/>
+            <use href="#course-shape" stroke="#09152e" stroke-width="11"/>
+            <use href="#course-widths" fill="#09152e" stroke="#09152e" stroke-width="7"/>
+            <use href="#course-branches" stroke="#09152e" stroke-width="6.5"/>
+            <use href="#course-shape" stroke="white" stroke-width="8"/>
+            <use href="#course-widths" fill="#fff" stroke="#fff" stroke-width="4"/>
+            <use href="#course-branches" stroke="white" stroke-width="4.5"/>
+            <use href="#course-shape" stroke="#425998" stroke-width="4"/>
+            <use href="#course-widths" fill="#425998" stroke="#425998" stroke-width="0"/>
+            <use href="#course-branches" stroke="#425998" stroke-width="2.2"/>
+            <g stroke-linecap="butt">
+              <path id="course-bridges"/>
+              <use href="#course-bridges" stroke="#08142d" stroke-width="14"/>
+              <use href="#course-bridges" stroke="white" stroke-width="8"/>
+              <use href="#course-bridges" stroke="#628ac6" stroke-width="4"/>
+            </g>
+            <path id="course-islands" fill="#09152e" stroke="white" stroke-width=".45"/>
+            <circle r="5" fill="#ffd23f" stroke="#101937" stroke-width="2"/>
+          </svg>
+          <div class="course-hint" id="course-hint"></div>
+        </div>
+        <button type="button" class="btn primary course-go">${t('race')}</button>
+      </footer>`;
+    this.coursePlans = new Map();
+    this.courseCards = [...panel.querySelectorAll('.course-card')];
+    this.courseCards.forEach(button => {
+      button.addEventListener('click', () => this._selectCourse(button.dataset.map));
+    });
+    this.courseBack = panel.querySelector('.sel-back');
+    this.courseBack.addEventListener('click', () => this._backFromCourses());
+    panel.querySelector('.course-go').addEventListener('click', () => this._start());
+  }
+
+  _selectCourse(map) {
+    if (this.map !== map) bus.emit('ui:move');
+    this.map = map;
+    const panel = this.courseEl;
+    panel.querySelector('.course-preview use').setAttribute('href', '#card-' + map);
+    panel.querySelector('.course-title').textContent = t(CIRCUITS[map]);
+    panel.querySelector('.course-style').textContent = t(CIRCUITS[map] + 'Style');
+    panel.querySelector('.course-hint').textContent = t(CIRCUITS[map] + 'Tip');
+    if (!this.coursePlans.has(map)) {
+      this.coursePlans.set(map, coursePlan(map, this.h.palmTrack?.()));
+    }
+    const plan = this.coursePlans.get(map);
+    panel.querySelector('.course-plan').style.visibility = plan ? 'visible' : 'hidden';
+    panel.querySelector('#course-length').textContent = plan?.length ?? '';
+    panel.querySelector('#course-laps').textContent = lapCount(courseLaps(map));
+    if (plan) {
+      panel.querySelector('.course-plan').setAttribute('viewBox', plan.viewBox);
+      panel.querySelector('#course-shape').setAttribute('d', plan.path);
+      panel.querySelector('#course-widths').setAttribute('d', plan.widths);
+      panel.querySelector('#course-islands').setAttribute('d', plan.islands);
+      panel.querySelector('.course-plan').setAttribute('stroke-linecap', plan.air || plan.widths ? 'butt' : 'round');
+      panel.querySelector('#course-branches').setAttribute('d', plan.lanes);
+      panel.querySelector('#course-air').setAttribute('d', plan.air);
+      panel.querySelector('#course-bridges').setAttribute('d', plan.bridges);
+      const marker = panel.querySelector('.course-plan circle');
+      marker.setAttribute('cx', plan.start[0]);
+      marker.setAttribute('cy', plan.start[1]);
+    }
+    for (const card of this.courseCards) {
+      const selected = card.dataset.map === map;
+      card.tabIndex = selected ? 0 : -1;
+      card.setAttribute('aria-pressed', String(selected));
+      if (selected) {
+        card.setAttribute('aria-describedby', 'course-style course-distance course-hint');
+        card.focus({ preventScroll: true });
+      } else card.removeAttribute('aria-describedby');
+    }
+  }
+
+  _backFromCourses() {
+    bus.emit('ui:back');
+    this.showSelect();
+    this.zone = 'opts';
+    this.optIndex = this.raceIndex;
+    this._refreshFocus();
   }
 
   _buildPause() {
@@ -207,7 +328,7 @@ export class Menu {
 
   // ------------------------------------------------------------------ screens
   _showOnly(elm) {
-    for (const screen of [this.titleEl, this.modeEl, this.selectEl, this.pauseEl, this.loadingEl]) {
+    for (const screen of [this.titleEl, this.modeEl, this.selectEl, this.courseEl, this.pauseEl, this.loadingEl]) {
       if (!screen) continue;
       screen.inert = screen !== elm;
       screen.classList.toggle('active', screen === elm);
@@ -225,7 +346,7 @@ export class Menu {
     this.screen = 'select'; this.zone = 'grid';
     this.selectionKind = kind;
     this.selectEl.querySelector('.sel-title').textContent = t(kind === 'online' ? 'selectOnlineRacer' : 'selectRacer');
-    this.optEls[this.raceIndex].textContent = t(kind === 'online' ? 'continueOnline' : 'race');
+    this.optEls[this.raceIndex].textContent = t(kind === 'online' ? 'continueOnline' : 'selectCircuit');
     this._showOnly(this.selectEl);
     this._setChar(this.charIndex, true);
     this._refreshOpts();
@@ -238,7 +359,8 @@ export class Menu {
   }
   hideAll() { this.screen = null; this._showOnly(null); }
   get settings() {
-    return { characterIndex: this.charIndex, difficulty: DIFFS[this.diffIndex], laps: LAPS[this.lapsIndex], driveMode: this.driveMode };
+    const controls = { characterIndex: this.charIndex, difficulty: DIFFS[this.diffIndex], driveMode: this.driveMode };
+    return this.selectionKind === 'online' ? controls : { ...controls, map: this.map, laps: courseLaps(this.map) };
   }
 
   _startFromTitle() {
@@ -291,8 +413,7 @@ export class Menu {
     if (!this.optEls) return;
     const difficulty = DIFFS[this.diffIndex];
     this.optEls[0].querySelector('.opt-val').textContent = `${ENGINE_CLASSES[difficulty]} · ${t(difficulty)}`;
-    this.optEls[1].querySelector('.opt-val').textContent = lapCount(LAPS[this.lapsIndex]).toUpperCase();
-    this.optEls[2].querySelector('.opt-val').textContent = driveLabel(this.driveMode).toUpperCase();
+    this.optEls[1].querySelector('.opt-val').textContent = driveLabel(this.driveMode).toUpperCase();
   }
   _refreshFocus() {
     this.cards.forEach((c, j) => c.card.classList.toggle('focus', this.zone === 'grid' && j === this.charIndex));
@@ -300,19 +421,28 @@ export class Menu {
   }
   _changeOpt(d) {
     if (this.optIndex === 0) this.diffIndex = (this.diffIndex + d + DIFFS.length) % DIFFS.length;
-    else if (this.optIndex === 1) this.lapsIndex = (this.lapsIndex + d + LAPS.length) % LAPS.length;
-    else if (this.optIndex === 2) this.driveMode = this.driveMode === 'manual' ? 'assist' : 'manual';
+    else if (this.optIndex === 1) this.driveMode = this.driveMode === 'manual' ? 'assist' : 'manual';
     else return;
     bus.emit('ui:move');
     this._refreshOpts(); this._refreshFocus();
     const v = this.optEls[this.optIndex].querySelector('.opt-val');
     v.classList.remove('bump'); void v.offsetWidth; v.classList.add('bump');
   }
-  _start() {
+  _confirmSettings() {
     if (this.screen !== 'select') return;
+    if (this.selectionKind === 'online') return this._start();
+    if (!this.courseEl) this._buildCourses();
+    bus.emit('ui:confirm');
+    this.screen = 'course';
+    this._showOnly(this.courseEl);
+    this.courseEl.querySelector('.course-summary').textContent = `${CHARACTERS[this.charIndex].name} · ${rulesLabel(this.settings)}`;
+    this._selectCourse(this.map);
+  }
+  _start() {
+    if (this.screen !== 'course' && !(this.screen === 'select' && this.selectionKind === 'online')) return;
     try {
       localStorage.setItem('tkr-settings', JSON.stringify({
-        charIndex: this.charIndex, diffIndex: this.diffIndex, lapsIndex: this.lapsIndex, driveMode: this.driveMode,
+        charIndex: this.charIndex, diffIndex: this.diffIndex, driveMode: this.driveMode, map: this.map,
       }));
     } catch (e) { /* ignore */ }
     bus.emit('ui:confirm');
@@ -387,7 +517,29 @@ export class Menu {
         else if (left) {
           if (this.optIndex === this.raceIndex) { this.zone = 'grid'; bus.emit('ui:move'); this._refreshFocus(); } else this._changeOpt(-1);
         } else if (right) { if (this.optIndex < this.raceIndex) this._changeOpt(1); }
-        else if (isEnter && !e.repeat) { if (this.optIndex === this.raceIndex) this._start(); else this._changeOpt(1); }
+        else if (isEnter && !e.repeat) { if (this.optIndex === this.raceIndex) this._confirmSettings(); else this._changeOpt(1); }
+      }
+      return;
+    }
+    if (this.screen === 'course') {
+      const dx = c === 'ArrowLeft' || c === 'KeyA' ? -1 : c === 'ArrowRight' || c === 'KeyD' ? 1 : 0;
+      const dy = c === 'ArrowUp' || c === 'KeyW' ? -1 : c === 'ArrowDown' || c === 'KeyS' ? 1 : 0;
+      if (dx || dy) {
+        e.preventDefault();
+        const index = COURSES.indexOf(this.map), rows = Math.ceil(COURSES.length / COURSE_COLUMNS);
+        const row = (Math.floor(index / COURSE_COLUMNS) + dy + rows) % rows;
+        const count = Math.min(COURSE_COLUMNS, COURSES.length - row * COURSE_COLUMNS);
+        const col = (index % COURSE_COLUMNS + dx + count) % count;
+        this._selectCourse(COURSES[row * COURSE_COLUMNS + col]);
+      } else if (isEnter) {
+        e.preventDefault();
+        if (!e.repeat) {
+          if (document.activeElement === this.courseBack) this._backFromCourses();
+          else this._start();
+        }
+      } else if (c === 'Escape' || c === 'Backspace') {
+        e.preventDefault();
+        if (!e.repeat) this._backFromCourses();
       }
       return;
     }
@@ -412,7 +564,7 @@ export class Menu {
       a: b(0), b: b(1), start: b(9),
     };
     const prev = this._pad.prev;
-    const inMenu = this.screen === 'title' || this.screen === 'mode' || this.screen === 'select' || this.screen === 'pause' || gameState === 'results';
+    const inMenu = this.screen === 'title' || this.screen === 'mode' || this.screen === 'select' || this.screen === 'course' || this.screen === 'pause' || gameState === 'results';
     const fire = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true }));
     if (inMenu) {
       const dirs = [['up', 'ArrowUp'], ['down', 'ArrowDown'], ['left', 'ArrowLeft'], ['right', 'ArrowRight']];
@@ -432,6 +584,129 @@ export class Menu {
 
   dispose() {
     window.removeEventListener('keydown', this._onKey);
-    for (const s of [this.titleEl, this.modeEl, this.selectEl, this.pauseEl, this.loadingEl]) s?.remove();
+    for (const s of [this.titleEl, this.modeEl, this.selectEl, this.courseEl, this.pauseEl, this.loadingEl]) s?.remove();
   }
+}
+
+// Use the same spline and orientation as the race minimap. Cache only the tiny
+// SVG path, not the scene or its curve, when switching between tracks.
+function coursePlan(map, palm) {
+  const route = ROUTES[map];
+  const curve = route ? adventureCurve(THREE, route) : palm?.map === map && palm.curve;
+  if (!curve) return null;
+  const split = splitCourseMap(map, curve, buildBranchPaths(map, curve, RAMP_SAMPLES));
+  const points = split?.points ?? courseOutline(curve, route?.overpass);
+  const xs = points.map(p => p.x), zs = points.map(p => p.z);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+  // Use finer strokes on tall or stacked layouts without rotating the map,
+  // stretching the route or changing the card's footprint.
+  const compact = !split?.lanes.length && (route?.overpass || maxZ - minZ > 1.25 * (maxX - minX));
+  const [w, h] = compact ? [350, 155] : [280, 124];
+  const scale = Math.min((w - 20) / (maxX - minX), (h - 20) / (maxZ - minZ));
+  const project = ({ x, z }) => [
+    (w/2 + (x - (minX + maxX) / 2) * scale).toFixed(1),
+    (h/2 + (z - (minZ + maxZ) / 2) * scale).toFixed(1),
+  ];
+  const trace = lines => lines.map(line => 'M' + line.map(project).join('L')).join('');
+  return {
+    viewBox: `0 0 ${w} ${h}`,
+    path: split ? trace(split.road) : trace([points]) + 'Z',
+    widths: split?.ribbons.map(p=>trace([p])+'Z').join('') ?? '',
+    islands: split?.islands.map(p=>{
+      const [x,y]=project(p), r=Math.max(1.45, p.radius*scale);
+      return 'M'+x+' '+y+'m-'+r+' 0a'+r+' '+r+' 0 1 0 '+(2*r)+' 0a'+r+' '+r+' 0 1 0 -'+(2*r)+' 0';
+    }).join('') ?? '',
+    lanes: split ? trace(split.lanes) : '',
+    air: split?.air ? trace(split.air) : '',
+    bridges: route?.overpass ? trace(bridgeSpans(courseOutline(curve,true), scale, 8, split?.cuts)) : '',
+    start: project(points[0]),
+    length: (curve.getLength() / 1000).toFixed(2) + ' km',
+  };
+}
+
+// Vector postcards stay crisp at any UI scale without loading a second race scene.
+function courseArt(map) {
+  const world = worldCardArt(map);
+  if (world) return world;
+  const sky = map === 'sky-harbor', reef = map === 'coral-reef';
+  const stops = reef ? ['#68f9f7', '#0479bc', '#082062'] : sky ? ['#405be7', '#faa4b2', '#ffe7af']
+    : ['#1675e8', '#85ecff', '#fff8be'];
+  const gradient = (id, colors) => `<linearGradient id="${map}-${id}" x2="0" y2="1">${colors.map((color, i) =>
+    `<stop offset="${i / (colors.length - 1)}" stop-color="${color}"/>`).join('')}</linearGradient>`;
+  const road = `<g>
+    <path fill="#fff1cd" d="M-8 223Q11 176 158 163C232 157 258 147 138 142C257 138 310 153 244 169Q201 184 315 218Z"/>
+    <path fill="url(#${map}-road)" d="M12 223Q33 178 159 165C236 158 262 147 149 142C254 140 293 153 228 169Q177 185 287 218Z"/>
+    <path fill="none" stroke="#ffe899" stroke-width="3" stroke-dasharray="14 9" d="M110 219Q95 187 195 167C265 154 263 143 158 142"/>
+    <path fill="#ff4860" d="M36 193l10-5 17 1-11 6zm28-11 12-4 15 1-12 5zm40-11 13-2 10 2-13 2zm122 4 11-6 14-1-10 6zm-2 8 13-1 6 5-15 2zm23-22 9-4 9 1-7 4z"/>
+  </g>`;
+  const cloud = '<path d="M0 0Q-13-19 11-16C15-48 63-54 68-22Q90-32 96-12Q118-13 108 0Z"/>';
+  const skyBackdrop = `<circle cx="303" cy="55" r="33" fill="#ffefab"/>
+    <g fill="#fff" opacity=".85"><g transform="translate(-18 85) scale(1.08)">${cloud}</g>
+    <g transform="translate(297 89) scale(.9)">${cloud}</g><g transform="translate(140 48) scale(.48)">${cloud}</g></g>`;
+  const palm = `<path fill="#ba6740" d="M-4 0Q18 50-19 136H9Q27 31 0 0Z"/>
+    <path fill="#0a9773" d="M0 0Q-53-39-74 25Q-44 0-7 6Q-45 14-34 60Q-22 22 3 11Q38 21 45 60Q62 17 6 2Q49-2 75 24Q59-31 0 0Z"/>
+    <path fill="#75df52" d="M0 1Q-61-21-49-50Q-13-45 0-4Q13-56 57-36Q33-35 25-14L14-11 17-5ZM0 4Q44-33 69 16Q42-2 0 4"/>
+    <g fill="#ffa721"><circle r="9"/><circle cx="10" cy="7" r="7"/></g>`;
+  const cove = `<path fill="#44a6ba" d="M0 116Q47 51 111 111Q150 88 173 117Q220 86 257 118Q320 58 384 102V158H0Z"/>
+    <path fill="#0bc8cf" d="M0 121H384V215H0Z"/>
+    <path fill="#a5fff8" d="M16 128h48l-27 3zm252 7h103l-45 4zm-224 3h100l-76 4zm85-13h65l-46 3z"/>
+    <path fill="#ffe7a6" d="M0 161Q46 148 122 153L161 142Q110 142 143 140H234L384 150V211H0Z"/>
+    <path fill="#a1dc42" d="M0 162Q89 152 216 151Q333 159 384 144V216H0Z"/>`;
+  const pier = `<g transform="translate(235 84) rotate(-10) scale(.78)">
+    <g fill="none" stroke="#fffcde"><circle r="66" stroke-width="5"/><circle r="55" stroke="#ff6c68" stroke-width="4"/>
+    ${Array.from({length: 12}, (_, i) => `<g transform="rotate(${30 * i})"><path d="M0 0V-66" stroke-width="2"/>
+      <circle cy="-66" r="8" stroke-width="3" fill="${['#e9394d', '#ffab23', '#14b2bf'][i % 3]}"/></g>`).join('')}</g>
+    <path d="M-42 91L0 0 17 99" fill="none" stroke="#fff1cf" stroke-width="9"/><circle r="14" fill="#f73753" stroke="#ffe486" stroke-width="5"/>
+    </g><g transform="translate(86 74) rotate(-10) scale(.92)">${palm}</g>
+    <g transform="translate(357 119) rotate(10) scale(.58)">${palm}</g>
+    <g transform="translate(21 124) rotate(-6) scale(.5)">${palm}</g>`;
+  const harbor = `<g transform="translate(159 68) rotate(-12) scale(.79)">
+    <path fill="#f85345" stroke="#8d334f" stroke-width="3" d="M51 2L89-36H104L97 0L106 34H90Z"/>
+    <path stroke="#633866" stroke-width="4" d="M-38 29L-26 58M26 29L13 58"/>
+    <rect x="-38" y="47" width="59" height="20" rx="8" fill="#843643"/>
+    <path d="M-30 56H16" stroke="#fff2bc" stroke-dasharray="7 4" stroke-width="6"/>
+    <ellipse rx="87" ry="48" fill="url(#${map}-gold)" stroke="#ffe28a" stroke-width="3"/>
+    <path fill="#ff6140" d="M-64-32Q-44-45-22-46Q-72-7-28 46Q-48 42-64 32Q-83-6-64-32M5-48Q29-46 41-42Q-2-6 38 43Q17 48 6 48Q-32 6 5-48"/>
+    <path d="M-57-21Q-39-37 9-34" fill="none" stroke="#fff9d5" stroke-width="8" opacity=".8" stroke-linecap="round"/>
+    <path fill="#d73d40" d="M47 7L101 0 76 17Z"/>
+    </g>
+    <g fill="#fff4e9"><g transform="translate(-23 176) scale(1.5)">${cloud}</g><g transform="translate(108 187)">${cloud}</g>
+    <g transform="translate(258 170) scale(1.35)">${cloud}</g></g>
+    <g transform="translate(30 -33) scale(.84)">
+    <path fill="#f8bc77" d="M-13 200Q30 156 81 200L40 267 -8 250Z"/><ellipse cx="32" cy="199" rx="52" ry="12" fill="#a5dd4b"/>
+    <path fill="#fff9cf" d="M25 198L33 148H49L57 198Z"/><path fill="#e24341" d="M22 151L41 130 60 151Z"/>
+    <g transform="translate(41 158) rotate(24)">${[0,90,180,270].map(a=>`<path transform="rotate(${a})" fill="#fffbed" stroke="#bc5d42" stroke-width="2" d="M0 0V-32H10L5-9Z"/>`).join('')}<circle r="6" fill="#ff603b"/></g>
+    </g>
+    <g fill="none" stroke="url(#${map}-gold)">
+      <circle cx="312" cy="111" r="15" stroke-width="5"/><circle cx="270" cy="127" r="26" stroke-width="8"/>
+      <circle cx="207" cy="156" r="43" stroke-width="10"/>
+    </g>
+    <path d="M48 224L171 162H232L363 224" fill="#f66e41" stroke="#fff4bd" stroke-width="5"/>
+    <path d="M151 193L202 177 253 193M175 175L202 166 229 175" fill="none" stroke="#fff6aa" stroke-width="6"/>`;
+  const fish = `<path fill="#ffb51e" d="M-24 0Q-9-20 12-3L24-11 21 0 25 12 12 4Q-10 20-24 0Z"/>
+    <path fill="#fff3d2" d="M-9-9Q-5-11-2-10Q-5 0-2 10L-9 9Q-13 0-9-9"/><circle cx="-16" cy="-1" r="2.5" fill="#14285a"/>`;
+  const coral = `<path fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round"
+    d="M0 85V36Q0 29-13 22T-27 0V-22M-14 21Q-40 25-43 8V-3M0 52Q30 47 30 22V5M28 31Q49 32 49 14M-7 26Q5 23 5-10"/> `;
+  const ocean = `<path fill="#a0ffff" opacity=".22" d="M92 0H123L54 195H-23ZM134 0H145L121 199H98ZM240 0H290L330 206H266Z"/>
+    <path fill="none" stroke="#a6fff8" stroke-width="4" d="M0 14Q40 32 107 12T214 13T342 7T392 6M58 34H106M175 21H211M258 28H303"/>
+    <path fill="#285b97" d="M0 204V92L63 138 111 116 193 178 291 142 384 69V212Z"/>
+    <path d="M167 198V151A64 64 0 0 1 295 151V197" fill="none" stroke="#38619a" stroke-width="31"/>
+    <path d="M167 190V148A64 64 0 0 1 295 148V190" fill="none" stroke="#77cddd" stroke-width="23" stroke-dasharray="32 3"/>
+    <path fill="#e6c481" d="M0 164Q166 136 384 156V224H0Z"/>
+    <path fill="#349db7" d="M77 211L210 145H250L332 211"/>
+    <path fill="none" stroke="#afffff" stroke-width="6" d="M175 181L222 164 267 181M197 161L226 151 252 161"/>
+    <g transform="translate(43 138) rotate(-10) scale(1.14)" color="#ff6373">${coral}</g>
+    <g transform="translate(348 113) rotate(13)" color="#fc834e">${coral}</g>
+    <g transform="translate(112 160) scale(.7)" color="#de4caa">${coral}</g>
+    <g transform="translate(120 72) rotate(-9) scale(1.5)">${fish}</g>
+    <g transform="translate(192 51) rotate(8)">${fish}</g>
+    <g transform="translate(148 100) rotate(-4) scale(.72)">${fish}</g>
+    <g fill="#9afaff" fill-opacity=".18" stroke="#abfcff" stroke-width="2">
+      <circle cx="74" cy="89" r="8"/><circle cx="59" cy="69" r="5"/><circle cx="77" cy="53" r="3"/>
+      <circle cx="305" cy="98" r="5"/><circle cx="319" cy="74" r="8"/><circle cx="308" cy="57" r="3"/>
+    </g>`;
+  return `
+    <defs>${gradient('sky', stops)}${gradient('road', ['#9e99a0', '#595a78'])}${gradient('gold', ['#fff9ac', '#ffc630', '#e17830'])}</defs>
+    <rect width="384" height="256" fill="url(#${map}-sky)"/>
+    ${reef ? ocean : skyBackdrop + (sky ? harbor : cove + pier + road)}`;
 }

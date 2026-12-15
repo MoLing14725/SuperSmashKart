@@ -5,13 +5,14 @@ import { DEFAULT_MATERIAL_OPTIONS, loadMaterialAssets, readMaterialOptions } fro
 import { bus } from './events.js';
 import { CHARACTERS, ITEM_TRAIL_DISTANCE, ITEM_TRAIL_HEIGHT, RACE, PHYSICS } from './config.js';
 import { RaceManager } from './race.js';
+import { RaceCoins } from './coins.js';
 import { HUD } from './hud.js';
 import { Menu } from './menu.js';
 import { AudioEngine } from './audio.js';
 import { OnlineRace } from './online-race.js';
 import { t, language, lapCount, driveLabel } from './i18n.js';
 import { ENGINE_CLASSES } from './online-settings.js';
-import { CLASS_SPEED, RACE_RULES } from './race-rules.js';
+import { CLASS_SPEED, RACE_RULES, nextCourseStage, courseLaps } from './race-rules.js';
 
 document.documentElement.lang = language;
 
@@ -133,6 +134,7 @@ const audio = new AudioEngine();
 const hud = new HUD(uiRoot);
 const sdk = window.ShortGame;
 const menu = new Menu(uiRoot, {
+  palmTrack: () => world?.track,
   onStart: (settings) => startRace(settings),
   onResume: () => resume(),
   onRestart: () => { menu.hideAll(); startRace(lastSettings); },
@@ -168,7 +170,7 @@ let state = 'boot';
 let prevState = null;
 let world = null;
 let raceLoad = 0;
-let lastSettings = { characterIndex: 0, difficulty: 'normal', laps: RACE.laps, driveMode: 'manual' };
+let lastSettings = { characterIndex: 0, difficulty: 'normal', driveMode: 'manual' };
 let introTimer = 0;
 let resultsShown = false;
 let gameplayActive = false;
@@ -196,11 +198,13 @@ const RACE_STATES = new Set(['intro', 'countdown', 'racing', 'finished']);
 // ---------------------------------------------------------------------------------------------
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
-function buildWorld({ mode, characterIndex = 0, difficulty = 'normal', laps = RACE.laps, driveMode = 'manual', room = null }) {
+function buildWorld({ mode, characterIndex = 0, difficulty = 'normal', driveMode = 'manual', map, room = null }) {
   if (!mods.track || !mods.track.createTrack) throw new Error('track.js unavailable');
   if (!mods.kart || !mods.kart.Kart) throw new Error('kart.js unavailable');
+  const circuit = room?.data?.map ?? map;
+  const laps = courseLaps(circuit);
   const w = { mode, difficulty, laps, driveMode, room, karts: [], ais: [], playerAI: null, player: null, scene: new THREE.Scene() };
-  w.track = mods.track.createTrack(w.scene, renderer, room?.data?.reversed === true);
+  w.track = mods.track.createTrack(w.scene, renderer, circuit);
   w.track.setMaterials(materialOptions, materialAssets);
 
   // roster: attract mode = every character in order (kart index == character index)
@@ -237,6 +241,8 @@ function buildWorld({ mode, characterIndex = 0, difficulty = 'normal', laps = RA
 
   w.race = new RaceManager({ track: w.track, karts: w.karts, player: w.player, laps, silent: mode !== 'race' });
   w.race.placeOnGrid(gridOrder);
+  w.track.attachKarts?.(w.karts);
+  if (mode === 'race') w.coins = new RaceCoins(w.scene, w.track, room ? null : w.race);
 
   const AIClass = (mods.ai && mods.ai.AIDriver) || null;
   for (const k of room ? [] : w.karts) {
@@ -249,7 +255,7 @@ function buildWorld({ mode, characterIndex = 0, difficulty = 'normal', laps = RA
   if (mods.items && mods.items.ItemSystem) w.items = safe('items.ctor', () => new mods.items.ItemSystem({ scene: w.scene, track: w.track, karts: room ? [] : w.karts }));
   if (mods.effects && mods.effects.Effects) w.effects = safe('effects.ctor', () => new mods.effects.Effects(w.scene, camera));
   w.chase = (mods.camera && mods.camera.ChaseCamera && safe('camera.ctor', () => new mods.camera.ChaseCamera(camera))) || new FallbackCamera(camera);
-  w.ctx = { karts: w.karts, player: w.player || w.karts[0], itemSystem: w.items || null, time: 0 };
+  w.ctx = { karts: w.karts, player: w.player || w.karts[0], itemSystem: w.items || null, coins: w.coins, race: w.race, time: 0 };
   if (w.player) safe('camera.snap', () => w.chase.snap(w.player));
 
   renderPass.scene = w.scene;
@@ -262,6 +268,7 @@ function disposeWorld() {
   renderPass.scene = fallbackScene;
   if (!w) return;
   safe('dispose.items', () => w.items && w.items.dispose && w.items.dispose());
+  safe('dispose.coins', () => w.coins?.dispose());
   safe('dispose.effects', () => w.effects && w.effects.dispose && w.effects.dispose());
   for (const k of w.karts) safe('dispose.kart', () => k.dispose && k.dispose());
   safe('dispose.track', () => w.track && w.track.dispose && w.track.dispose());
@@ -576,7 +583,8 @@ function simulateOnline(w, dt) {
   online.send(playerInput);
   online.apply(w, dt, playerInput.throttle);
   time += dt;
-  w.track.update?.(dt, time);
+  w.coins.update(dt, time, w.karts, w.race, camera, data);
+  w.track.update?.(dt, time, camera);
   w.track.setShadowFocus?.(w.player.position);
   w.effects?.update(dt, w.karts);
   if (state === 'countdown' && !data.done) {
@@ -611,6 +619,8 @@ function simulate(w, dt, rawDt) {
   if (remaining !== null && raceDt > remaining) dt *= remaining / raceDt;
   time += dt;
   w.ctx.time = time;
+  w.track.elapsedMs = 1000 * (w.race.raceTime + (w.race.phase === 'racing' ? raceDt : 0));
+  w.track.stage = nextCourseStage(w.track.map,w.track.stage,w.karts);
   const player = w.player;
 
   // player input (always drain the controller so edge-triggered presses don't queue up)
@@ -641,10 +651,11 @@ function simulate(w, dt, rawDt) {
     try { w.karts[i].update(dt); } catch (e) { report('kart.update', e); }
   }
   if (mods.kart && mods.kart.resolveKartCollisions) safe('resolveKartCollisions', () => mods.kart.resolveKartCollisions(w.karts));
+  if (w.coins) safe('coins.update', () => w.coins.update(dt, time, w.karts, w.race, camera));
   if (w.items) safe('items.update', () => w.items.update(dt, time));
   safe('race.update', () => w.race.update(raceDt));
+  safe('track.update', () => w.track.update && w.track.update(dt, time, camera));
   if (w.effects) safe('effects.update', () => w.effects.update(dt, w.karts));
-  safe('track.update', () => w.track.update && w.track.update(dt, time));
   // keep the sun's shadow frustum centred on whatever the camera is following
   const focus = racing ? player : (w.karts[attractCam.targetIndex] || w.karts[0]);
   if (focus && w.track.setShadowFocus) safe('track.setShadowFocus', () => w.track.setShadowFocus(focus.position));
@@ -687,7 +698,8 @@ function frame() {
   }
 
   try {
-    composer.render(dt);
+    if (w?.track.frame) w.track.frame.render(w,camera,composer,dt);
+    else composer.render(dt);
     pausedViewDirty = false;
     if (w?.mode === 'race' && hud.active && state !== 'paused' && !document.hidden) {
       hud.recordFrame(rawDt, w.room ? online.ping : null);

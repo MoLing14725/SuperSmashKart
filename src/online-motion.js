@@ -1,5 +1,5 @@
 import { projectDriver, racerTrackVelocity } from './online-driving.js';
-import { RACE_RULES } from './race-rules.js';
+import { RACE_RULES, flightHeight } from './race-rules.js';
 
 const REMOTE_BUFFER_MS = 100;
 const MAX_REMOTE_BUFFER_MS = 210;
@@ -35,12 +35,20 @@ function extrapolatePose(state, previous, seat, clock, output) {
   const old = previous?.racers[seat];
   const age = clamp(clock - state.clock, 0, REMOTE_EXTRAPOLATION_MS) / 1000;
   const travelling = age > 0 && state.elapsed > 0 && !racer.abandoned && racer.finish === null && !racer.respawn;
-  const velocity = travelling ? racerTrackVelocity(racer, state.reversed) : null;
+  const velocity = travelling ? racerTrackVelocity(racer, state.map) : null;
   const turning = travelling && old && previous.clock < state.clock && racer.wallCount === old.wallCount && racer.hitCount === old.hitCount;
   const yaw = turning ? clamp(angleDelta(old.angle, racer.angle) * 1000 / (state.clock - previous.clock), -2.5, 2.5) : 0;
   output.at = racer.at + (velocity?.at ?? 0) * age;
   output.lat = velocity ? clamp(racer.lat + velocity.lat * age, velocity.minLat, velocity.maxLat) : racer.lat;
   output.angle = racer.angle + yaw * age;
+  // Only use the distance profile inside the gap. Red Rock also has
+  // ballistic jump ramps elsewhere on the same lap.
+  const height = flightHeight(state.map, output.at % state.length / state.length);
+  if (height !== null || (racer.airHeight > 0 && flightHeight(state.map, racer.at % state.length / state.length) !== null)) {
+    output.airHeight = height ?? 0;
+    output.airVy = age > 0 ? (output.airHeight - racer.airHeight) / age : racer.airVy;
+    return output;
+  }
   output.airHeight = racer.airHeight > 0 ? Math.max(0, racer.airHeight + (racer.airVy ?? 0) * age - RACE_RULES.gravity * age ** 2 * 0.5) : 0;
   output.airVy = output.airHeight ? (racer.airVy ?? 0) - RACE_RULES.gravity * age : 0;
   return output;

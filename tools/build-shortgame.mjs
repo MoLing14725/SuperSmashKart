@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { onlineDrivingSource, raceRulesSource } from './online-driving-source.mjs';
+import { roomSourceForExport } from './room-source.mjs';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const [targetArg, threeArg] = process.argv.slice(2);
@@ -30,7 +31,7 @@ const index = (await readFile(join(project, 'index.html'), 'utf8'))
   .replace('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/', './vendor/three/examples/jsm/');
 await write('index.html', index);
 await copy('LICENSE', 'LICENSE.txt');
-for (const name of ['room.json', 'room.server.js', 'account.server.js']) await copy(name);
+for (const name of ['room.json', 'account.server.js']) await copy(name);
 const fonts = 'assets/fonts';
 for (const name of await readdir(join(project, fonts))) await copy(`${fonts}/${name}`);
 await copy('assets/unity-vfx/particle-atlas.png');
@@ -38,6 +39,7 @@ await copy('assets/unity-vfx/particle-atlas.png');
 const addonFiles = new Set();
 const roomSource = await readFile(join(project, 'room.server.js'), 'utf8');
 const generated = { 'online-driving.js': onlineDrivingSource(roomSource), 'race-rules.js': raceRulesSource(roomSource) };
+await write('room.server.js', roomSourceForExport(roomSource));
 for (const name of await readdir(join(project, 'src'))) {
   if (name.startsWith('material-preview') || !/\.(js|css)$/.test(name)) continue;
   let source = generated[name] ?? await readFile(join(project, 'src', name), 'utf8');

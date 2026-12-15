@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { bot, initial, onJoin, onLeave, step, view } from '../room.server.js';
 import roomConfig from '../room.json' with { type: 'json' };
 import { CIRCUITS, DEFAULT_CIRCUIT, MIN_PRIVATE_SEATS, ONLINE_SEATS, matchKey, onlineSettings } from '../src/online-settings.js';
+import { courseLaps } from '../src/race-rules.js';
 import { t } from '../src/i18n.js';
 import { independentRoomCode, PRIVATE_CODE_ALPHABET } from '../src/room-code.js';
 
@@ -63,8 +64,9 @@ export class Matchmaker {
     do {
       id = Array.from(randomBytes(6), byte => PRIVATE_CODE_ALPHABET[byte & 31]).join('');
     } while (this.rooms.has(id));
-    const { difficulty, driveMode, laps } = settings;
-    const room = { id, key, private: hostId !== null, hostId, config: { difficulty, driveMode, laps, map: DEFAULT_CIRCUIT },
+    const { difficulty, driveMode } = settings;
+    const room = { id, key, private: hostId !== null, hostId,
+      config: { difficulty, driveMode, map: DEFAULT_CIRCUIT, laps: courseLaps(DEFAULT_CIRCUIT) },
       seats: Array(ONLINE_SEATS).fill(null), phase: 'waiting', nextBotAt: hostId === null ? now + this.nextBotDelay() : null,
       settingsVersion: 0, state: null, frame: 0, nextStep: 0, ended: 0 };
     this.rooms.set(id, room);
@@ -106,10 +108,10 @@ export class Matchmaker {
   configure(player, options, now = Date.now()) {
     const member = this.waitingHost(player, options?.roomId);
     const { room } = member;
-    const { capacity, difficulty, laps, map } = options;
+    const { capacity, difficulty, map } = options;
     if (!Number.isInteger(capacity) || capacity < MIN_PRIVATE_SEATS || capacity > ONLINE_SEATS ||
         typeof map !== 'string' || !Object.hasOwn(CIRCUITS, map) || typeof difficulty !== 'string' ||
-        !onlineSettings({ difficulty, laps, driveMode: room.config.driveMode, characterIndex: 0 })) {
+        !onlineSettings({ difficulty, driveMode: room.config.driveMode, characterIndex: 0 })) {
       throw new MatchError('invalidRoomSettings', 400);
     }
     if (room.seats.filter(entry => entry && !entry.bot).length > capacity) throw new MatchError('roomCapacityTooSmall');
@@ -122,7 +124,7 @@ export class Matchmaker {
       this.members.get(entry.player.id).seat = seat;
     }
     room.seats = seats;
-    room.config = { ...room.config, difficulty, laps, map };
+    room.config = { ...room.config, difficulty, map, laps: courseLaps(map) };
     room.settingsVersion++;
     seats[member.seat].seen = now;
     return this.snapshot(room, member.seat, now);

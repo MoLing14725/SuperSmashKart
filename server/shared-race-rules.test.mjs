@@ -6,7 +6,7 @@ import { setup } from '../account.server.js';
 import { CHARACTERS } from '../src/config.js';
 import { projectDriver } from '../src/online-driving.js';
 import { OnlineRace } from '../src/online-race.js';
-import { RACE_RULES, RAMP_LAYOUT, RAMP_SAMPLES, driftTopSpeed, drivingSpeed, kartTuning, rampSampleCount, rocketStart } from '../src/race-rules.js';
+import { RACE_RULES, RAMP_LAYOUT, driftTopSpeed, drivingSpeed, kartTuning, rocketStart } from '../src/race-rules.js';
 import { onlineDrivingSource, raceRulesSource } from '../tools/online-driving-source.mjs';
 import { Matchmaker } from './matchmaker.mjs';
 
@@ -69,6 +69,33 @@ test('holding full throttle slows a drifting kart and client prediction agrees',
     const released = tick(state, gas).racers[0];
     assert.equal(released.drift, 0);
     assert(released.speed > racer.speed);
+  }
+});
+
+test('manual and smart steering charge all three tiers and release the same third-tier turbo', () => {
+  const drift = { ...gas, d: true, s: 1 };
+  const dt = 1000 / RACE_RULES.physicsHz;
+  for (const driveMode of ['manual', 'assist']) {
+    let state = race({ driveMode });
+    Object.assign(state.racers[0], { at: 0, lat: 0, speed: 12 });
+    const prediction = { ...state.racers[0] };
+    const levels = new Set();
+    for (let i = 0; i < 3 * RACE_RULES.physicsHz; i++) {
+      projectDriver(prediction, drift, dt, state.elapsed + dt, state);
+      state = step(state, [[drift]], dt).state;
+      const racer = state.racers[0];
+      assert.equal(racer.charge, prediction.charge, driveMode);
+      assert.equal(racer.level, prediction.level, driveMode);
+      levels.add(racer.level);
+    }
+    assert.deepEqual([...levels], [0, 1, 2, 3], driveMode);
+    projectDriver(prediction, gas, dt, state.elapsed + dt, state);
+    const released = step(state, [[gas]], dt).state.racers[0];
+    for (const racer of [released, prediction]) {
+      assert.deepEqual([racer.level, racer.charge, racer.boostCount], [0, 0, 1], driveMode);
+      assert.deepEqual([racer.boostKind, racer.boostStrength, racer.boost],
+        ['miniTurbo', RACE_RULES.turboStrength[2], RACE_RULES.turboTimes[2]], driveMode);
+    }
   }
 });
 
@@ -251,13 +278,11 @@ test('heavy wall contact cancels drift without paying out a turbo', () => {
   assert.notEqual(tick(hit, gas).racers[0].boostKind, 'miniTurbo');
 });
 
-test('jump entrances and vertical prediction match in both track directions', () => {
-  for (const reversed of [false, true]) for (const [position] of RAMP_LAYOUT) {
-    let state = race({ map: reversed ? 'palm-cove-reverse' : 'palm-cove' });
-    const spacing = state.length / RAMP_SAMPLES;
-    const length = rampSampleCount(spacing) * spacing;
-    const entrance = reversed ? state.length * (1 - position) - length : state.length * position;
-    Object.assign(state.racers[0], { at: entrance - 1, lat: 0, speed: 28 });
+test('jump entrances and vertical prediction match on the first and final Palm Cove laps', () => {
+  for (const lap of [1, 3]) for (const [position] of RAMP_LAYOUT) {
+    let state = race({ map: 'palm-cove', laps: 3 });
+    const entrance = state.length * (lap - 1 + position);
+    Object.assign(state.racers[0], { lap, at: entrance - 1, lat: 0, speed: 28 });
     let height = 0;
     for (let i = 0; i < 25; i++) {
       const prediction = { ...state.racers[0] };

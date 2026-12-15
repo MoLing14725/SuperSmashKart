@@ -201,12 +201,13 @@ button { font: inherit; color: inherit; }
 
 .sel-side { width: 380px; display: flex; flex-direction: column; gap: 8px; }
 .preview {
+  flex: 1; justify-content: center;
   padding: 12px; border-radius: 20px; background: var(--panel); border: 3px solid rgba(255,255,255,0.22);
   backdrop-filter: blur(6px); display: flex; flex-direction: column; align-items: center; gap: 10px;
   box-shadow: 0 10px 24px rgba(0,0,0,0.35);
 }
 .pv-portrait {
-  width: 96px; height: 96px; border-radius: 50%; overflow: hidden; border: 5px solid #fff;
+  width: 108px; height: 108px; border-radius: 50%; overflow: hidden; border: 5px solid #fff;
   background: radial-gradient(circle at 40% 35%, color-mix(in srgb, var(--kc, #888) 55%, #fff), var(--kc, #888));
   display: flex; align-items: center; justify-content: center;
   box-shadow: 0 0 0 5px var(--kc, #888), 0 10px 20px rgba(0,0,0,0.4);
@@ -221,7 +222,7 @@ button { font: inherit; color: inherit; }
 .opts { display: flex; flex-direction: column; gap: 8px; }
 .opt {
   display: grid; grid-template-columns: 70px 28px 1fr 28px; align-items: center; gap: 4px;
-  padding: 7px 12px; border-radius: 14px; background: var(--panel); border: 3px solid rgba(255,255,255,0.18);
+  padding: 10px 12px; border-radius: 14px; background: var(--panel); border: 3px solid rgba(255,255,255,0.18);
   cursor: pointer; transition: all 0.15s;
 }
 .opt.focus { border-color: var(--gold); background: rgba(60,50,20,0.8); box-shadow: 0 0 20px rgba(255,210,63,0.35); }
@@ -239,6 +240,93 @@ button { font: inherit; color: inherit; }
 }
 .ctl { display: flex; align-items: center; gap: 2px; white-space: nowrap; }
 .ctl .kc:last-of-type { margin-right: 8px; }
+
+/* ---- track selection. The game UI has a fixed 1280 × 720 layout. */
+.course-screen {
+  display: grid; grid-template: 64px 578px / 846px minmax(0, 1fr); gap: 24px 28px;
+  padding: 22px 34px 32px;
+  background:
+    repeating-linear-gradient(-62deg, transparent 0 58px, #86adff08 58px 82px),
+    radial-gradient(ellipse at 53% 54%, #2648a9c9, #10183bea 70%, #0b1234f7);
+}
+.course-screen .sel-header { grid-column: 1 / -1; }
+.course-screen .sel-back { border: 2px solid #a4b9e555; }
+.course-screen .sel-back:focus-visible, .course-go:focus-visible { outline: 4px solid white; outline-offset: 4px; }
+.course-summary { margin-left: auto; font: 900 20px/1.3 var(--body); color: #d2e5ff; }
+.course-grid {
+  display: grid; grid-template-columns: repeat(var(--course-columns), minmax(0, 1fr)); gap: 14px;
+  align-items: center;
+}
+.course-card {
+  position: relative; width: 100%; aspect-ratio: 3 / 2; padding: 0; overflow: hidden; cursor: pointer;
+  background: #1e2e65; border: 2px solid #9aa9ce; border-radius: 15px;
+  box-shadow: 0 4px 0 #080f34, 0 6px 12px #070b2459; touch-action: manipulation;
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+.course-card:hover { border-color: white; }
+.course-card:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+.course-card[aria-pressed="true"] {
+  border-color: #fff8c5; transform: translateY(-3px); z-index: 1;
+  box-shadow: 0 0 0 3px var(--gold), 0 5px 0 2px #bc580a, 0 0 23px #ffb83a66;
+}
+.course-card svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.course-number {
+  position: absolute; top: 0; left: 0; min-width: 41px; padding: 3px 11px 5px 4px;
+  font: italic 18px/1 var(--display); background: #101842eb; color: white;
+  clip-path: polygon(0 0, 100% 0, 76% 100%, 0 100%);
+}
+.course-card[aria-pressed="true"] .course-number { background: var(--gold); color: #201e4b; }
+.course-card[aria-pressed="true"]::after {
+  content: ''; position: absolute; top: 7px; right: 7px; width: 23px; height: 23px;
+  border: 2px solid white; border-radius: 50%; box-shadow: 0 2px 0 #40210566;
+  background: #ffbe20 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath d='M9 18l6 6L27 11' fill='none' stroke='%23151d4a' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/100%;
+}
+.course-label {
+  position: absolute; inset: auto 0 0; display: grid; place-content: center;
+  height: 37px; padding-top: 5px; isolation: isolate;
+  background: #aecdfd; clip-path: polygon(0 6px, 100% 0, 100% 100%, 0 100%);
+}
+.course-label::before {
+  content: ''; position: absolute; inset: 2px 0 0; z-index: -1; clip-path: inherit;
+  background: linear-gradient(#293572, #131942 78%);
+}
+.course-name { font: 18px/1.2 var(--display); text-shadow: 0 2px 0 #0a0c2b; white-space: nowrap; }
+.course-name:lang(zh-CN) { font-size: 19px; font-weight: 900; }
+.course-card[aria-pressed="true"] .course-name { color: #fff1a0; }
+.course-card[aria-pressed="true"] .course-label { background: var(--gold); }
+.course-footer {
+  position: relative; display: grid; grid-template-rows: 170px minmax(0, 1fr) 64px;
+  background: linear-gradient(165deg, #364485, #192451 58%, #0e153a);
+  border: 2px solid #a2caff87; border-radius: 22px; box-shadow: 0 7px 0 #060d2e85;
+  padding-bottom: 25px;
+}
+.course-preview {
+  width: 100%; height: 100%; border-radius: 20px 20px 0 0;
+  clip-path: polygon(0 0, 100% 0, 100% 94%, 0 100%);
+}
+.course-details { padding: 12px 20px 0; }
+.course-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 900 16px/1.25 var(--body); color: #d5e4ff; }
+#course-distance { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#course-length:not(:empty)::after { content: ' × '; color: #99abda; }
+#course-laps { color: #ffea90; }
+.course-style { display: flex; align-items: center; letter-spacing: .5px; color: #73edff; }
+.course-style:lang(en) { font-size: 15px; }
+.course-style::before {
+  content: ''; width: 20px; height: 16px; margin-right: 8px;
+  background: repeating-conic-gradient(white 0 25%, #4055ad 0 50%) 0 0 / 8px 8px;
+  transform: skewX(-13deg);
+}
+.course-title { margin: 5px 0 10px; font: 32px/1.15 var(--display); text-shadow: 0 3px 0 #081335; color: #ffea90; }
+.course-title:lang(zh-CN) { font-weight: 900; }
+.course-plan {
+  display: block; width: 100%; height: 126px;
+  background: radial-gradient(#739aff47 1px, transparent 1.5px) center / 12px 12px, #0b143c99;
+  border-radius: 12px;
+}
+.course-hint { margin-top: 13px; font: 800 19px/1.3 var(--body); color: #f4f7ff; text-wrap: balance; }
+.course-go { margin: 0 20px; font-size: 30px; }
+.course-go:hover { transform: translateY(-3px); }
+@media (prefers-reduced-motion: reduce) { .course-card { transition: none; } }
 
 /* ---- pause */
 .pause-screen { display: flex; align-items: center; justify-content: center; background: rgba(8,10,30,0.55); backdrop-filter: blur(5px); }
@@ -366,7 +454,35 @@ button { font: inherit; color: inherit; }
 }
 .hud-minimap canvas { width: 100%; height: 100%; display: block; }
 
-/* speedo + place */
+.hud-powers { display: flex; gap: 7px; margin-top: 10px; }
+.power-timer {
+  --ring: #6dfaff;
+  display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%;
+  border: 2px solid var(--ink); box-shadow: 0 2px 0 var(--ink);
+  background: conic-gradient(var(--ring) var(--remaining), #404769 0);
+}
+.power-timer[hidden] { display: none; }
+.power-timer.magnet { --ring: #ff6b7e; }
+.power-timer img { width: 34px; height: 34px; border-radius: 50%; background: #161b3b; }
+
+/* Coin count, speedometer and place */
+.hud-coins {
+  position: relative; display: flex; align-items: baseline; justify-content: center;
+  width: 110px; height: 39px; padding: 0 11px 0 36px; margin: 0 7px 22px 0;
+  border: 2px solid #fff7dc; border-radius: 24px;
+  background: linear-gradient(#343451ed, #14122bee);
+  box-shadow: 0 0 0 2px var(--ink), 0 4px 0 var(--ink), 0 6px 10px #0004;
+  text-shadow: 0 2px 0 var(--ink); line-height: 35px;
+}
+.hud-coins img { position: absolute; width: 49px; height: 49px; top: -7px; left: -11px; }
+.hud-coins span { font-size: 30px; transform: skew(-7deg); }
+.hud-coins small { margin-left: 3px; font-size: 18px; color: #d1d6ed; }
+.hud-coins.full {
+  color: #fff17d; border-color: #ffdd58;
+  background: linear-gradient(#86511f, #392031);
+  box-shadow: 0 0 0 2px var(--ink), 0 4px 0 var(--ink), 0 0 14px #ffc130b0;
+}
+.hud-coins.full small { color: #ffdf73; }
 .hud-br { position: absolute; right: 22px; bottom: 10px; display: flex; align-items: flex-end; gap: 6px; }
 .hud-speedo { position: relative; width: clamp(120px, 17cqmin, 160px); height: clamp(120px, 17cqmin, 160px); margin-bottom: 18px; border-radius: 50%; transition: filter 0.2s; }
 .hud-speedo.boost { filter: drop-shadow(0 0 14px rgba(255,160,40,0.9)); }

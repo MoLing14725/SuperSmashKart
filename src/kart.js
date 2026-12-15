@@ -4,10 +4,11 @@ import * as THREE from 'three';
 import { PHYSICS } from './config.js';
 import { bus } from './events.js';
 import { InputController } from './input.js';
+import { differentSection } from './overpass.js';
 import {
-  RACE_RULES, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift,
+  RACE_RULES, coinSpeedFactor, courseMotion, leapAngle, leapSpeed, eventSpeed, sidePush, forkLimits, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift,
   driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor,
-  assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartDriftYaw, jumpVelocity,
+  assistStrength, islandAvoid, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartDriftYaw, jumpVelocity,
 } from './race-rules.js';
 
 const TAU = Math.PI * 2;
@@ -33,7 +34,6 @@ const RESPAWN_HANG = 0.7;
 
 const _n = new THREE.Vector3();
 const _steeringProbe = new THREE.Vector3();
-const SMART_STEERING_DRIFT_THRESHOLDS = PHYSICS.driftChargeThresholds.slice(0, 2);
 
 function neutralInput() {
   return { throttle: 0, brake: 0, steer: 0, drift: false, item: false, lookBack: false };
@@ -46,7 +46,6 @@ export class Kart {
     this.character = character || { id: 'racer', name: 'Racer', stats: {} };
     this.isPlayer = !!isPlayer;
     this.smartSteering = this.isPlayer && smartSteering;
-    this.driftChargeThresholds = this.smartSteering ? SMART_STEERING_DRIFT_THRESHOLDS : PHYSICS.driftChargeThresholds;
     this.index = index | 0;
     this.model = model || null;
 
@@ -127,12 +126,16 @@ export class Kart {
     this.speed = 0;
     this.launchThrottle = 0;
     this.radius = PHYSICS.kartRadius;
+    this.coins = 0;
+    this.shieldTimer = 0;
+    this.magnetTimer = 0;
     this.item = null;
     this.itemCount = 0;
     this.trailingItem = null;
     this.reserveItem = null;
     this.reserveItemCount = 0;
     this.trackT = 0;
+    this.motion = null;
     this.surface = 'road';
     this.onRoad = true;
     this.lateral = 0;
@@ -168,6 +171,8 @@ export class Kart {
     this._driftArmed = false;
     this._prevDrift = false;
     this._padCooldown = 0;
+    this._onBoostLane = false;
+    this._inCrossing = false;
     this._jumpCooldown = 0;
     this._wallCooldown = 0;
     this.bumpCooldown = 0;
@@ -238,9 +243,31 @@ export class Kart {
     bus.emit('kart:boost', { kart: this, source: 'star', seconds: this.starTimer, strength: 1 });
   }
 
+  collectCoins(amount, position = this.position) {
+    this.coins = Math.min(RACE_RULES.coinCap, this.coins + amount);
+    const top = this.stats.maxSpeed * this.maxSpeedScale * coinSpeedFactor(this.coins);
+    if (this.speed >= 0 && this.speed < top) {
+      const kick = Math.min(top - this.speed, RACE_RULES.coinKick * amount);
+      this.velocity.addScaledVector(this.forward, kick);
+      this.speed += kick;
+    }
+    bus.emit('coin:pickup', { kart: this, amount, position });
+  }
+
   /** kind: 'spin' | 'tumble' | 'shrink' | 'squash'. Returns true if the hit took effect. */
   applyHit(kind = 'spin') {
-    if (this.starTimer > 0 || this.invulnTimer > 0 || this.respawnTimer > 0) return false;
+    if (this.finished || this.starTimer > 0 || this.invulnTimer > 0 || this.respawnTimer > 0) return false;
+    if (this.shieldTimer > 0) {
+      this.shieldTimer = 0;
+      this.invulnTimer = RACE_RULES.shieldGrace;
+      bus.emit('shield:block', { kart: this, position: this.position });
+      return false;
+    }
+    const amount = Math.min(this.coins, RACE_RULES.coinLoss);
+    if (amount > 0) {
+      this.coins -= amount;
+      bus.emit('coin:loss', { kart: this, amount, position: this.position });
+    }
     this._cancelDrift(false);
     this.boostTimer = 0;
     this._trick = false;
@@ -292,14 +319,23 @@ export class Kart {
     let tt = fin(t) ? t : 0;
     tt = ((tt - 0.003) % 1 + 1) % 1;
     let p, tan;
-    try { p = track.getPointAt?.(tt); tan = track.getTangentAt?.(tt); } catch { p = null; }
+    const lane = (track.fork || track.islands) && forkLimits(track.map, tt, this.lateral, track.stage);
+    const lat = lane ? (lane[0]+lane[1])*.5 : 0;
+    try { p = track.getPointAt?.(tt,lat); tan = track.getTangentAt?.(tt,lat); } catch { p = null; }
     if (!p || !fin(p.x)) p = track.startPositions?.[0]?.position || new THREE.Vector3();
     const h = tan && fin(tan.x) ? Math.atan2(tan.x, tan.z) : this.heading;
     this._cancelDrift(false);
     this.velocity.set(0, 0, 0);
     this.speed = 0;
     this.heading = fin(h) ? h : 0;
-    this.position.set(p.x, (p.y || 0) + 2.6, p.z);
+    if (lane) {
+      this.lateral = lat;
+      p.x -= Math.cos(this.heading)*this.lateral;
+      p.z += Math.sin(this.heading)*this.lateral;
+    }
+    if (lane || track.overpass) p.y = track.getSurfaceInfo(p, tt).height;
+    this.motion = courseMotion(track.map, tt, lane ? this.lateral : 0, track.elapsedMs, track.stage);
+    this.position.set(p.x, (p.y || 0) + (this.motion?.height || 0) + 2.6, p.z);
     this.airborne = true;
     this.airTime = 0;
     this._fromRamp = false;
@@ -325,7 +361,8 @@ export class Kart {
     const info = this._surfaceInfo(this.position, undefined);
     if (info) {
       this._applySurfaceInfo(info);
-      this.position.y = this.groundHeight;
+      this.position.y = this.groundHeight + (this.motion?.height ?? 0);
+      this.airborne = this.motion?.kind === 'glide';
     }
     this.bodyGroup.position.set(0, 0, 0);
     this.bodyGroup.rotation.set(0, 0, 0);
@@ -355,11 +392,14 @@ export class Kart {
     this.onRoad = info.onRoad !== undefined ? !!info.onRoad : this.surface !== 'offroad';
     if (fin(info.t)) this.trackT = ((info.t % 1) + 1) % 1;
     if (fin(info.lateral)) this.lateral = info.lateral;
+    this.motion = courseMotion(this.track?.map, this.trackT, this.lateral, this.track?.elapsedMs, this.track?.stage);
   }
 
   _topSpeed() {
     let base = this.stats.maxSpeed * (fin(this.maxSpeedScale) ? this.maxSpeedScale : 1);
+    base *= coinSpeedFactor(this.coins);
     if (this.shrinkTimer > 0) base *= SHRINK_SPEED_FACTOR;
+    if (this.motion) base *= this.motion.speed;
     const offroad = this.surface === 'offroad' && this.starTimer <= 0 && !this.airborne;
     if (this.starTimer > 0) base += STAR_SPEED_BONUS;
     return roadTopSpeed(base, this.boostTimer > 0 ? this.boostStrength : 0, offroad);
@@ -403,11 +443,23 @@ export class Kart {
     _steeringProbe.x += (forwardSpeed * Math.sin(projectedHeading) + lateralSpeed * right.x) * preview;
     _steeringProbe.z += (forwardSpeed * Math.cos(projectedHeading) + lateralSpeed * right.z) * preview;
     const ahead = track.getSurfaceInfo(_steeringProbe, this.trackT);
-    const edge = track.roadWidth * 0.5 - this.radius;
-    this.steeringAssist = assistStrength(this.lateral, ahead.lateral, edge);
+    if (track.islands) {
+      const avoid = islandAvoid(track.map,this.trackT,this.lateral,ahead.lateral,forwardSpeed*1.25/track.length);
+      if (avoid) {
+        const tangent = track.getTangentAt(ahead.t,this.lateral);
+        const error = this.heading - Math.atan2(tangent.x,tangent.z) + Math.sign(avoid)*.46;
+        const correction = clamp(Math.atan2(Math.sin(error),Math.cos(error))*3.5,-turnRate,turnRate);
+        yawRate = THREE.MathUtils.lerp(yawRate,correction,Math.abs(avoid));
+      }
+    }
+    const lane = (track.fork || track.islands) && forkLimits(track.map,this.trackT,this.lateral,track.stage);
+    const centre = lane ? (lane[0]+lane[1])*.5 : 0;
+    const half = track.halfWidthAt?.(this.trackT) ?? track.roadWidth*.5;
+    const edge = (lane ? (lane[1]-lane[0])*.5 : half) - this.radius;
+    this.steeringAssist = assistStrength(this.lateral-centre, ahead.lateral-centre, edge);
     if (this.steeringAssist <= 0) return yawRate;
-    const tangent = track.getTangentAt(ahead.t);
-    const heading = Math.atan2(tangent.x, tangent.z) + Math.sign(ahead.lateral) * 0.32;
+    const tangent = track.getTangentAt(ahead.t,this.lateral);
+    const heading = Math.atan2(tangent.x, tangent.z) + Math.sign(ahead.lateral-centre) * 0.32;
     const error = this.heading - heading;
     const correction = clamp(Math.atan2(Math.sin(error), Math.cos(error)) * 3.5, -turnRate, turnRate);
     return THREE.MathUtils.lerp(yawRate, correction, this.steeringAssist);
@@ -433,6 +485,8 @@ export class Kart {
     // --- timers
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
     if (this.starTimer > 0) this.starTimer = Math.max(0, this.starTimer - dt);
+    if (this.shieldTimer > 0) this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+    if (this.magnetTimer > 0) this.magnetTimer = Math.max(0, this.magnetTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.respawnInvuln > 0) this.respawnInvuln = Math.max(0, this.respawnInvuln - dt);
     if (this.stallTimer > 0) this.stallTimer = Math.max(0, this.stallTimer - dt);
@@ -464,8 +518,12 @@ export class Kart {
     let throttle = disabled ? 0 : clamp(+raw.throttle || 0, 0, 1);
     let brake = disabled ? 0 : clamp(+raw.brake || 0, 0, 1);
     let steer = disabled ? 0 : clamp(+raw.steer || 0, -1, 1);
-    const driftHeld = !disabled && !!raw.drift;
-    const driftPressed = !disabled && (raw.driftPressed || (driftHeld && !this._prevDrift));
+    if (this.track?.worldEvents) this.motion = courseMotion(this.track.map, this.trackT, this.lateral, this.track.elapsedMs, this.track.stage);
+    const motion = this.motion;
+    const gliding = motion?.kind === 'glide';
+    const freeFall = this.airborne && !gliding;
+    const driftHeld = !disabled && !gliding && !!raw.drift;
+    const driftPressed = !disabled && !gliding && (raw.driftPressed || (driftHeld && !this._prevDrift));
     this._prevDrift = this.isPlayer ? !!raw.drift : driftHeld;
     if (this.respawnTimer > 0) { throttle = 0; brake = 0; }
 
@@ -492,18 +550,23 @@ export class Kart {
       if (vF < top) vF = Math.min(top, vF + this._boostKick);
       this._boostKick = 0;
     }
-    if (!this.airborne) {
+    if (!freeFall) {
       if (driftHeld && this.drifting && !boosting && this.starTimer <= 0 && this.surface !== 'offroad') {
         top = driftTopSpeed(top, this.driftEntrySpeed, this.driftTime + dt);
       }
       const boostAccel = boosting ? RACE_RULES.boostAccel : this.starTimer > 0 && throttle > 0 ? this.stats.accel * 1.8 : 0;
       const spinDrag = this.spinTimer > 0 ? (this.hitKind === 'tumble' ? 30 : 22) : 0;
       vF = drivingSpeed(vF, top, this.stats.accel, throttle, brake, boostAccel, spinDrag,
-        this.surface === 'offroad' && this.starTimer <= 0, dt);
+        !gliding && this.surface === 'offroad' && this.starTimer <= 0, dt);
+      if (this.starTimer <= 0) {
+        if (motion?.impact && !this._inCrossing && vF > 12) this.crossingImpact(vF);
+        vF = eventSpeed(vF, motion, dt);
+      }
+      this._inCrossing = !!motion?.impact;
       if (vF < -P.reverseMaxSpeed) vF = damp(vF, -P.reverseMaxSpeed, 8, dt);
       // slope: gravity along the forward direction
       const n = this.groundNormal;
-      if (n.y > 0.3) {
+      if (!motion && n.y > 0.3) {
         const dhds = -(n.x * fwd.x + n.z * fwd.z) / n.y;
         vF -= P.gravity * SLOPE_GRAVITY_FACTOR * dhds * dt;
       }
@@ -550,9 +613,9 @@ export class Kart {
     if (this.drifting) {
       this.driftTime += dt;
       if (!this.airborne && !this.hopping && this.surface !== 'offroad') {
-        this.driftCharge = driftChargeFor(this.driftCharge, steer * this.driftDir, this.stats.driftCharge, dt, this.smartSteering);
+        this.driftCharge = driftChargeFor(this.driftCharge, steer * this.driftDir, this.stats.driftCharge, dt);
       }
-      const lvl = driftLevelFor(this.driftCharge, this.smartSteering);
+      const lvl = driftLevelFor(this.driftCharge);
       if (lvl > this.driftLevel) {
         this.driftLevel = lvl;
         bus.emit('kart:driftLevel', { kart: this, level: lvl });
@@ -560,7 +623,7 @@ export class Kart {
     }
 
     // --- steering / yaw
-    const turnRate = steeringRate(vF, this.stats);
+    const turnRate = steeringRate(vF, this.stats) * (motion?.steer ?? 1);
     const speedAbs = Math.abs(vF);
     const driftBlend = this.isPlayer ? driftBlendFor(this.driftTime) : 1;
     let yawRate = steer * turnRate * (vF < -0.5 ? -1 : 1); // + = turning right
@@ -568,14 +631,17 @@ export class Kart {
       if (this.isPlayer) yawRate = driftYawFor(yawRate, this.driftDir, steer, turnRate, driftBlend);
       else yawRate = this.driftDir * (DRIFT_TURN_BASE + DRIFT_TURN_SPAN * steer * this.driftDir) * turnRate * DRIFT_TURN_MUL;
     } else if (this.hopping) yawRate *= 1.15;
-    if (this.airborne) yawRate *= 0.4;
+    if (freeFall) yawRate *= 0.4;
     if (this.spinTimer > 0) yawRate = 0;
-    if (this.smartSteering && this.track && !this.finished && !disabled && !this.airborne && vF > 3) {
+    if (this.smartSteering && this.track && !this.finished && !disabled && !freeFall && vF > 3) {
       yawRate = this._assistSteering(yawRate, vF, vR, turnRate);
       vF -= Math.min(Math.max(0, vF - 13), this.steeringAssist * P.brakeDecel * 0.5 * dt);
     }
     const h0 = this.heading;
-    this.heading = h0 - yawRate * dt;
+    if (gliding) {
+      const tangent = this.track.getTangentAt(this.trackT);
+      this.heading = Math.atan2(tangent.x, tangent.z) - leapAngle(this.lateral, steer, motion.leap);
+    } else this.heading = h0 - yawRate * dt;
 
     // --- recompose velocity in the old frame, then decompose in the new frame and apply grip
     let vx = fwd.x * vF + right.x * vR;
@@ -584,21 +650,28 @@ export class Kart {
     let nvF = vx * nf.x + vz * nf.z;
     let nvR = vx * nr.x + vz * nr.z;
     const mag0 = Math.hypot(nvF, nvR);
-    let grip = this.spinTimer > 0 ? 3 : NORMAL_GRIP;
-    if (this.airborne) grip = AIR_GRIP;
+    let grip = this.spinTimer > 0 ? 3 : motion?.grip ?? NORMAL_GRIP;
+    if (freeFall) grip = AIR_GRIP;
     else if (this.drifting) grip = this.isPlayer ? driftGripFor(driftBlend) : DRIFT_GRIP;
     nvR *= Math.exp(-grip * dt);
+    if (motion?.push && this.starTimer <= 0) nvR += sidePush(motion,vF) * dt;
     // Drift pushes the kart slightly outward (arcade feel)
     if (this.drifting && !this.airborne) {
       const push = this.isPlayer ? driftPushFor(steer * this.driftDir) : 0.12;
       nvR -= this.driftDir * speedAbs * push * dt * driftBlend;
     }
     const mag1 = Math.hypot(nvF, nvR);
-    if (mag1 > 1e-4 && !this.airborne && nvF > 1) {
+    if (mag1 > 1e-4 && !freeFall && nvF > 1) {
       // give most of the speed scrubbed by grip back to the forward axis (arcade: turning barely slows you)
       const target = mag1 + (mag0 - mag1) * SPEED_KEEP_IN_TURN;
       const f2 = target * target - nvR * nvR;
       if (f2 > 0) nvF = Math.max(nvF, Math.min(Math.sqrt(f2), Math.max(top, nvF)));
+    }
+    if (gliding) {
+      // The wind turns the whole velocity vector. Projecting onto the new
+      // heading each frame would bleed speed whenever the pilot steers.
+      nvF = leapSpeed(vF, motion.leap);
+      nvR = 0;
     }
     vx = nf.x * nvF + nr.x * nvR;
     vz = nf.z * nvF + nr.z * nvR;
@@ -609,7 +682,7 @@ export class Kart {
     const pos = this.position;
     pos.x += vx * dt;
     pos.z += vz * dt;
-    if (this.airborne) {
+    if (freeFall) {
       this.velocity.y -= P.gravity * dt;
       pos.y += this.velocity.y * dt;
       this.airTime += dt;
@@ -625,7 +698,21 @@ export class Kart {
       const prevGround = this.groundHeight;
       this._applySurfaceInfo(info);
       const gh = info.height;
-      if (this.airborne) {
+      const next = this.motion;
+      if (next?.kind === 'glide') {
+        if (!gliding) {
+          this._cancelDrift(false);
+          this._driftPending = this.hopY = this.hopVel = this.airTime = 0;
+          this.hopping = this._fromRamp = this._trick = false;
+          bus.emit('kart:jump', { kart: this });
+        }
+        this.airborne = true;
+        this.airTime += dt;
+        this.velocity.y = (gh + next.height - pos.y) / dt;
+        pos.y = gh + next.height;
+      } else if (gliding) {
+        this._land(gh);
+      } else if (this.airborne) {
         if (pos.y <= gh && this.velocity.y <= 0) this._land(gh);
         else if (pos.y < gh - 0.5) this._land(gh); // pushed into terrain
       } else {
@@ -642,11 +729,13 @@ export class Kart {
         }
       }
       // surface triggers
-      if (!this.airborne) {
-        if (this.surface === 'boost' && this._padCooldown <= 0) {
+      if (!next?.ground || !next.boost) this._onBoostLane = false;
+      if (!this.airborne || next?.boost) {
+        if ((this.surface === 'boost' || (next?.boost && !disabled && !this._onBoostLane)) && (this._padCooldown <= 0 || next?.kind === 'launch')) {
           this._padCooldown = RACE_RULES.padCooldown;
-          this.applyBoost(RACE_RULES.padBoost, 1, 'pad');
-        } else if (this.surface === 'jump' && this._jumpCooldown <= 0 && nvF > RACE_RULES.rampMinSpeed) {
+          this._onBoostLane = !!(next?.ground && next.boost);
+          this.applyBoost(next?.duration ?? RACE_RULES.padBoost, 1, 'pad');
+        } else if (this.surface === 'jump' && !disabled && this._jumpCooldown <= 0 && nvF > RACE_RULES.rampMinSpeed) {
           this._jumpCooldown = RACE_RULES.rampCooldown;
           this.airborne = true;
           this.airTime = 0;
@@ -688,7 +777,7 @@ export class Kart {
     if (!track?.resolveWall) return;
     for (let iter = 0; iter < 2; iter++) {
       let hit = null;
-      try { hit = track.resolveWall(this.position, this.radius, this.heading + this._bodyYaw); } catch { hit = null; }
+      try { hit = track.resolveWall(this.position, this.radius, this.heading + this._bodyYaw, this.lateral, this.trackT); } catch { hit = null; }
       if (!hit || !hit.normal || !fin(hit.depth) || hit.depth <= 0) return;
       _n.set(hit.normal.x || 0, 0, hit.normal.z || 0);
       if (_n.lengthSq() < 1e-6) return;
@@ -727,7 +816,7 @@ export class Kart {
     let bad = !fin(p.x) || !fin(p.y) || !fin(p.z) || !fin(v.x) || !fin(v.y) || !fin(v.z) || !fin(this.heading);
     if (!bad && info) {
       if (p.y < info.height - 25) bad = true;
-      const halfW = (this.track?.roadWidth || 24) / 2;
+      const halfW = info.halfWidth ?? (this.track?.roadWidth || 24) / 2;
       if (fin(info.lateral) && Math.abs(info.lateral) > halfW + 40) bad = true;
     }
     if (!bad && p.y < -500) bad = true;
@@ -738,9 +827,17 @@ export class Kart {
   }
 
   // ---- visuals ---------------------------------------------------------------------------
+  crossingImpact(speed) {
+    this._boostPitch = -.14;
+    this._landSquashVel = -2.6;
+    bus.emit('kart:wallBump', { kart: this, intensity: Math.min(.85, speed/50), impactSpeed: speed });
+  }
+
   _animate(dt, steer, throttle, onlineBodyYaw) {
     const body = this.bodyGroup;
     const tilt = this.tiltGroup;
+    // Online poses arrive directly from the prediction/interpolation pipeline.
+    if (onlineBodyYaw != null) this.motion = courseMotion(this.track.map, this.trackT, this.lateral, this.track.elapsedMs, this.track.stage);
 
     // surface alignment (pitch/roll) in kart-local frame
     const h = this.heading;
@@ -754,6 +851,7 @@ export class Kart {
     } else {
       const hs = Math.max(4, Math.abs(this.speed));
       targetPitch = clamp(-Math.atan2(this.velocity.y, hs) * 0.6, -0.4, 0.4);
+      if (this.motion?.kind === 'glide') targetRoll = -this.steerSmoothed * 0.33;
     }
     this._boostPitch = damp(this._boostPitch, 0, 3, dt);
     this._pitch = damp(this._pitch, targetPitch - this._boostPitch, this.airborne ? 4 : 12, dt);
@@ -864,6 +962,7 @@ export function resolveKartCollisions(karts) {
       const dy = b.position.y + b.hopY - a.position.y - a.hopY;
       if (Math.abs(dy) > RACE_RULES.kartContactHeight) continue;
       if (dx * dx + dz * dz >= 4 * (RACE_RULES.kartHalfLength ** 2 + RACE_RULES.kartHalfWidth ** 2)) continue;
+      if (differentSection(a.track, a.trackT, b.trackT)) continue;
       const ah = a.heading + a._bodyYaw, bh = b.heading + b._bodyYaw;
       const contact = kartHullContact(dx, dz, Math.sin(ah), Math.cos(ah), Math.sin(bh), Math.cos(bh),
         a.radius / RACE_RULES.kartRadius, b.radius / RACE_RULES.kartRadius);

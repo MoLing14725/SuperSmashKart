@@ -1,7 +1,6 @@
 // RaceManager: grid, countdown, laps (with checkpoint guard), standings, finish, wrong-way detection.
 import { bus } from './events.js';
-import { RACE } from './config.js';
-import { RACE_RULES } from './race-rules.js';
+import { RACE_RULES, courseLaps } from './race-rules.js';
 
 const goAt = RACE_RULES.countdownMs / 1000;
 const countdownMarks = [goAt - 3, goAt - 2, goAt - 1, goAt];
@@ -15,7 +14,7 @@ export class RaceManager {
    * @param {number} o.laps
    * @param {boolean} o.silent - no bus events (attract mode)
    */
-  constructor({ track, karts, player = null, laps = RACE.laps, silent = false }) {
+  constructor({ track, karts, player = null, laps = courseLaps(track.map), silent = false }) {
     this.track = track;
     this.karts = karts;
     this.player = player;
@@ -225,7 +224,7 @@ export class RaceManager {
     const k = this.player;
     if (!this.track || typeof this.track.getTangentAt !== 'function') return;
     let tan;
-    try { tan = this.track.getTangentAt(this._tOf(k)); } catch (e) { return; }
+    try { tan = this.track.getTangentAt(this._tOf(k),k.lateral); } catch (e) { return; }
     if (!tan) return;
     const tl = Math.hypot(tan.x, tan.z) || 1;
     const dot = (Math.sin(k.heading || 0) * tan.x + Math.cos(k.heading || 0) * tan.z) / tl;

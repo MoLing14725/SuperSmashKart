@@ -54,6 +54,7 @@ export class TireMarks {
     this.samples = new WeakMap();
     this.ends = new Float64Array(PAIRS);
     this.left = new THREE.Vector3();
+    this.vertex = new THREE.Vector3();
     this.right = new THREE.Vector3();
     this.current = new Float32Array(12);
 
@@ -101,8 +102,8 @@ export class TireMarks {
   _sample(kart) {
     let last = this.samples.get(kart);
     const p = kart.position;
-    const edge = (kart.track?.roadWidth ?? 24) * 0.5 - 1.2;
-    if (!p || !kart.drifting || kart.surface !== 'road' || kart.speed < 8 || kart.airborne || kart.hopping ||
+    const edge = (kart.track?.halfWidthAt?.(kart.trackT) ?? (kart.track?.roadWidth ?? 24) * 0.5) - 1.2;
+    if (!p || !kart.drifting || (kart.motion && (!kart.motion.ground || kart.motion.kind === 'water')) || kart.surface !== 'road' || kart.speed < 8 || kart.airborne || kart.hopping ||
         kart.hopY > 0.06 || kart.respawnTimer > 0 || kart.spinTimer > 0 || Math.abs(kart.lateral ?? 0) > edge) {
       if (last) last.active = false;
       return;
@@ -166,6 +167,7 @@ export class TireMarks {
     const slopeX = normal?.y > 0.2 ? -normal.x / normal.y : 0;
     const slopeZ = normal?.y > 0.2 ? -normal.z / normal.y : 0;
     const verts = this.current;
+    const bank = kart.track?.frame?.at(p,kart.trackT);
     for (let i = 0; i < 4; i++) {
       const wheel = i < 2 ? left : right;
       const sign = i % 2 === 0 ? 1 : -1;
@@ -174,6 +176,7 @@ export class TireMarks {
       verts[j] = x;
       verts[j + 1] = p.y + (x - p.x) * slopeX + (z - p.z) * slopeZ + MARK_LIFT;
       verts[j + 2] = z;
+      if (bank) this.vertex.fromArray(verts,j).applyMatrix4(bank).toArray(verts,j);
     }
   }
 

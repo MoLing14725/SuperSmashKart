@@ -17,6 +17,8 @@ const STARS_PER = 5;
 const STREAKS = 38;
 const STREAK = 2;
 const WHEEL_SPARK = 3;
+const BUBBLE = 4;
+const FOAM = 5;
 const GROUND_SMOKE = -1;
 
 const DRIFT_COLORS = [0xffffff, 0x3fb8ff, 0xff9a1f, 0xe040fb];
@@ -114,10 +116,9 @@ const POINT_VERT = /* glsl */`
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
     gl_PointSize = aSize * uScale / max(0.2, -mv.z);
-    if (aShape < -0.5 || aShape > 2.5) {
-      vec3 worldPos = (modelMatrix * vec4(position, 1.0)).xyz;
-      vec3 normal = mat3(viewMatrix) * aGroundPlane.xyz;
-      vGround = vec3(dot(aGroundPlane.xyz, worldPos) - aGroundPlane.w, normal.xy * aSize);
+    if (aShape < -0.5 || (aShape > 2.5 && aShape < 3.5)) {
+      vec3 normal = mat3(modelViewMatrix) * aGroundPlane.xyz;
+      vGround = vec3(dot(aGroundPlane.xyz, position) - aGroundPlane.w, normal.xy * aSize);
     } else {
       vGround = vec3(0.0);
     }
@@ -143,7 +144,20 @@ const POINT_FRAG = /* glsl */`
     p = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
     vec3 color = vColor.rgb;
     float a;
-    if (vShape > 2.5) {
+    if (vShape > 4.5) {
+      // A broken white crest, aligned with the projected wake of each hull.
+      vec2 q = vec2(p.x, p.y * 2.8);
+      float crest = length(q + vec2(0.12, 0.0));
+      float froth = length(q - vec2(0.15, 0.08));
+      float bead = length(p - vec2(0.26, -0.13));
+      a = 1.0 - smoothstep(.18, .34, min(crest, froth * 1.35));
+      a = max(a, 1.0 - smoothstep(.027, .052, bead));
+    } else if (vShape > 3.5) {
+      float r = length(p);
+      float rim = 1.0 - smoothstep(0.014, 0.068, abs(r - 0.405));
+      float glint = 1.0 - smoothstep(0.015, 0.12, length(p + vec2(0.18, 0.22)));
+      a = 0.58 * rim + glint + 0.08 * (1.0 - smoothstep(0.32, 0.42, r));
+    } else if (vShape > 2.5) {
       vec2 center = p + vec2(0.10, 0.0);
       float radius = length(center);
       float core = 1.0 - smoothstep(0.026, 0.125, radius);
@@ -171,7 +185,7 @@ const POINT_FRAG = /* glsl */`
         a = max(a * 0.37, star);
       }
     }
-    if (vShape < -0.5 || vShape > 2.5) {
+    if (vShape < -0.5 || (vShape > 2.5 && vShape < 3.5)) {
       // Use the unrotated billboard coordinates to feather before the road occludes it.
       vec2 offset = vec2(gl_PointCoord.x - 0.5, 0.5 - gl_PointCoord.y);
       float fadeEnd = vShape > 2.5 ? 0.15 : 0.24;
@@ -258,7 +272,7 @@ class PointPool {
     this.grav[i] = grav;
     this.drag[i] = drag;
     this.shape[i] = shape;
-    const directional = shape === STREAK || shape === WHEEL_SPARK;
+    const directional = shape === STREAK || shape === WHEEL_SPARK || shape === FOAM;
     this.spin[i] = directional ? 0 : spin;
     this.rot[i] = directional ? spin : Math.random() * Math.PI * 2;
     this.size[i] = s0;
@@ -297,7 +311,7 @@ class PointPool {
       col[i4 + 1] = c0[i3 + 1] + (c1[i3 + 1] - c0[i3 + 1]) * f;
       col[i4 + 2] = c0[i3 + 2] + (c1[i3 + 2] - c0[i3 + 2]) * f;
       const fin = this.fadeIn ? Math.min(1, f * 6) : 1;
-      const fade = shape[i] === WHEEL_SPARK ? 1 - f * f * f : (1 - f) * (1 - f * 0.6);
+      const fade = shape[i] === WHEEL_SPARK || shape[i] === FOAM ? 1 - f * f * f : (1 - f) * (1 - f * 0.6);
       col[i4 + 3] = a0[i] * fin * fin * fade;
     }
     this.alive = alive;
@@ -529,11 +543,11 @@ function createContactShadows() {
       varying vec2 local;
       void main() {
         vec2 d = abs(local);
-        vec2 body = max(d - vec2(0.36, 0.62), 0.0) / vec2(0.93, 1.04);
-        vec2 wheel = (d - vec2(0.65, 0.72)) / vec2(0.36, 0.49);
-        float ao = 0.67 * (1.0 - smoothstep(0.0, 1.0, dot(body, body)));
-        ao += 0.37 * (1.0 - smoothstep(0.0, 1.0, dot(wheel, wheel)));
-        gl_FragColor = vec4(0.009, 0.006, 0.027, strength * min(ao, 0.93));
+        vec2 body = max(d - vec2(0.32, 0.58), 0.0) / vec2(0.74, 0.83);
+        vec2 wheel = (d - vec2(0.65, 0.72)) / vec2(0.3, 0.42);
+        float ao = 0.56 * (1.0 - smoothstep(0.0, 1.0, dot(body, body)));
+        ao += 0.50 * (1.0 - smoothstep(0.0, 1.0, dot(wheel, wheel)));
+        gl_FragColor = vec4(0.027, 0.023, 0.045, strength * min(ao, 0.89));
         #include <colorspace_fragment>
       }`,
   });
@@ -730,6 +744,7 @@ export class Effects {
     on('kart:boost', (d) => {
       if (!d.kart) return;
       const st = this._state(d.kart);
+      if (d.source === 'pad' && d.kart.motion?.kind === 'glide') st.ringBurst = true;
       if (d.source === 'mushroom' || d.source === 'item') st.bigBoost = true;
       if (d.source !== 'miniTurbo') st.boostLevel = 0;
     });
@@ -862,7 +877,7 @@ export class Effects {
     if (trigger) state.boostLevel = Math.min(3, Math.max(1, state.pendingTurbo | 0));
     state.pendingTurbo = 0;
     const launchRev = finite(kart.launchRev);
-    const tireSmoke = (drifting || launchRev > 0) && kart.surface !== 'offroad';
+    const tireSmoke = (drifting || launchRev > 0) && kart.surface !== 'offroad' && (!kart.motion || (kart.motion.ground && kart.motion.kind !== 'water'));
     const wanted = tireSmoke || boost > 0 || trigger;
     const distance = kart.isPlayer ? 0 : this.camera.position.distanceToSquared(kart.position);
     if (distance > 72 ** 2 || kart.respawnTimer > 0) {
@@ -914,6 +929,7 @@ export class Effects {
   }
 
   _contactShadow(k) {
+    if (k.motion?.kind === 'glide') return;
     const ground = k.groundHeight;
     if (!Number.isFinite(ground) || !this.camera || k.respawnTimer > 0 || k.object3D?.visible === false) return;
     const dist = this.camera.position.distanceToSquared(k.position);
@@ -928,6 +944,8 @@ export class Effects {
     _m.makeBasis(_v2, normal, _v).scale(_s.set(scale, 1, scale));
     _m.setPosition(k.position.x, ground + (k.surface === 'boost' ? 0.052 : 0.032), k.position.z);
     const i = this.contacts.count++;
+    const bank = k.track?.frame?.at(k.position,k.trackT);
+    if (bank) _m.premultiply(bank);
     this.contacts.setMatrixAt(i, _m);
     const fade = 1 - THREE.MathUtils.smoothstep(dist, 60 ** 2, 95 ** 2);
     this.contacts.geometry.attributes.contact.setX(i, fade * (1 - lift / 3) / (1 + lift * 1.8));
@@ -954,6 +972,44 @@ export class Effects {
     const dir = finite(k.driftDir, 1);
     const boost = finite(k.boostTimer);
     if (this.unityVfx.available) this._emitUnityVfx(k, st, dt, scale, fwd, drifting, boost);
+    if (st.ringBurst) {
+      st.ringBurst = false;
+      for (let i = 0; i < 16; i++) {
+        const angle = i * Math.PI / 8;
+        const x = Math.cos(angle), y = Math.sin(angle);
+        add.spawn(k.position.x + _right.x * 1.7 * x, k.position.y + 1 + y, k.position.z + _right.z * 1.7 * x,
+          vx * .78 + _right.x * 5 * x, vy * .78 + 5 * y, vz * .78 + _right.z * 5 * x,
+          .3, .65, .08, C.white, i % 2 ? C.yellow : C.waterEnd, 1, 0, .2, 1);
+      }
+    }
+    const wet = k.motion?.kind === 'water' || k.motion?.kind === 'dive';
+    const submerged = wet && k.position.y < -0.65;
+    if (wet && (!st.wet || st.submerged !== submerged) && !airborne && absSpeed > 8) {
+      this._burstSplash(k.position, { scale: k.isPlayer ? 1 : .66 });
+    }
+    st.wet = wet;
+    st.submerged = submerged;
+    if (wet && absSpeed > 2 && !airborne && this.camera.position.distanceToSquared(k.position) < 60 ** 2) {
+      const amount = Math.min(1, absSpeed / 32) * (k.isPlayer ? 1 : .42);
+      st.spray = (st.spray || 0) + dt * amount * (submerged ? 40 : 100);
+      while (st.spray >= 1) {
+        st.spray -= 1;
+        st.leftSpray = !st.leftSpray;
+        const side = st.leftSpray ? -1 : 1;
+        const anchor = submerged ? (st.leftSpray ? 'propellerL' : 'propellerR') : (st.leftSpray ? 'wakeL' : 'wakeR');
+        this._anchor(k, anchor, -side * (submerged ? .67 : .94), submerged ? .36 : .08, -1.48, _v);
+        const out = side * (submerged ? rand(.4, 1.5) : rand(2, 5));
+        if (submerged) {
+          add.spawn(_v.x, _v.y, _v.z, vx*.44 + _right.x*out, vy*.44 + rand(.9,2.6), vz*.44 + _right.z*out,
+            rand(.28,.62), rand(.07,.17)*scale, .27*scale, C.water, C.waterEnd, .82, -1.4, .6, BUBBLE);
+        } else {
+          const dx = _right.x*out, dz = _right.z*out;
+          const angle = this._streakAngle(_v, dx - vx*.65, 0, dz - vz*.65);
+          smoke.spawn(_v.x, Math.max(.035, _v.y), _v.z, vx*.35 + dx, rand(.25,1.3), vz*.35 + dz,
+            rand(.19,.34), .39*scale, rand(.86,1.38)*scale, C.white, C.water, .87, 5, .8, FOAM, angle);
+        }
+      }
+    }
 
     // ---- drift sparks / tire smoke
     if (drifting) {
@@ -997,7 +1053,7 @@ export class Effects {
     }
 
     const launchRev = finite(k.launchRev);
-    if (!this.unityVfx.available && (drifting || launchRev > 0) && k.surface !== 'offroad') {
+    if (!wet && !this.unityVfx.available && (drifting || launchRev > 0) && k.surface !== 'offroad') {
       st.smoke += dt * (launchRev > 0 ? 14 + 24 * launchRev : lvl ? 6 : 12);
       while (st.smoke >= 1) {
         st.smoke -= 1;
@@ -1038,7 +1094,7 @@ export class Effects {
       st.boostLevel = 0;
       st.bigBoost = false;
       // idle exhaust puffs while pulling away
-      if (finite(k.input?.throttle) > 0.2 && absSpeed < 14 && !airborne) {
+      if (!wet && finite(k.input?.throttle) > 0.2 && absSpeed < 14 && !airborne) {
         st.puff += dt * 7;
         while (st.puff >= 1) {
           st.puff -= 1;
@@ -1050,7 +1106,7 @@ export class Effects {
     }
 
     // ---- offroad dust & grass flecks
-    if (k.surface === 'offroad' && absSpeed > 4 && !airborne) {
+    if (!wet && k.surface === 'offroad' && absSpeed > 4 && !airborne) {
       const rate = Math.min(1, absSpeed / 30);
       st.dust += dt * 21 * rate;
       st.fleck += dt * 14 * rate;

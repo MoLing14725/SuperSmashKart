@@ -54,6 +54,7 @@ export class AudioEngine {
     this._pendingSong = null;
     this._rouletteTimer = 0;
     this._rouletteActive = false;
+    this._nextCoinChime = 0;
     this._offs = [];
 
     this._onGesture = () => this.unlock();
@@ -145,6 +146,29 @@ export class AudioEngine {
     on('item:pickup', (d) => { if (isP(d.kart)) this.chime(); });
     on('item:roulette', (d) => { if (isP(d.kart)) { this._rouletteActive = true; this._rouletteTimer = 0; this._rouletteElapsed = 0; } });
     on('item:got', (d) => { if (isP(d.kart)) { this._rouletteActive = false; this.gotItem(); } });
+    on('coin:pickup', ({ kart, amount }) => {
+      if (!isP(kart)) return;
+      const t = this.ctx.currentTime;
+      if (t < this._nextCoinChime) return; // A magnet may collect a whole cluster at once.
+      this._nextCoinChime = t + 0.065;
+      this._osc('sine', 1175, t, 0.095, 0.19);
+      this._osc('triangle', 1760, t + 0.038, 0.22, 0.1);
+      if (amount > 1) this._osc('sine', 2349, t + 0.085, 0.2, 0.08);
+    });
+    on('coin:loss', ({ kart }) => {
+      if (!isP(kart)) return;
+      const t = this.ctx.currentTime;
+      this._osc('triangle', 988, t, 0.11, 0.12);
+      this._osc('triangle', 659, t + 0.06, 0.15, 0.12);
+      this._osc('sine', 494, t + 0.12, 0.19, 0.14);
+    });
+    on('shield:block', ({ kart }) => {
+      if (!isP(kart)) return;
+      const t = this.ctx.currentTime;
+      this._noise(t, 0.14, 0.14, 'bandpass', 3700, 1.3);
+      this._osc('sine', 784, t, 0.32, 0.18);
+      this._osc('sine', 1568, t, 0.17, 0.09);
+    });
     on('item:use', (d) => { if (isP(d.kart)) this.throwSound(d.item); });
     on('item:block', (d) => { if (isP(d.kart)) this.beep(610, 0.15, 'triangle', 0.18); });
     on('item:hit', (d) => { if (isP(d.by) && !isP(d.kart)) this.beep(1320, 0.12, 'square', 0.08); });
@@ -314,6 +338,26 @@ export class AudioEngine {
   }
   throwSound(item) {
     const t = this.ctx.currentTime;
+    if (item === 'coin_pouch') return; // coin:pickup supplies the jingle
+    if (item === 'shield') {
+      this._osc('sine', 392, t, 0.32, 0.17);
+      this._osc('sine', 587, t + 0.05, 0.32, 0.15);
+      this._osc('sine', 784, t + 0.1, 0.35, 0.13);
+      return;
+    }
+    if (item === 'magnet') {
+      for (let i = 0; i < 3; i++) {
+        const start = t + 0.08 * i;
+        const tone = this._osc('triangle', 294, start, 0.16, 0.15);
+        tone.o.frequency.exponentialRampToValueAtTime(588 + 147 * i, start + 0.1);
+      }
+      return;
+    }
+    if (item === 'pulse') {
+      this._osc('sine', 200, t, 0.42, 0.44).o.frequency.exponentialRampToValueAtTime(38, t + 0.33);
+      this._noise(t, 0.4, 0.25, 'bandpass', 3200, 1).f.frequency.exponentialRampToValueAtTime(240, t + 0.38);
+      return;
+    }
     if (item === 'mushroom' || item === 'triple_mushroom') return; // kart:boost {source:'item'} plays the whoosh
     if (item === 'star') {
       [72, 76, 79, 84, 88, 91].forEach((m, i) => this._osc('square', mtof(m), t + i * 0.05, 0.1, 0.06));

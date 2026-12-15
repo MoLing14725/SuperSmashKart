@@ -161,6 +161,18 @@ export class ChaseCamera {
         fovTarget = 62;
       } else {
         this._raceDesired(kart, info, lookBack, speedFrac, boostAmt);
+        // Follow the continuous launch arc in kart space. Absolute vertical
+        // lag would put the chase camera below the rim on takeoff, then
+        // leave the kart near the bottom of the frame on approach.
+        if (mode === 'race' && kart.motion?.kind === 'glide') {
+          this.camY += kp.y - this.lastKartY;
+          yRate = 8;
+          if (!lookBack) {
+            const lift = smoothstep(clamp(kart.motion.height / 6, 0, 1));
+            this._desired.y += 1.8 * lift;
+            this._desiredLook.y -= .55 * lift;
+          }
+        }
         if (mode === 'countdown') { posRate = 3; yRate = 3; lookRate = 4; }
         else fovTarget = this.baseFov + speedFrac * 9 + boostAmt * 6;
         if (lookBack !== this.lookBack) {
@@ -172,6 +184,7 @@ export class ChaseCamera {
         }
       }
 
+      this.lastKartY = kp.y;
       // --- smooth (relative to the kart so there is no speed-dependent lag)
       const kp2 = k(posRate, dt);
       this.offset.x = lerp(this.offset.x, this._desired.x, kp2);
@@ -237,6 +250,7 @@ export class ChaseCamera {
     this.offset.copy(this._desired);
     this.lookOffset.copy(this._desiredLook);
     this.camY = info.pos.y + this._desired.y;
+    this.lastKartY = info.pos.y;
     this.roll = 0;
     this.shake = 0;
     this.initialized = true;

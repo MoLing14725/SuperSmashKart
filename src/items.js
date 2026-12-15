@@ -1,8 +1,9 @@
 // Items: item boxes, roulette, projectiles & hazards. See ARCHITECTURE.md §3.
 import * as THREE from 'three';
-import { ONLINE_ITEM_CYCLE, RACE_RULES, kartHullHit } from './race-rules.js';
+import { ONLINE_ITEM_CYCLE, RACE_RULES, kartHullHit, separated } from './race-rules.js';
 import { PHYSICS, ITEMS, ITEM_TRAIL_DISTANCE, ITEM_TRAIL_HEIGHT, TRAILABLE_ITEMS } from './config.js';
 import { bus } from './events.js';
+import { differentSection } from './overpass.js';
 
 // models.js is owned by another agent; load it defensively so a missing/broken module never breaks items.
 let createItemModelFn = null;
@@ -45,19 +46,17 @@ const MAX_BANANAS = 24;
 const MAX_SHELLS = 24;
 
 // Weighted distribution by place (1..8). Columns follow ITEMS order:
-// mushroom, triple_mushroom, banana, green_shell, red_shell, star, lightning, blue_shell
+// mushroom, triple, banana, green, red, star, lightning, blue, pouch, shield, magnet, pulse
 const WEIGHTS = [
-  /*1*/ [10, 0, 45, 37, 8, 0, 0, 0],
-  /*2*/ [22, 4, 22, 24, 24, 2, 0, 2],
-  /*3*/ [24, 10, 12, 18, 30, 3, 0, 3],
-  /*4*/ [22, 18, 8, 12, 30, 6, 1, 3],
-  /*5*/ [20, 26, 5, 8, 27, 10, 2, 2],
-  /*6*/ [18, 30, 3, 5, 24, 14, 4, 2],
-  /*7*/ [12, 34, 0, 3, 20, 22, 7, 2],
-  /*8*/ [8, 36, 0, 0, 16, 28, 10, 2],
+  /*1*/ [10, 0, 45, 37, 8, 0, 0, 0, 18, 12, 6, 3],
+  /*2*/ [22, 4, 22, 24, 24, 2, 0, 2, 14, 12, 7, 7],
+  /*3*/ [24, 10, 12, 18, 30, 3, 0, 3, 10, 11, 9, 10],
+  /*4*/ [22, 18, 8, 12, 30, 6, 1, 3, 9, 10, 10, 11],
+  /*5*/ [20, 26, 5, 8, 27, 10, 2, 2, 8, 9, 11, 12],
+  /*6*/ [18, 30, 3, 5, 24, 14, 4, 2, 7, 8, 12, 13],
+  /*7*/ [12, 34, 0, 3, 20, 22, 7, 2, 6, 7, 13, 14],
+  /*8*/ [8, 36, 0, 0, 16, 28, 10, 2, 5, 6, 14, 15],
 ];
-const ITEM_ORDER = ['mushroom', 'triple_mushroom', 'banana', 'green_shell', 'red_shell', 'star', 'lightning', 'blue_shell'];
-const ROULETTE_CYCLE = ITEMS && ITEMS.length ? ITEMS : ITEM_ORDER;
 
 function rouletteDisplay(pool, seed, elapsed, duration) {
   const slowAt = Math.max(0, duration - 0.4);
@@ -69,7 +68,7 @@ function rouletteDisplay(pool, seed, elapsed, duration) {
 function closeToItemBox(kart, box) {
   const dx = kart.position.x - box.base.x, dz = kart.position.z - box.base.z;
   const dy = kart.position.y + 0.6 - box.base.y;
-  return dx * dx + dz * dz < 2.35 ** 2 && Math.abs(dy) < 2.25;
+  return dx * dx + dz * dz < 2.35 ** 2 && Math.abs(dy) < 2.25 && !differentSection(kart.track, kart.trackT, box.t);
 }
 
 function itemChassisContact(item, kart, shell) {
@@ -251,6 +250,7 @@ export class ItemSystem {
     this.boxes = [];
     this.onlineBoxesReady = false;
     this.entities = [];   // active projectiles/hazards
+    this.pulses = [];
     this.pools = new Map(); // type -> holder[]
     this.trailing = new Map(); // kart -> held item mesh
     this.roulettes = new Map(); // kart -> { slot, timer, duration, seed, final }
@@ -266,14 +266,16 @@ export class ItemSystem {
       const p = positions[i];
       if (!p) continue;
       const base = new THREE.Vector3(finite(p.x), finite(p.y), finite(p.z));
+      let t;
       try {
         const info = track.getSurfaceInfo?.(base);
+        t = info?.t;
         if (info && Number.isFinite(info.height) && base.y < info.height + 1.1) base.y = info.height + 1.3;
       } catch (_) { /* ignore */ }
       const holder = buildItemVisual('item_box');
       holder.position.copy(base);
       this.group.add(holder);
-      this.boxes.push({ index: i, base, holder, active: true, timer: 0, scaleT: 1, phase: i * 0.7 });
+      this.boxes.push({ index: i, base, t, holder, active: true, timer: 0, scaleT: 1, phase: i * 0.7 });
     }
   }
 
@@ -296,6 +298,7 @@ export class ItemSystem {
       if (e.dead || !e.hazard) continue;
       if (e.type === 'blue_shell') continue;
       if (e.type === 'banana' && e.flying) continue;
+      if (this.track?.overpass) { e.hazard.t = e.t; e.hazard.lateral = e.lat; }
       out.push(e.hazard);
     }
     return out;
@@ -307,7 +310,7 @@ export class ItemSystem {
     const r = remoteDraw ? this._onlineRoulette : this.roulettes.get(kart);
     o.spinning = !!r;
     o.slot = r?.slot ?? null;
-    o.displayItem = r ? rouletteDisplay(remoteDraw ? ONLINE_ITEM_CYCLE : ROULETTE_CYCLE, r.seed, r.timer, r.duration) : kart?.item ?? null;
+    o.displayItem = r ? rouletteDisplay(remoteDraw ? ONLINE_ITEM_CYCLE : ITEMS, r.seed, r.timer, r.duration) : kart?.item ?? null;
     o.count = kart?.itemCount ?? 0;
     return o;
   }
@@ -427,7 +430,8 @@ export class ItemSystem {
         const r = kartRadius(k) + BOX_PICK_RADIUS;
         const dx = k.position.x - b.base.x, dz = k.position.z - b.base.z;
         const dy = (k.position.y + 0.6) - b.base.y;
-        if (dx * dx + dz * dz < r * r && Math.abs(dy) < 2.6 && this._pickupBox(b, k)) break;
+        if (dx * dx + dz * dz < r * r && Math.abs(dy) < 2.6 &&
+            !differentSection(this.track, k.trackT, b.t) && this._pickupBox(b, k)) break;
       }
     }
     if (onlineRace) this.onlineBoxesReady = true;
@@ -438,7 +442,7 @@ export class ItemSystem {
     const slot = kart.item == null ? 0 : 1;
     const final = this._rollItem(kart);
     const duration = kart.isPlayer ? ROULETTE_PLAYER : ROULETTE_AI_MIN + Math.random() * (ROULETTE_AI_MAX - ROULETTE_AI_MIN);
-    this.roulettes.set(kart, { slot, timer: 0, duration, final, seed: (Math.random() * ROULETTE_CYCLE.length) | 0 });
+    this.roulettes.set(kart, { slot, timer: 0, duration, final, seed: (Math.random() * ITEMS.length) | 0 });
     b.active = false;
     b.timer = BOX_RESPAWN;
     b.holder.visible = false;
@@ -458,15 +462,15 @@ export class ItemSystem {
       || this.karts.some(k => k && (k.item === 'blue_shell' || k.reserveItem === 'blue_shell' ||
         this.roulettes.get(k)?.final === 'blue_shell'));
     let total = 0;
-    for (let i = 0; i < ITEM_ORDER.length; i++) {
-      if (ITEM_ORDER[i] === 'blue_shell' && (blueActive || place === 1)) continue;
+    for (let i = 0; i < ITEMS.length; i++) {
+      if (ITEMS[i] === 'blue_shell' && (blueActive || place === 1)) continue;
       total += weights[i];
     }
     let r = Math.random() * total;
-    for (let i = 0; i < ITEM_ORDER.length; i++) {
-      if (ITEM_ORDER[i] === 'blue_shell' && (blueActive || place === 1)) continue;
+    for (let i = 0; i < ITEMS.length; i++) {
+      if (ITEMS[i] === 'blue_shell' && (blueActive || place === 1)) continue;
       r -= weights[i];
-      if (r <= 0) return ITEM_ORDER[i];
+      if (r < 0) return ITEMS[i];
     }
     return 'banana';
   }
@@ -499,6 +503,7 @@ export class ItemSystem {
 
   // ------------------------------------------------------------------ using items
   _updateUse(dt) {
+    this.pulses.length = 0;
     for (const kart of this.karts) {
       if (!kart) continue;
       const s = this._getState(kart);
@@ -523,6 +528,18 @@ export class ItemSystem {
       }
       this._useItem(kart);
     }
+    // Resolve after all inputs so a shield used this frame can block the wave
+    // regardless of grid order, just as in a room.
+    for (const source of this.pulses) {
+      for (const target of this.karts) {
+        if (!target || target === source || target.finished) continue;
+        if (target.position.distanceToSquared(source.position) <= RACE_RULES.pulseRadius ** 2 &&
+            !differentSection(this.track, source.trackT, target.trackT) &&
+            !separated(this.track?.map,source.trackT,source.lateral,target.lateral)) {
+          this._hitKart(target, 'spin', 'pulse', source);
+        }
+      }
+    }
   }
 
   _useItem(kart) {
@@ -539,6 +556,13 @@ export class ItemSystem {
         case 'blue_shell': this._spawnBlue(kart); break;
         case 'star': kart.startStar?.(PHYSICS.starTime); break;
         case 'lightning': this._lightning(kart); break;
+        case 'coin_pouch':
+          kart.collectCoins(2);
+          kart.applyBoost(RACE_RULES.pouchBoost);
+          break;
+        case 'shield': kart.shieldTimer = RACE_RULES.shieldTime; break;
+        case 'magnet': kart.magnetTimer = RACE_RULES.magnetTime; break;
+        case 'pulse': this.pulses.push(kart); break;
         default: return;
       }
     } catch (err) {
@@ -603,8 +627,8 @@ export class ItemSystem {
     try {
       const info = tr.getSurfaceInfo(pos, e ? e.t : undefined);
       if (info) {
-        if (e && Number.isFinite(info.t)) e.t = info.t;
-        if (Number.isFinite(info.height)) return info.height;
+        if (e && Number.isFinite(info.t)) { e.t = info.t; e.lat = info.lateral; e.surface = info.surface; }
+        if (Number.isFinite(info.height)) return info.height + (tr.itemLift?.(info.t) ?? 0);
       }
     } catch (_) { /* ignore */ }
     return pos.y;
@@ -614,7 +638,7 @@ export class ItemSystem {
     const e = {
       type, owner, dead: false, age: 0,
       pos: pos.clone(), previous: pos.clone(), vel: new THREE.Vector3(),
-      t: finite(owner?.trackT, undefined),
+      t: Number.isFinite(owner?.trackT) ? owner.trackT : undefined, lat: owner?.lateral,
       bounces: 0, life: 0, flying: false,
       holder: this._acquire(type),
       target: null, phase: 'travel', hoverTimer: 0, spin: Math.random() * 6,
@@ -681,7 +705,6 @@ export class ItemSystem {
     _v2.copy(kart.position);
     _v2.y += 2.5;
     const e = this._makeEntity('blue_shell', kart, _v2);
-    e.t = finite(kart.trackT, e.t);
     if (!Number.isFinite(e.t)) {
       try { e.t = this.track.getSurfaceInfo(kart.position)?.t ?? 0; } catch (_) { e.t = 0; }
     }
@@ -712,7 +735,7 @@ export class ItemSystem {
     const fwd = kartForward(kart, _v3);
     let best = null, bestD = Infinity;
     for (const k of this.karts) {
-      if (!k || k === kart || !k.position) continue;
+      if (!k || k === kart || !k.position || differentSection(this.track, kart.trackT, k.trackT)) continue;
       _v2.subVectors(k.position, kart.position);
       if (_v2.dot(fwd) <= 0) continue;
       const d = _v2.lengthSq();
@@ -752,7 +775,7 @@ export class ItemSystem {
     if (e.flying) {
       e.vel.y -= PHYSICS.gravity * 0.8 * dt;
       e.pos.addScaledVector(e.vel, dt);
-      const wall = this._wall(e.pos, e.radius);
+      const wall = this._wall(e);
       if (wall) {
         _v1.copy(wall.normal); _v1.y = 0; _v1.normalize();
         e.pos.addScaledVector(_v1, wall.depth);
@@ -763,6 +786,8 @@ export class ItemSystem {
       if (e.pos.y <= g && e.vel.y < 0) { e.pos.y = g; e.flying = false; e.vel.set(0, 0, 0); }
       e.holder.rotation.x += dt * 9;
     } else {
+      // Dropped peels stay on the moving deck after they have settled.
+      if (this.track?.onBridge?.(e.t)) e.pos.y = this._groundHeight(e.pos, e);
       e.holder.rotation.x *= Math.max(0, 1 - dt * 12);
       // settle wobble right after dropping
       if (e.age < 0.6) e.holder.scale.setScalar(1 + Math.sin(e.age * 18) * 0.15 * (1 - e.age / 0.6));
@@ -771,11 +796,11 @@ export class ItemSystem {
     e.holder.position.copy(e.pos);
   }
 
-  _wall(pos, r) {
+  _wall(e) {
     const tr = this.track;
     if (!tr?.resolveWall) return null;
     try {
-      const w = tr.resolveWall(pos, r);
+      const w = tr.overpass ? tr.resolveWall(e.pos, e.radius, undefined, e.lat, e.t) : tr.resolveWall(e.pos, e.radius);
       if (w && w.normal && Number.isFinite(w.depth)) return w;
     } catch (_) { /* ignore */ }
     return null;
@@ -793,7 +818,7 @@ export class ItemSystem {
     for (let s = 0; s < steps; s++) {
       e.pos.x += e.vel.x * sdt;
       e.pos.z += e.vel.z * sdt;
-      const wall = this._wall(e.pos, e.radius);
+      const wall = this._wall(e);
       if (wall) {
         _v1.copy(wall.normal); _v1.y = 0;
         if (_v1.lengthSq() < 1e-6) continue;
@@ -809,14 +834,21 @@ export class ItemSystem {
         }
       }
     }
+    const canFall = !this.track?.overpass || e.surface === 'jump' || e.vel.y < 0;
     const g = this._groundHeight(e.pos, e) + SHELL_HOVER;
-    // follow the ground but allow short falls off ramps
-    if (e.pos.y > g + 0.05) { e.vel.y -= PHYSICS.gravity * dt; e.pos.y += e.vel.y * dt; if (e.pos.y < g) { e.pos.y = g; e.vel.y = 0; } }
+    // Follow descending decks. A shell launched from a ramp may still fall.
+    if (canFall && !this.track?.itemLift?.(e.t) && e.pos.y > g + 0.05) { e.vel.y -= PHYSICS.gravity * dt; e.pos.y += e.vel.y * dt; if (e.pos.y < g) { e.pos.y = g; e.vel.y = 0; } }
     else { e.pos.y = g; e.vel.y = 0; }
     e.spin += dt * 16;
     const h = e.holder;
     h.position.copy(e.pos);
     h.rotation.set(0, e.spin, 0);
+  }
+
+  _projectileLine(track,t,lat) {
+    if (!track.onFork?.(t)) return track.getPointAt(t);
+    const side = lat<track.branches.mid ? -1 : 1;
+    return track.getLanePoint(t, (track.branches.mid+side*13.2)*.5);
   }
 
   _steerRed(e, dt) {
@@ -828,13 +860,14 @@ export class ItemSystem {
     if (tgt && tgt.position) {
       _v2.subVectors(tgt.position, e.pos); _v2.y = 0;
       const d = _v2.length();
-      if (d < RED_DIRECT_DIST) { desired.copy(_v2); direct = true; }
+      if (d < RED_DIRECT_DIST && !differentSection(tr, e.t, tgt.trackT)) { desired.copy(_v2); direct = true; }
     }
     if (!direct) {
       if (tr?.getPointAt && Number.isFinite(e.t) && Number.isFinite(tr.length) && tr.length > 0) {
         const la = 14 / tr.length;
         try {
-          const p = tr.getPointAt(wrap01(e.t + la));
+          const t=wrap01(e.t + la);
+          const p = this._projectileLine(tr,t,e.lat ?? tgt?.lateral);
           if (p) desired.set(p.x - e.pos.x, 0, p.z - e.pos.z);
           else desired.copy(e.vel);
         } catch (_) { desired.copy(e.vel); }
@@ -866,6 +899,7 @@ export class ItemSystem {
     e.spin += dt * 10;
     if (e.life > BLUE_LIFE || !tgt || !tgt.position) { this._explodeBlue(e); return; }
 
+    if ((e.phase === 'seek' || e.phase === 'hover') && differentSection(tr, e.t, tgt.trackT)) e.phase = 'travel';
     if (e.phase === 'rise') {
       e.alt = Math.min(BLUE_ALT, e.alt + dt * 12);
       if (e.alt >= BLUE_ALT - 0.01) e.phase = 'travel';
@@ -873,17 +907,18 @@ export class ItemSystem {
     if (e.phase === 'rise' || e.phase === 'travel') {
       _v2.subVectors(tgt.position, e.pos); _v2.y = 0;
       const dist = _v2.length();
-      if (dist < 22) { e.phase = 'seek'; }
+      if (dist < 22 && !differentSection(tr, e.t, tgt.trackT)) { e.phase = 'seek'; }
       else if (tr?.getPointAt && Number.isFinite(tr.length) && tr.length > 0) {
         e.t = wrap01(finite(e.t) + (BLUE_SPEED * dt) / tr.length);
         let p = null;
-        try { p = tr.getPointAt(e.t); } catch (_) { p = null; }
+        try { p = this._projectileLine(tr,e.t,tgt.lateral); } catch (_) { p = null; }
         if (p) {
           // blend toward centerline point (smooth)
           const k = Math.min(1, dt * 8);
           e.pos.x += (p.x - e.pos.x) * k;
           e.pos.z += (p.z - e.pos.z) * k;
-          e.pos.y += (p.y + e.alt - e.pos.y) * k;
+          const lift = (tr.bridgeHeight?.(e.t) ?? 0) + (tr.itemLift?.(e.t) ?? 0);
+          e.pos.y += (p.y + lift + e.alt - e.pos.y) * k;
         }
       } else {
         _v2.normalize();
@@ -891,6 +926,7 @@ export class ItemSystem {
       }
     }
     if (e.phase === 'seek') {
+      e.t = finite(tgt.trackT, e.t);
       _v2.subVectors(tgt.position, e.pos); _v2.y = 0;
       const dist = _v2.length();
       const step = Math.min(dist, (BLUE_SPEED * 0.9 + finite(tgt.speed) * 0.5) * dt);
@@ -899,6 +935,7 @@ export class ItemSystem {
       if (dist < 2.0) { e.phase = 'hover'; e.hoverTimer = 0; }
     }
     if (e.phase === 'hover') {
+      e.t = finite(tgt.trackT, e.t);
       e.hoverTimer += dt;
       const f = e.hoverTimer / BLUE_HOVER_TIME;
       const ang = e.hoverTimer * 9;
@@ -918,18 +955,21 @@ export class ItemSystem {
   _explodeBlue(e) {
     // on target after hovering; otherwise (timed out / lost target) explode where it is
     const pos = (e.phase === 'hover' && e.target?.position) ? _v3.copy(e.target.position) : _v3.copy(e.pos);
-    if (e.phase !== 'hover') pos.y = this._groundHeight(pos, null);
+    if (e.phase !== 'hover') pos.y = this._groundHeight(pos, this.track?.overpass ? e : null);
     bus.emit('item:explode', { position: pos.clone(), radius: BLUE_RADIUS, kind: 'blue_shell' });
     for (const k of this.karts) {
       if (!k || !k.position) continue;
       const dx = k.position.x - pos.x, dz = k.position.z - pos.z, dy = k.position.y - pos.y;
-      if (dx * dx + dz * dz < BLUE_RADIUS * BLUE_RADIUS && Math.abs(dy) < 6) this._hitKart(k, 'tumble', 'blue_shell', e.owner);
+      if (dx * dx + dz * dz < BLUE_RADIUS * BLUE_RADIUS && Math.abs(dy) < 6 &&
+          !differentSection(this.track, e.t, k.trackT)) this._hitKart(k, 'tumble', 'blue_shell', e.owner);
     }
     e.dead = true;
   }
 
   _hitKart(kart, kind, item, by) {
-    if (!kart.applyHit?.(kind)) return false;
+    // A blocked projectile is spent, but must not trigger the hit effects.
+    const shield = kart.shieldTimer;
+    if (!kart.applyHit?.(kind)) return shield > 0 && kart.shieldTimer === 0;
     bus.emit('item:hit', { kart, item, by });
     return true;
   }
@@ -952,6 +992,7 @@ export class ItemSystem {
       for (const k of karts) {
         if (!k || !k.position || k.respawnTimer > 0) continue;
         if (k === e.owner && e.age < OWNER_GRACE) continue;
+        if (differentSection(this.track, e.t, k.trackT)) continue;
         const chassisHit = itemChassisContact(e, k, shell);
         if (shell && k !== e.owner && !k.itemUseBlocked) {
           const held = this.trailing.get(k);
@@ -989,7 +1030,7 @@ export class ItemSystem {
         if (e.age < 0.1 && o.owner === e.owner && o.type !== 'banana') continue;
         const r = e.radius + o.radius;
         const dx = o.pos.x - e.pos.x, dz = o.pos.z - e.pos.z, dy = o.pos.y - e.pos.y;
-        if (dx * dx + dz * dz < r * r && Math.abs(dy) < 1.5) {
+        if (dx * dx + dz * dz < r * r && Math.abs(dy) < 1.5 && !differentSection(this.track, e.t, o.t)) {
           this._kill(e, true);
           o.dead = true;
           break;

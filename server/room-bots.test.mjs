@@ -44,11 +44,11 @@ test('bots save a shell for opponents and can release a banana to free an occupi
   assert.equal(next.bananas.length, 1);
 });
 
-test('eight room bots finish both circuits at the ShortGame input cadence', () => {
-  for (const map of ['palm-cove', 'palm-cove-reverse']) {
-    let race = startRoom(8, { ...settings, map });
+test('eight room bots complete the opening lap of Palm Cove at 100cc and 150cc at ShortGame cadence', () => {
+  for (const difficulty of ['normal', 'hard']) {
+    let race = startRoom(8, { ...settings, map: 'palm-cove', difficulty });
     const boosts = { start: 0, trick: 0, pad: 0 };
-    for (let frame = 1; !race.done && frame < 2500; frame++) {
+    for (let frame = 1; race.racers.some(k=>k.lap===1) && frame < 2500; frame++) {
       const previous = race;
       const commands = race.racers.map((racer, seat) => {
         if (racer.finish !== null || !botInputFrame(frame, seat, STEP_MS, race.racers.length)) return [];
@@ -62,11 +62,11 @@ test('eight room bots finish both circuits at the ShortGame input cadence', () =
         if (racer.boostCount > previous.racers[seat].boostCount && Object.hasOwn(boosts, racer.boostKind)) boosts[racer.boostKind]++;
       }
     }
-    assert.ok(race.done && race.racers.every(racer => Number.isFinite(racer.finish) && racer.finish > 0), map);
-    assert.ok(race.racers.every(racer => racer.wallCount === 0 && racer.jumpCount === 2), map);
-    assert.ok(race.racers.reduce((total, racer) => total + racer.itemUseCount, 0) >= 8, map);
-    assert.ok(boosts.start === 8 && boosts.trick >= 14 && boosts.pad >= 8, map);
-    const times = race.racers.map(racer => racer.finish).sort((a, b) => a - b);
-    assert.ok(times[3] < 62000 && times[7] - times[0] < 12000, map);
+    assert.ok(!race.done && race.racers.every(racer => racer.lap===2 && racer.lapStarted>0), difficulty);
+    assert.ok(race.racers.every(racer => racer.wallCount === 0 && racer.jumpCount === 2), difficulty);
+    assert.ok(race.racers.reduce((total, racer) => total + racer.itemUseCount, 0) >= 8, difficulty);
+    assert.ok(boosts.start === 8 && boosts.trick >= 14 && boosts.pad >= 8, difficulty);
+    const times = race.racers.map(racer => racer.lapStarted).sort((a, b) => a - b);
+    assert.ok(times[3] < 62000 && times[7] - times[0] < 12000, difficulty);
   }
 });

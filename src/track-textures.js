@@ -39,78 +39,53 @@ function speckle(ctx, w, h, count, colors, rand, minS = 1, maxS = 2.5) {
 export function makeAsphaltTexture() {
   const W = 512, H = 512;
   const [c, ctx] = canvas(W, H);
-  const rand = rng(11);
-  ctx.fillStyle = '#5b5d70';
-  ctx.fillRect(0, 0, W, H);
-  // Low contrast patches and fine aggregate keep the painted lines easy to read.
-  for (let i = 0; i < 42; i++) {
-    const x = rand() * W, y = rand() * H, r = 20 + rand() * 60;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    const dark = rand() < 0.5;
-    g.addColorStop(0, dark ? 'rgba(35,44,56,0.065)' : 'rgba(118,128,145,0.06)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-  speckle(ctx, W, H, 13500, ['#4f565f', '#5c646b', '#646d74', '#48515a'], rand, 0.7, 1.6);
-  // subtle tire-wear darker lanes along the racing grooves
-  for (const cx of [0.3, 0.7]) {
-    const g = ctx.createLinearGradient(W * (cx - 0.12), 0, W * (cx + 0.12), 0);
-    g.addColorStop(0, 'rgba(30,30,36,0)');
-    g.addColorStop(0.5, 'rgba(30,30,36,0.16)');
-    g.addColorStop(1, 'rgba(30,30,36,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(W * (cx - 0.12), 0, W * 0.24, H);
-  }
-  // Dust and aggregate build up at the shoulders. Bake it into the road tile.
-  const shoulders = ctx.createLinearGradient(0, 0, W, 0);
-  for (const [position, alpha] of [[0, 0.48], [0.045, 0.22], [0.14, 0], [0.86, 0], [0.955, 0.22], [1, 0.48]]) {
-    shoulders.addColorStop(position, `rgba(143,129,105,${alpha})`);
-  }
-  ctx.fillStyle = shoulders;
+  // Keep the shoulders the same cool asphalt colour as the tyre lanes.
+  const lanes = ctx.createLinearGradient(W * .31, 0, W * .69, 0);
+  lanes.addColorStop(0, '#565f70');
+  lanes.addColorStop(.5, '#646d7f');
+  lanes.addColorStop(1, '#565f70');
+  ctx.fillStyle = lanes;
   ctx.fillRect(0, 0, W, H);
 
-  // Keep the painted lanes bright, with small irregularities near their edges.
-  for (const start of [0.035, 1 - 0.057]) {
-    const x = W * start, width = W * 0.022;
-    ctx.fillStyle = '#eeeee9';
-    ctx.fillRect(x, 0, width, H);
-    ctx.fillStyle = 'rgba(89,91,85,0.55)';
-    for (let i = 0; i < 78; i++) {
-      const chip = 0.4 + rand() * 1.4;
-      ctx.fillRect(rand() < 0.5 ? x : x + width - chip, rand() * H, chip, 0.7 + rand() * 2.3);
-    }
+  speckle(ctx, W, H, 18000, ['#e1ebff11', '#242e4216'], rng(11), .4, 1.35);
+  // The centre line and narrow shoulder stripes share the matte road finish.
+  ctx.fillStyle = '#fff3db';
+  for (let y = 0; y < H; y += 256) ctx.fillRect(W * 0.5 - 1.5, y + 48, 3, 93);
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(side < 0 ? W : 0, 0);
+    ctx.scale(side, 1);
+    ctx.fillStyle = '#444e60';
+    ctx.fillRect(0, 0, 34, H);
+    ctx.fillStyle = '#ffda92';
+    ctx.fillRect(34, 0, 3, H);
+    ctx.fillStyle = '#fff3db';
+    ctx.fillRect(37, 0, 1, H);
+    for (let y = 0; y < H; y += 64) ctx.fillRect(30, y, 2, 13);
+    ctx.restore();
   }
-  // dashed centre line (yellow)
-  ctx.fillStyle = '#ffe699';
-  for (let y = 0; y < H; y += 256) ctx.fillRect(W * 0.5 - 5, y + 40, 10, 150);
-  // faint lane dashes (white)
-  ctx.fillStyle = 'rgba(245,245,240,0.55)';
-  for (const lx of [0.27, 0.73]) for (let y = 0; y < H; y += 256) ctx.fillRect(W * lx - 3, y + 170, 6, 70);
   return finish(c, { anisotropy: 16 });
 }
 
 // Red/white rumble strip: u across (0..1), v along (one red + one white block per repeat)
 export function makeCurbTexture() {
   const [c, ctx] = canvas(64, 128);
-  const rand = rng(42);
-  ctx.fillStyle = '#f04458'; ctx.fillRect(0, 0, 64, 64);
-  ctx.fillStyle = '#fff8f4'; ctx.fillRect(0, 64, 64, 64);
-  // bevel shading
-  const g = ctx.createLinearGradient(0, 0, 64, 0);
-  g.addColorStop(0, 'rgba(0,0,0,0.25)');
-  g.addColorStop(0.2, 'rgba(0,0,0,0)');
-  g.addColorStop(0.8, 'rgba(255,255,255,0.1)');
-  g.addColorStop(1, 'rgba(0,0,0,0.2)');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 128);
-  speckle(ctx, 64, 128, 235, ['#9b816026', '#39343529', '#fff0ca63'], rand, 0.8, 1.7);
-  // Shallow casting joints and exposed concrete where tyres brush the edges.
-  ctx.fillStyle = 'rgba(76,62,55,0.17)';
-  ctx.fillRect(0, 0, 64, 1); ctx.fillRect(0, 64, 64, 1);
-  ctx.fillStyle = 'rgba(232,211,179,0.42)';
-  for (let i = 0; i < 28; i++) {
-    const x = rand() < 0.5 ? 0 : 62;
-    ctx.fillRect(x, rand() * 128, 1 + rand() * 2, 1 + rand() * 4);
+  for (const y of [0, 64]) {
+    ctx.fillStyle = '#75395b';
+    ctx.fillRect(0, y, 64, 64);
+    ctx.fillStyle = y === 0 ? '#ff355d' : '#fff5f3';
+    ctx.beginPath();
+    ctx.roundRect(0, y, 64, 63, 4);
+    ctx.fill();
+    const bevel = ctx.createLinearGradient(0, 0, 64, 0);
+    for (const [u, color] of [[0, '#72244a7a'], [.12, '#ffcde94d'], [.19, '#ffffffb0'],
+      [.28, '#ffffff11'], [.72, '#ffffff08'], [.84, '#fff3fb84'], [1, '#5019536e']]) {
+      bevel.addColorStop(u, color);
+    }
+    ctx.fillStyle = bevel;
+    ctx.fillRect(0, y, 64, 63);
+    ctx.fillStyle = '#590e4030';
+    ctx.fillRect(0, y + 61, 64, 2);
   }
   return finish(c);
 }
@@ -156,55 +131,71 @@ export function makeBarrierTexture() {
   const W = 512, H = 64;
   const [c, ctx] = canvas(W, H * BARRIER_ROWS);
   const themes = [
-    { trim: '#f04460', face: '#fff3ec', dark: '#903b54', name: 'PALM COVE' },
-    { trim: '#ff9e3e', face: '#fff7da', dark: '#975240', name: 'SUNRIDGE' },
-    { trim: '#0cbcd0', face: '#edffff', dark: '#225583', name: 'LAGOON' },
-    { trim: '#1cac98', face: '#f4ffe6', dark: '#225d63', name: 'PINE LOOP' },
+    { trim: '#ff3953', face: '#fff6ee', dark: '#942549', name: 'PALM COVE' },
+    { trim: '#ff7442', face: '#fff7da', dark: '#a5382c', name: 'SUNRIDGE' },
+    { trim: '#039fd3', face: '#edffff', dark: '#214877', name: 'LAGOON' },
+    { trim: '#12bc9d', face: '#f4ffe6', dark: '#075366', name: 'PINE LOOP' },
   ];
   themes.forEach((theme, row) => {
     const y = row * H;
     // The lower half of the wall face is buried. Keep the artwork above the grade line.
-    ctx.fillStyle = theme.trim; ctx.fillRect(0, y, W, H);
-    ctx.fillStyle = theme.face; ctx.fillRect(0, y + 9, W, 24);
-    ctx.fillStyle = theme.dark; ctx.fillRect(0, y + 32, W, H - 32);
-    const face = ctx.createLinearGradient(0, y + 9, 0, y + 33);
-    face.addColorStop(0, 'rgba(255,246,222,0.20)');
-    face.addColorStop(0.65, 'rgba(255,246,222,0)');
-    face.addColorStop(1, 'rgba(72,51,39,0.21)');
-    ctx.fillStyle = face; ctx.fillRect(0, y + 9, W, 24);
-    for (const x of [0, 128, 384]) {
-      ctx.fillStyle = 'rgba(28,28,28,0.20)'; ctx.fillRect(x, y + 5, 3, 28);
-      ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(x + 3, y + 5, 2, 28);
-      ctx.fillStyle = 'rgba(57,46,42,0.33)';
-      ctx.fillRect(x + 9, y + 12, 2, 2); ctx.fillRect(x + 9, y + 28, 2, 2);
+    ctx.fillStyle = theme.dark; ctx.fillRect(0, y, W, H);
+    ctx.fillStyle = theme.trim; ctx.fillRect(0, y, W, 27);
+    const face = ctx.createLinearGradient(0, y + 5, 0, y + 30);
+    face.addColorStop(0, '#ffffff77'); face.addColorStop(0.10, '#ffffff22');
+    face.addColorStop(0.44, '#ffffff00'); face.addColorStop(0.9, '#47153828'); face.addColorStop(1, '#2615317a');
+    for (let x = 0; x < W; x += 64) {
+      if (x === 0 || x === 448 || (x >= 128 && x < 384)) {
+        ctx.fillStyle = theme.face;
+        ctx.fillRect(x, y, 64, 27);
+      }
+      ctx.fillStyle = face; ctx.fillRect(x, y + 5, 64, 25);
+      if (x > 128 && x < 384) continue;
+      ctx.fillStyle = '#38133770'; ctx.fillRect(x, y + 4, 2, 26);
+      ctx.fillStyle = '#ffffff80'; ctx.fillRect(x + 2, y + 5, 2, 21);
     }
-    ctx.fillStyle = theme.trim;
-    for (const x of [23, 57, 91, 407, 441, 475]) {
-      ctx.beginPath(); ctx.moveTo(x + 10, y + 11); ctx.lineTo(x + 24, y + 11);
-      ctx.lineTo(x + 14, y + 30); ctx.lineTo(x, y + 30); ctx.fill();
+    for (const x of [74, 394]) {
+      ctx.fillStyle = theme.face;
+      for (let k = 0; k < 3; k++) {
+        const u = x + k * 14;
+        ctx.beginPath(); ctx.moveTo(u + 7, y + 9); ctx.lineTo(u + 14, y + 9);
+        ctx.lineTo(u + 7, y + 23); ctx.lineTo(u, y + 23); ctx.fill();
+      }
+    }
+    for (const x of [152, 333]) {
+      for (let k = 0; k < 10; k++) {
+        ctx.fillStyle = k % 2 ? theme.dark : theme.trim;
+        ctx.fillRect(x + (k % 5) * 6, y + 10 + Math.floor(k / 5) * 6, 6, 6);
+      }
     }
     ctx.fillStyle = theme.dark;
-    ctx.font = 'bold 21px "Lilita One", "Microsoft YaHei", "PingFang SC", "Arial Black", Impact, sans-serif';
+    ctx.font = 'italic 20px "Lilita One", "Arial Black", Impact, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(theme.name, W / 2, y + 22, 224);
+    ctx.save(); ctx.translate(W / 2, y + 17); ctx.scale(1.29, 1);
+    ctx.fillText(theme.name, 0, 0, 104); ctx.restore();
   });
   const texture = finish(c);
   texture.wrapT = THREE.ClampToEdgeWrapping;
   return texture;
 }
 
-// Bridge parapet: blue & white chevron bands. u along, v up
-export function makeRailTexture() {
+// Bridge parapet: alternating padded blocks. u along, v up
+export function makeRailTexture(stripe = '#268cce') {
   const W = 256, H = 64;
   const [c, ctx] = canvas(W, H);
-  ctx.fillStyle = '#eaf0ec'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#268cce';
-  for (let x = -H; x < W + H; x += 64) {
+  ctx.fillStyle = '#55436f'; ctx.fillRect(0, 0, W, H);
+  const lip = ctx.createLinearGradient(0, 0, 0, H);
+  for (const [v, color] of [[0, '#5f294c50'], [.14, '#ffffff9c'], [.31, '#ffffff12'],
+    [.60, '#ffffff00'], [1, '#35143a7a']]) lip.addColorStop(v, color);
+  for (let i = 0; i < 8; i++) {
+    const x = i * W / 8;
+    ctx.fillStyle = i % 2 === 0 ? stripe : '#fff6f0';
     ctx.beginPath();
-    ctx.moveTo(x, H); ctx.lineTo(x + 32, H); ctx.lineTo(x + 32 + H, 0); ctx.lineTo(x + H, 0);
-    ctx.closePath(); ctx.fill();
+    ctx.roundRect(x, 0, W / 8 - 1, H, 2.5);
+    ctx.fill();
+    ctx.fillStyle = lip;
+    ctx.fillRect(x, 0, W / 8 - 1, H);
   }
-  ctx.fillStyle = '#c9ced6'; ctx.fillRect(0, 0, W, 6); ctx.fillRect(0, H - 6, W, 6);
   return finish(c);
 }
 
@@ -289,11 +280,55 @@ export function makeCheckerTexture(cols = 8, rows = 2) {
   return t;
 }
 
+// Small gull supporters for the grandstands. Each row of the atlas is a team,
+// and the four columns vary the expression and raised flippers.
+export function makeCrowdTexture() {
+  const [c, g] = canvas(768, 768);
+  const oval = (x, y, w, h, color, angle = 0) => {
+    g.fillStyle = color;
+    g.beginPath(); g.ellipse(x, y, w, h, angle, 0, Math.PI * 2); g.fill();
+  };
+  const ink = '#1a2945';
+  for (let i = 0; i < 16; i++) {
+    const shirt = ['#fb4448', '#1eacd4', '#ffb727', '#13b190'][i >> 2];
+    g.save(); g.translate((i % 4) * 192 + 96, (i >> 2) * 192);
+    for (const side of [-1, 1]) {
+      const up = i % 4 !== (side > 0 ? 1 : 2);
+      oval(56 * side, up ? 99 : 132, 17, 38, '#fff5ea', side * (up ? 0.6 : -0.73));
+      oval(26 * side, 174, 24, 9, '#ed8128');
+    }
+    oval(0, 134, 50, 46, ink);
+    oval(0, 129, 51, 40, shirt);
+    oval(0, 134, 23, 24, '#ffffeb');
+    oval(0, 92, 57, 43, '#c6cde5');
+    oval(0, 84, 58, 43, '#fffdf5');
+    for (const side of [-1, 1]) {
+      oval(side * 38, 99, 10, 6, '#ffa288');
+      if (i % 4 === 0) {
+        oval(side * 21, 87, 12, 9, ink);
+        oval(side * 21, 92, 13, 8, '#fffdf5');
+      } else {
+        oval(side * 21, 86, 7, 11, ink);
+        oval(side * 21 - 2, 82, 2.8, 3.4, 'white');
+      }
+    }
+    oval(0, 103, 17, i % 2 ? 12 : 7, '#c55228');
+    oval(0, 98, 20, 8, '#ffb52c');
+    oval(0, 51, 53, 32, shirt);
+    oval(0, 18, 9, 7, '#fff2ca');
+    oval(0, 62, 58, 11, ink);
+    oval(0, 58, 58, 10, shirt);
+    oval(0, 40, 11, 10, '#fff3e4');
+    g.restore();
+  }
+  return finish(c, { repeat: false, anisotropy: 1 });
+}
+
 export function makeBannerTexture(title) {
   const W = 1024, H = 128;
   const [c, ctx] = canvas(W, H);
   const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#ff7562'); g.addColorStop(1, '#db2759');
+  g.addColorStop(0, '#fc5846'); g.addColorStop(0.52, '#f72146'); g.addColorStop(1, '#ac1740');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   // checkered ends
   const S = 16;
@@ -303,12 +338,26 @@ export function makeBannerTexture(title) {
   }
   ctx.fillStyle = '#ffd21f';
   ctx.fillRect(96, 0, W - 192, 8); ctx.fillRect(96, H - 8, W - 192, 8);
-  ctx.font = 'bold 78px "Lilita One", "Arial Black", Impact, sans-serif';
+  for (const side of [-1, 1]) {
+    ctx.save(); ctx.translate(side < 0 ? W : 0, 0); ctx.scale(side, 1);
+    for (let j = 0; j < 3; j++) {
+      const x = 121 + j * 21;
+      ctx.fillStyle = ['#ffbf35','#ffe278','#fffce6'][j];
+      ctx.beginPath(); ctx.moveTo(x, 30); ctx.lineTo(x + 14, 30); ctx.lineTo(x + 30, 64);
+      ctx.lineTo(x + 14, 98); ctx.lineTo(x, 98); ctx.lineTo(x + 16, 64); ctx.fill();
+    }
+    ctx.restore();
+  }
+  ctx.font = '94px "Lilita One", "Arial Black", Impact, sans-serif';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.lineWidth = 10; ctx.strokeStyle = '#7a0d0d';
-  ctx.strokeText(title, W / 2, H / 2 + 5);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(title, W / 2, H / 2 + 5);
+  ctx.translate(W / 2, H / 2); ctx.transform(1, 0, -0.18, 1, 0, 0);
+  ctx.lineJoin = 'round'; ctx.lineWidth = 13; ctx.strokeStyle = '#18214b';
+  ctx.strokeText(title, 0, 12, 607);
+  ctx.strokeText(title, 0, 4, 607);
+  const fill = ctx.createLinearGradient(0, -18, 0, 35);
+  fill.addColorStop(0, '#fffdf2'); fill.addColorStop(0.54, '#fff2b1'); fill.addColorStop(1, '#ffb52e');
+  ctx.fillStyle = fill;
+  ctx.fillText(title, 0, 4, 607);
   return finish(c, { repeat: false });
 }
 

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Matchmaker, STEP_MS } from './matchmaker.mjs';
-import { RACE_RULES } from '../src/race-rules.js';
+import { RACE_RULES, courseLaps } from '../src/race-rules.js';
+import { CIRCUITS, DEFAULT_CIRCUIT, onlineSettings, platformQueue } from '../src/online-settings.js';
 import { issueSession, verifySession } from './session.mjs';
 import { bot, initial, onJoin, onLeave, step, view } from '../room.server.js';
 
-const config = { characterIndex: 0, difficulty: 'normal', driveMode: 'manual', laps: 1 };
+const config = { characterIndex: 0, difficulty: 'normal', driveMode: 'manual' };
 const account = n => ({ id: String(n), name: `ShortGame Racer ${n}`, guest: false });
 const action = (fields = {}) => ({ f: 0, b: 0, s: 0, d: false, i: false, ...fields });
 
@@ -102,18 +103,40 @@ test('an oncoming shell hits the front of the kart and cancelled hold stows the 
   assert.equal(race.bananas.length, 0);
 });
 
-test('ignores character selection when grouping otherwise identical race settings', () => {
+test('quick matches group by class and steering, ignoring characters and stale lap choices', () => {
   const queue = new Matchmaker();
   const a = queue.admit(account(1), config, 'queue', null, 0);
-  const b = queue.admit(account(2), { ...config, characterIndex: 4 }, 'queue', null, 1);
+  const legacy = { ...config, characterIndex: 4, map: 'iceland-lights', laps: 5 };
+  const b = queue.admit(account(2), legacy, 'queue', null, 1);
   assert.equal(a.roomId, b.roomId);
+  assert.equal(b.config.map, DEFAULT_CIRCUIT);
+  assert.equal(b.config.laps, courseLaps(DEFAULT_CIRCUIT));
+  assert.deepEqual(onlineSettings(legacy), { ...config, characterIndex: 4 });
+  assert.equal(platformQueue(legacy), platformQueue(config));
   assert.deepEqual(b.roster.map(r => r.characterIndex), [0, 4]);
-  for (const [index, difference] of [{ difficulty: 'hard' }, { driveMode: 'assist' }, { laps: 3 }].entries()) {
+  for (const [index, difference] of [{ difficulty: 'hard' }, { driveMode: 'assist' }].entries()) {
     const next = queue.admit(account(index + 3), { ...config, ...difference }, 'queue', null, 2);
     assert.notEqual(next.roomId, a.roomId);
     assert.equal(next.roster.length, 1);
   }
-  assert.equal(queue.rooms.size, 4);
+  assert.equal(queue.rooms.size, 3);
+});
+
+test('private hosts change the course, never the lap count, for all racers and the race itself', () => {
+  const queue = new Matchmaker();
+  const host = account(1), guest = account(2);
+  const { roomId } = queue.admit(host, { ...config, laps: 99 }, 'create', null, 0);
+  queue.admit(guest, config, 'join', roomId, 1);
+  for (const map of Object.keys(CIRCUITS)) {
+    const configured = queue.configure(host, { roomId, map, capacity: 2, difficulty: 'normal', laps: 99 }, 2);
+    assert.equal(configured.config.laps, courseLaps(map));
+    assert.deepEqual(queue.status(guest, 2).config, configured.config);
+  }
+  const options = queue.configure(host, { roomId, map: 'iceland-lights', capacity: 2, difficulty: 'normal' }, 3);
+  const room = queue.startPrivate(host, options, 4);
+  assert.equal(options.config.laps, 1);
+  assert.equal(room.data.laps, options.config.laps);
+  assert.equal(room.data.map, options.config.map);
 });
 
 test('a full quick match loads automatically and shares its countdown across all eight humans', () => {
@@ -218,8 +241,8 @@ test('adds one CPU per interval and gives a waiting CPU seat to a matching playe
   assert.equal(new Set(filled.data.racers.map(r => r.characterIndex)).size, 8);
   assert.throws(() => queue.admit(account(3), config, 'join', a.roomId, now + 1), /already started/);
   assert.equal(queue.status(newcomer, now + 1).seat, 1);
-  const finishBy = now + 95_000;
-  while (now < finishBy) {
+  const finishBy = now + 95_000 * filled.data.laps;
+  while (now < finishBy && queue.status(host, now).phase === 'playing') {
     now += 50;
     queue.tick(now);
   }
@@ -245,7 +268,7 @@ test('a delayed tick adds just one CPU and bots cannot keep an empty room alive'
 
 test('tracks the best lap separately from the total time in multicircuit races', () => {
   const queue = new Matchmaker(() => 10_000);
-  queue.admit(account(1), { ...config, laps: 3, difficulty: 'easy', driveMode: 'assist' }, 'queue', null, 0);
+  queue.admit(account(1), { ...config, difficulty: 'easy', driveMode: 'assist' }, 'queue', null, 0);
   for (let now = 10000; now <= 70000; now += 10000) {
     queue.status(account(1), now);
     queue.tick(now);
@@ -253,9 +276,10 @@ test('tracks the best lap separately from the total time in multicircuit races',
   for (let now = 70050; now <= 343500; now += 50) queue.tick(now);
   const results = queue.status(account(1), 343501);
   assert.equal(results.phase, 'ended');
-  assert.equal(results.data.laps, 3);
+  assert.equal(results.data.laps, courseLaps(DEFAULT_CIRCUIT));
+  assert.ok(results.data.laps > 1);
   const fastestCpu = results.data.racers.find(r => r.bot && r.finish !== null);
-  assert.equal(fastestCpu.lap, 3);
+  assert.equal(fastestCpu.lap, results.data.laps);
   assert(fastestCpu.bestLap > 0 && fastestCpu.bestLap < fastestCpu.finish);
 });
 
@@ -269,7 +293,7 @@ test('keeps private rooms separate and applies the host rules to invited racers'
   const joined = queue.admit(account(3), { ...config, difficulty: 'hard', driveMode: 'assist', laps: 5 },
     'join', a.roomId.toLowerCase(), 1002);
   assert.equal(joined.roomId, a.roomId);
-  assert.deepEqual(joined.config, { difficulty: 'normal', driveMode: 'manual', laps: 1, map: 'palm-cove' });
+  assert.deepEqual(joined.config, { difficulty: 'normal', driveMode: 'manual', laps: courseLaps(DEFAULT_CIRCUIT), map: DEFAULT_CIRCUIT });
   queue.leave(account(1), 1003);
   assert.equal(queue.status(account(1), 1004), null);
   for (let now = 10_000; now <= 240_000; now += 10_000) {
@@ -287,15 +311,16 @@ test('the private room host can kick racers and add a CPU to a chosen seat', () 
   const host = account(1), guest = account(2);
   const { roomId, canConfigure } = queue.admit(host, config, 'create', null, 0);
   assert.equal(canConfigure, true);
-  const options = { roomId, capacity: 3, map: 'palm-cove-reverse', difficulty: 'hard', laps: 1 };
+  const options = { roomId, capacity: 3, map: 'coral-reef', difficulty: 'hard' };
   assert.throws(() => queue.configure(host, { ...options, capacity: 1 }, 0), { code: 'invalidRoomSettings' });
+  assert.throws(() => queue.configure(host, { ...options, map: 'palm-cove-reverse' }, 0), { code: 'invalidRoomSettings' });
   const configured = queue.configure(host, options, 10);
   assert.equal(configured.capacity, 3);
   queue.tick(10_010);
   assert.equal(queue.status(host, 10_010).roster.length, 1);
   const joined = queue.admit(guest, { ...config, characterIndex: 4 }, 'join', roomId, 10_012);
   assert.equal(joined.canConfigure, false);
-  assert.equal(joined.config.map, 'palm-cove-reverse');
+  assert.equal(joined.config.map, options.map);
   assert.throws(() => queue.configure(guest, options, 10_012), { code: 'roomSettingsHost' });
   const kick = { roomId, seat: joined.seat, action: 'remove', settingsVersion: joined.settingsVersion };
   assert.throws(() => queue.changeSeat(guest, kick, 10_012), { code: 'roomSettingsHost' });
@@ -320,7 +345,7 @@ test('the private room host can kick racers and add a CPU to a chosen seat', () 
   assert.equal(queue.startPrivate(host, launch, 10_015).data.staging.phase, 'loading');
   const started = queue.status(guest, 10_015);
   assert.equal(started.phase, 'playing');
-  assert.equal(started.data.reversed, true);
+  assert.equal(started.data.map, options.map);
   assert.equal(started.data.difficulty, 'hard');
   assert.equal(started.data.racers.length, 3);
   assert.equal(started.data.racers.filter(racer => racer.bot).length, 1);
@@ -328,8 +353,9 @@ test('the private room host can kick racers and add a CPU to a chosen seat', () 
   assert.throws(() => queue.configure(host, options, 10_016), { code: 'raceStarted' });
   assert.throws(() => queue.changeSeat(host, { ...kick, settingsVersion: started.settingsVersion }, 10_016), { code: 'raceStarted' });
   const start = loadRace(queue, [host, guest], roomId, 10_015);
-  for (let now = start + 50; now <= 104_000; now += 50) queue.tick(now);
-  const results = queue.status(host, 104_000);
+  const finishBy = start + 90_000 * started.data.laps;
+  for (let now = start + 50; now <= finishBy && queue.status(host, now).phase === 'playing'; now += 50) queue.tick(now);
+  const results = queue.status(host, finishBy);
   assert.equal(results.phase, 'ended');
   assert.ok(results.data.racers.find(racer => racer.bot)?.finish > 0);
 });
@@ -339,7 +365,7 @@ test('shrinking a private room keeps all humans and updates any moved seat', () 
   const host = account(1), departed = account(2), retained = account(3), moved = account(4);
   const { roomId } = queue.admit(host, config, 'create', null, 0);
   for (const player of [departed, retained, moved]) queue.admit(player, config, 'join', roomId, 0);
-  const options = { roomId, capacity: 3, map: 'palm-cove', difficulty: 'normal', laps: 1 };
+  const options = { roomId, capacity: 3, map: 'palm-cove', difficulty: 'normal' };
   assert.throws(() => queue.configure(host, options, 0), { code: 'roomCapacityTooSmall' });
   assert.equal(queue.status(host, 0).capacity, 8);
   queue.leave(departed);

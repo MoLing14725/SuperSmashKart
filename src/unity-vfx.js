@@ -138,7 +138,7 @@ const VERTEX = /* glsl */ `
   varying float vGroundHeight;
   void main() {
     vec3 p = center + rightAxis * position.x + upAxis * position.y + forwardAxis * position.z;
-    gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
     vUv = frameUV.xy + uv * frameUV.zw;
     vColor = colorAlpha;
     vGroundHeight = dot(p, groundPlane.xyz) - groundPlane.w;

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { initial, onJoin, step } from '../room.server.js';
 import { projectDriver } from '../src/online-driving.js';
 import { OnlineMotion } from '../src/online-motion.js';
+import { CIRCUITS } from '../src/online-settings.js';
 
 const drive = { f: 1, b: 0, s: 0.25, d: false, i: false };
 
@@ -13,7 +14,7 @@ function runningRace(map) {
 }
 
 test('predicts the same driving step as the room without changing its snapshot', () => {
-  for (const map of ['palm-cove', 'palm-cove-reverse']) {
+  for (const map of Object.keys(CIRCUITS)) {
     const state = runningRace(map);
     const saved = structuredClone(state);
     const pose = { ...state.racers[0] };

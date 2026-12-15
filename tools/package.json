@@ -1,0 +1,8 @@
+{
+  "name": "supersmashkart-build-tools",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "terser": "5.50.0"
+  }
+}

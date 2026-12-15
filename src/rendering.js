@@ -6,6 +6,14 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 
+// The pass halves its input again for the bright target. Only the bloom
+// pyramid uses quarter resolution. The scene, output and FXAA stay full size.
+class RaceBloom extends UnrealBloomPass {
+  setSize(width, height) {
+    super.setSize(Math.max(64, Math.round(width / 2)), Math.max(64, Math.round(height / 2)));
+  }
+}
+
 export function createRaceRenderer(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.NeutralToneMapping;
@@ -21,8 +29,21 @@ export function createRaceRenderer(canvas) {
   const composer = new EffectComposer(renderer);
   const renderPass = new RenderPass(fallbackScene, camera);
   composer.addPass(renderPass);
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.24, 0.36, 1.1));
-  composer.addPass(new OutputPass());
+  const bloom = new RaceBloom(new THREE.Vector2(64, 64), 0.22, 0.24, 1.1);
+  for (const target of [bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical]) {
+    target.depthBuffer = false;
+  }
+  composer.addPass(bloom);
+  const output = new OutputPass();
+  // Lift the toe of Neutral's response with a cool tint before the sRGB
+  // conversion. The HUD and the brightest parts of the paint stay untouched.
+  output.material.fragmentShader = output.material.fragmentShader.replace(
+    '#ifdef SRGB_TRANSFER', /* glsl */`
+      float shadow = 1.0 - smoothstep(.015, .52, dot(gl_FragColor.rgb, vec3(.25,.60,.15)));
+      gl_FragColor.rgb += shadow * (vec3(.007,.0035,.014) + .065 * gl_FragColor.rgb);
+      #ifdef SRGB_TRANSFER`
+  );
+  composer.addPass(output);
   // FXAA samples the display-space image, after tone mapping and the sRGB transfer.
   const antialias = new ShaderPass(FXAAShader);
   antialias.setSize = (width, height) => {

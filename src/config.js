@@ -5,7 +5,6 @@ export const GAME_TITLE_LINES = ['SuperSmash', 'Kart'];
 export const GAME_TITLE = GAME_TITLE_LINES.join('');
 
 export const RACE = {
-  laps: 3,
   racers: 8,
   countdownSeconds: 3,
 };
@@ -43,7 +42,10 @@ export const CHARACTERS = [
   { id: 'dotty',  name: 'Dotty',  color: 0x8e24aa, accent: 0xffeb3b, skin: 0xffe0bd, hat: 'bow',     stats: RACER_STATS[7] },
 ];
 
-export const ITEMS = ['mushroom', 'triple_mushroom', 'banana', 'green_shell', 'red_shell', 'star', 'lightning', 'blue_shell'];
+export const ITEMS = [
+  'mushroom', 'triple_mushroom', 'banana', 'green_shell', 'red_shell', 'star', 'lightning', 'blue_shell',
+  'coin_pouch', 'shield', 'magnet', 'pulse',
+];
 
 export { DIFFICULTY };
 

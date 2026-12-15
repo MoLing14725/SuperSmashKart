@@ -1,9 +1,14 @@
-function selection(value) {
+function selection(value, stored = false) {
   if (!value || !['easy', 'normal', 'hard'].includes(value.difficulty) ||
-      !['manual', 'assist'].includes(value.driveMode) || ![1, 3, 5].includes(value.laps) ||
+      !['manual', 'assist'].includes(value.driveMode) ||
       !Number.isInteger(value.characterIndex) || value.characterIndex < 0 || value.characterIndex >= 8) return null;
-  const { difficulty, driveMode, laps, characterIndex } = value;
-  return { difficulty, driveMode, laps, characterIndex };
+  const { difficulty, driveMode, characterIndex, map = 'palm-cove' } = value;
+  const available = ['palm-cove', 'sky-harbor', 'coral-reef', 'kyoto-bloom', 'dutch-windmills', 'giza-sands',
+    'rio-carnival', 'iceland-lights', 'venice-tide', 'mexico-fiesta', 'paris-glow', 'kenya-safari',
+    'alpine-rail', 'guilin-river', 'outback-rush', 'marrakesh-market'].includes(map);
+  // Keep the rest of a saved selection when its course has been retired.
+  if (!available && !stored) return null;
+  return { difficulty, driveMode, characterIndex, map: available ? map : 'palm-cove' };
 }
 
 export function act(account, name, args) {
@@ -12,7 +17,8 @@ export function act(account, name, args) {
 }
 
 export function setup(accounts) {
-  const { difficulty, driveMode, laps } = selection(accounts[0]) ?? { difficulty: 'normal', driveMode: 'manual', laps: 1 };
-  return { setup: { difficulty, driveMode, laps, startGate: 'waiting',
-    characters: accounts.map(account => selection(account)?.characterIndex ?? null) } };
+  const selections = accounts.map(account => selection(account, true));
+  const { difficulty, driveMode, map = 'palm-cove' } = selections[0] ?? { difficulty: 'normal', driveMode: 'manual' };
+  return { setup: { difficulty, driveMode, map, startGate: 'waiting',
+    characters: selections.map(account => account?.characterIndex ?? null) } };
 }

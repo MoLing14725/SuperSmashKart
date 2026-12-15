@@ -2,7 +2,9 @@
 // lane personalities, hazard/kart avoidance, tactical item use, rubber-banding and stuck recovery.
 import * as THREE from 'three';
 import { DIFFICULTY, PHYSICS } from './config.js';
+import { RACE_RULES, coinLane, eventLane, forkLane, COURSE_ZONES, zoneLane } from './race-rules.js';
 import { bus } from './events.js';
+import { differentSection } from './overpass.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const fin = (v) => Number.isFinite(v);
@@ -87,7 +89,7 @@ export class AIDriver {
     if (kart.controlsLocked && !kart.finished) { this.stuckTime = 0; this.prevErr = 0; return; }
 
     const L = Math.max(100, track.length || 1000);
-    const halfW = (track.roadWidth || 24) / 2;
+    const halfW = track.halfWidthAt?.(kart.trackT || 0) ?? (track.roadWidth || 24) / 2;
     const t = wrap01(kart.trackT || 0);
     const speed = kart.speed || 0;
     const absSpeed = Math.abs(speed);
@@ -124,10 +126,30 @@ export class AIDriver {
       if (c && fin(c.x)) lineLat = (target.x - c.x) * -tanA.z + (target.z - c.z) * tanA.x;
     } catch { lineLat = 0; }
     const edge = Math.max(1, halfW - 2.2);
-    const totalLat = clamp(lineLat + lane, -edge, edge);
-    const shift = totalLat - lineLat;
-    target.x += -tanA.z * shift;
-    target.z += tanA.x * shift;
+    let totalLat = clamp(lineLat + lane, -edge, edge);
+    // Only aim for nearby coins on open straights. Let passing and avoiding
+    // hazards take priority, especially when the whole grid starts together.
+    if (ctx.coins && !disabled && !kart.finished && speed > 12 && cornerMag < .36 &&
+        Math.abs(this.avoidOffset) < .5 && kart.coins < RACE_RULES.coinCap && !kart.magnetTimer) {
+      const aim = coinLane(ctx.coins.layout, ctx.coins.ready, ctx.race.raceTime * 1000,
+        L, t * L, kart.lateral, totalLat, 14 + speed * .58, ctx.coins.drops, kart.index);
+      totalLat += (aim - totalLat) * (.45 + .3 * this.skill);
+    }
+    if (track.worldEvents && !disabled && Math.abs(this.avoidOffset) < 1.5) {
+      const aim = eventLane(track.map, t, L, track.elapsedMs, speed, track.stage);
+      if (aim !== null) totalLat += (aim - totalLat) * (.55 + .3 * this.skill);
+    }
+    if (track.fork || track.islands) {
+      const side = forkLane(track.map,t,kart.lateral,kart.index+(kart.lap||1),track.stage,track.elapsedMs,L,speed);
+      if (side !== null) totalLat = side + clamp(lane,-2.2,2.2)*.36;
+    }
+    if (track.onFork?.(tA)) {
+      target.copy(track.getLanePoint(tA,totalLat));
+    } else {
+      const shift = totalLat - lineLat;
+      target.x += -tanA.z * shift;
+      target.z += tanA.x * shift;
+    }
 
     const dx = target.x - kart.position.x, dz = target.z - kart.position.z;
     const desired = Math.atan2(dx, dz);
@@ -242,6 +264,22 @@ export class AIDriver {
       steer = clamp(err * 3, -1, 1);
     }
 
+    if (kart.motion?.kind === 'glide') {
+      // In flight the steering axis selects a lateral line. Following the
+      // ground heading here causes a left/right oscillation at every bend.
+      if (!kart.motion.leap) {
+        const flight = COURSE_ZONES.glides.find(([a,b])=>t>=a && t<b);
+        if (flight) {
+          const [a,b] = flight;
+          const ring = COURSE_ZONES.rings.find(([u])=>a+(b-a)*u>=t);
+          totalLat = (ring ? zoneLane(a,ring[1],track.stage) : 0) + clamp(lane,-2,2);
+        }
+      }
+      steer = totalLat/8;
+      throttle = 1;
+      brake = 0;
+      drift = false;
+    }
     inp.throttle = throttle;
     inp.brake = brake;
     inp.steer = clamp(steer, -1, 1);
@@ -274,7 +312,7 @@ export class AIDriver {
 
   _tangent(t) {
     try {
-      const v = this.track.getTangentAt(wrap01(t));
+      const v = this.track.getTangentAt(wrap01(t),this.kart.lateral);
       if (v && fin(v.x)) {
         _tan.set(v.x, 0, v.z);
         if (_tan.lengthSq() > 1e-8) return _tan.normalize().clone();
@@ -348,7 +386,7 @@ export class AIDriver {
     const karts = ctx.karts;
     if (Array.isArray(karts)) {
       for (const o of karts) {
-        if (!o || o === kart) continue;
+        if (!o || o === kart || differentSection(this.track, t, o.trackT)) continue;
         const dx = o.position.x - kart.position.x, dz = o.position.z - kart.position.z;
         const ahead = dx * fx + dz * fz;
         if (ahead < 0.5 || ahead > 14) continue;
@@ -376,12 +414,15 @@ export class AIDriver {
   }
 
   _hazardInfo(hz, p, t) {
+    // On crossings the driver's progress may belong to the opposite deck.
+    // Prefer the item's own ground contact, or resolve from its own height.
+    if (this.track.overpass && fin(hz.t) && fin(hz.lateral)) return hz;
     if (!this._hzCache) this._hzCache = new WeakMap();
     let e = null;
     try { e = this._hzCache.get(hz); } catch { e = null; }
     if (e && Math.abs(e.x - p.x) < 0.5 && Math.abs(e.z - p.z) < 0.5) return e.info;
     let info = null;
-    try { info = this.track.getSurfaceInfo(p, t); } catch { info = null; }
+    try { info = this.track.getSurfaceInfo(p, this.track.overpass ? undefined : t); } catch { info = null; }
     if (!info || !fin(info.t) || !fin(info.lateral)) return null;
     const out = { t: info.t, lateral: info.lateral };
     try { this._hzCache.set(hz, { x: p.x, z: p.z, info: out }); } catch { /* primitive */ }
@@ -416,8 +457,18 @@ export class AIDriver {
     let use = false;
 
     switch (item) {
+      case 'coin_pouch':
       case 'star':
         use = true;
+        break;
+      case 'shield':
+        use = kart.shieldTimer <= 0 && kart.starTimer <= 0;
+        break;
+      case 'magnet':
+        use = kart.magnetTimer <= 0;
+        break;
+      case 'pulse':
+        use = others.some(o => o.ahead ** 2 + o.side ** 2 <= RACE_RULES.pulseRadius ** 2) || hold > 9;
         break;
       case 'mushroom':
       case 'triple_mushroom':
@@ -459,7 +510,7 @@ export class AIDriver {
     const h = kart.heading;
     const fx = Math.sin(h), fz = Math.cos(h), rx = -Math.cos(h), rz = Math.sin(h);
     for (const o of karts) {
-      if (!o || o === kart) continue;
+      if (!o || o === kart || differentSection(this.track, kart.trackT, o.trackT)) continue;
       const dx = o.position.x - kart.position.x, dz = o.position.z - kart.position.z;
       const ahead = dx * fx + dz * fz;
       const side = dx * rx + dz * rz;

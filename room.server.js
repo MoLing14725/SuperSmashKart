@@ -1,13 +1,26 @@
-// ShortGame runs this deterministic simulation outside the browser. The sampled course
-// describes Palm Cove's curvature, walls, items, boost pads and ramps in meters.
+// ShortGame runs this deterministic simulation outside the browser. All sessions use
+// the same immutable road samples, but choose a circuit independently per room.
 // BEGIN SHARED COURSE DATA
-const COURSE = {"length":2116.341041,"road":[[99521,19.01,19.23],[100114,19.02,19.17],[100080,19.02,19.1],[100051,19.02,19.05],[100026,19.02,19.02],[100003,19.01,19.01],[99982,19.01,19.02],[99962,19,19.03],[99943,19,19.04],[99924,19,19.05],[99904,19,19.07],[99884,19,19.08],[99863,19,19.09],[99840,19.02,19.1],[99814,19.05,19.09],[99786,19.11,19.08],[99754,19.19,19.06],[100844,19.26,19.04],[100872,19.3,19.02],[100622,19.3,19.02],[100382,19.25,19.04],[100148,19.18,19.08],[99915,19.1,19.16],[99681,19.05,19.28],[99441,19.02,19.42],[99190,19,19.59],[98925,19,19.78],[98640,19,19.99],[98329,19,20.2],[97984,19,20.36],[97599,19,20.41],[97163,19,20.35],[96664,19,20.19],[99965,19.01,19.98],[100234,19.01,19.86],[99495,19.01,19.92],[98732,19,20.17],[97915,19,20.64],[97010,19,21.28],[95981,19,22.01],[94787,19,22.76],[93386,19,23.47],[91747,19,24.08],[89880,19,24.5],[87874,19,24.72],[90040,19,24.78],[91599,19,24.7],[92205,19,24.56],[92566,19,24.44],[92718,19,24.37],[92675,19,24.39],[92436,19,24.48],[91981,19,24.62],[91275,19,24.77],[90259,19,24.86],[88374,19,24.86],[89162,19,24.75],[90989,19,24.52],[92370,19,24.16],[93408,19,23.74],[94185,19,23.3],[94760,19,22.91],[95172,19,22.6],[95447,19,22.4],[95593,19,22.3],[95609,19,22.28],[95319,19,22.3],[94798,19,22.33],[95125,19,22.34],[95305,19,22.35],[95365,19,22.37],[95319,19,22.43],[95170,19,22.55],[94913,19,22.74],[94535,19,23],[94013,19,23.26],[93309,19,23.48],[92375,19,23.61],[92502,19,23.61],[93812,19,23.51],[94198,19,23.39],[94331,19,23.31],[94253,19,23.36],[93972,19,23.54],[93468,19,23.82],[92693,19,24.15],[91558,19,24.47],[89926,19,24.72],[87590,19,24.86],[73109,19,24.8],[76389,19.03,24.43],[85856,19.23,23.76],[92355,19.69,22.82],[97148,20.42,21.7],[101457,21.41,20.64],[106450,22.56,19.83],[113772,23.56,19.28],[126022,24.29,19],[142898,24.74,18.92],[145780,24.78,18.92],[124661,24.42,18.94],[112981,23.76,19.04],[106847,22.83,19.34],[103024,21.73,19.9],[100024,20.69,20.72],[96956,19.8,21.76],[92850,19.03,22.87],[85840,18.52,23.79],[71371,18.19,24.44],[44907,15.45,24.78],[49047,16.22,24.7],[73740,18.29,24.21],[87359,18.82,23.44],[94421,19.61,22.41],[99022,20.64,21.27],[103071,21.77,20.31],[107919,22.89,19.62],[115383,23.81,19.19],[128463,24.46,19.02],[142417,24.81,19],[130151,24.77,19],[119408,24.36,19.01],[111583,23.67,19.09],[106409,22.72,19.34],[102742,21.62,19.84],[99771,20.6,20.61],[96954,19.8,21.57],[93850,19.2,22.42],[90019,18.7,22.8],[85043,18.12,22.36],[88097,16.99,20.45],[94674,15.33,17.29],[95105,13.95,14.6],[95442,13.33,13.43],[95701,13.2,13.21],[95891,13.2,13.2],[96018,13.2,13.2],[96087,13.2,13.2],[96096,13.2,13.2],[96043,13.2,13.2],[95921,13.2,13.2],[96623,13.2,13.2],[97000,13.2,13.2],[96604,13.2,13.2],[96158,13.2,13.2],[95646,13.2,13.2],[95051,13.2,13.2],[94355,13.2,13.2],[93540,13.2,13.2],[92588,13.2,13.2],[91494,13.2,13.2],[90308,13.2,13.2],[90964,13.2,13.2],[92123,13.2,13.2],[93072,13.2,13.2],[93838,13.2,13.2],[94451,13.3,13.36],[94935,13.87,14.24],[95310,15.22,16.34],[95588,16.9,19],[95778,18.07,20.96],[95882,18.61,22],[94563,18.87,22.63],[92124,18.97,22.91],[93317,19,22.86],[94491,19,22.55],[95608,19,22.05],[96656,19.01,21.42],[97638,19.04,20.77],[98567,19.09,20.19],[99459,19.15,19.75],[100334,19.2,19.49],[101210,19.23,19.4],[100981,19.2,19.44],[98081,19.15,19.56],[98403,19.1,19.66],[98714,19.04,19.68],[99013,19.01,19.62],[99304,19.02,19.5],[99588,19.05,19.34],[99867,19.11,19.21],[100142,19.21,19.11],[100415,19.34,19.05],[100689,19.48,19.02],[100964,19.61,19],[101394,19.68,19],[101474,19.68,19],[101053,19.59,19.02],[100653,19.46,19.06],[100267,19.31,19.13],[99886,19.17,19.26],[99504,19.08,19.44],[99113,19.03,19.67],[98705,19.01,19.9],[98272,19.01,20.06],[97806,19.05,20.11],[97296,19.1,20.03],[97489,19.15,19.85],[102027,19.19,19.68],[100814,19.19,19.66],[99760,19.15,19.84],[98740,19.11,20.31],[97640,19.06,21.04],[96335,19.02,21.91],[94646,19,22.81],[92288,19,23.64],[88778,19,24.26],[83331,19,24.67],[79922,19,24.9],[86063,19,24.99],[87509,18.97,25],[86782,18.88,25],[83384,18.79,25],[74367,18.7,25],[50371,17.79,25],[54799,18.46,25],[76579,18.72,25],[85130,18.81,25],[88609,18.9,25],[89610,18.98,24.99],[87348,19,24.85],[73183,19.02,24.46],[84511,19.18,23.8],[91968,19.59,22.88],[97068,20.26,21.76],[101191,21.2,20.7],[105288,22.24,19.89],[110172,23.11,19.34],[116600,23.65,19.07],[109115,23.87,19],[104738,23.83,19],[105326,23.78,19],[106128,23.86,19],[107205,24.09,19],[108651,24.39,19],[110588,24.68,19],[113151,24.86,19],[116993,24.86,19],[115695,24.62,19],[111878,24.11,19.01],[108172,23.32,19.05],[104931,22.33,19.11],[102159,21.34,19.17],[99742,20.56,19.23],[97553,20.08,19.26],[100675,19.91,19.22],[102808,19.95,19.16],[102221,20,19.1],[101682,19.96,19.04],[101190,19.82,19.01],[100744,19.61,19.04],[100340,19.38,19.09],[99975,19.21,19.16],[99646,19.1,19.22],[99349,19.04,19.27],[99082,19.02,19.28]],"boxes":[[171.42,120],[171.42,124],[171.42,128],[171.42,132],[171.42,136],[688.9,120],[688.88,124],[688.87,128],[688.87,132],[688.87,136],[921.59,120],[921.63,124],[921.67,128],[921.67,132],[921.67,136],[1208.45,120],[1208.44,124],[1208.43,128],[1208.43,132],[1208.43,136],[1571.38,120],[1571.38,124],[1571.38,128],[1571.38,132],[1571.38,136],[1932.22,120],[1932.22,124],[1932.22,128],[1932.24,132],[1932.25,136]],"pads":[[1026.43,122,7.41,2.6],[1042.3,128,7.41,2.6],[1058.17,134,7.41,2.6],[1860.26,123.5,7.41,2.6],[1860.26,132.5,7.41,2.6],[1892.01,128,7.41,2.6],[468.77,123.7,7.41,2.6],[484.64,123.35,7.41,2.6]]};
+const COURSE = {"length":2116.341041,"road":"YTBdteDYcSdud9Ybwdud2YbTdudxYa6duduYajdtdtYaOdtduYZ6dsdvYZndsdwYZUdsdxYZAdsdzYYsdsd0YYXdsd1YYAdud2YXmdxd1YXKd3d0YWqd/dyYnseGdwYoIeKduYkOeKduYgeeFdwYc0d+d0YZLd2d8YVhdxeIYRxdueWYN2dsenYJtdse6YFQdsfPYAZdsfkX7Adsf0X0/dsf5XuLdsfzXmYdsfjYZ9dtfOYeKdtfCYSndtfIYGsdsfhX57dsgQXrydshQXbtdsiZXJDdsjkWzKdskrWZjdsloV8YdsmSVdCdsmoV+4dsmuWXPdsmmWgtdsmYWmWdsmMWoudsmFWoDdsmHWkUdsmQWdNdsmeWSLdsmtWCTdsm2Vk2dsm2VxKdsmrWNtdsmUWjSdslwWzgdslGW/pdskaXIodsjzXPEdsjUXTXdsjAXVpdsi2XV5dsi0XRXdsi2XJOdsi5XOVdsi6XRJdsi7XSFdsi9XRXdsjDXPCdsjPXLBdsjiXFHdsj8W89dskWWx9dsksWjXdsk5WlWdsk5W50dskvW/2dskjXB7dskbXAtdskgW8UdskyW0cdslOWoVdslvWWmdsmPV9GdsmoVYmdsm2R2VdsmwSpldvmLU9geDlIWjDexjqXt8f6h6YxRhdgQZ/SjQe/bxsk0eIexGl9dsi4ymqdkjl0mudkeb1mKdmblVlIdwaFfjreOZJwh9fGYa4gVgYXq8e8iAWqydvjvU9Qc8lLRbLcbmMK9rYJmuL+XZWmmSAMcll1VU/dakoXDVepjBYLOgQhPZKfiBfvaWPjxeqcK3lNd/fXPmOduixRmxdsfxnmtdsdJwmEdtbPfk/d1Z+pjgeOZFWhyfAYW7gMgNXq6e8htW6aeAjCV+jdOjoUwzcUi8Vghajf9XHSX9bBXOBVzW0XTSU1U/XXVUoUpXaTUoUoXcSUoUoXdXUoUoXdgUoUoXcrUoUoXaxUoUoXlvUoUoXroUoUoXlcUoUoXeeUoUoXWeUoUoXNLUoUoXCTUoUoW1kUoUoWmsUoUoWVmUoUoWDEUoUoWNUUoUoWfbUoUoWuQUoUoW6OUoUoXDzUyU4XLXVrWQXROXyZiXVkaadsXYicPgwXaKdFiYXFjdfjXWfcdpjzWyFdsjuXEbdsjPXV4dsidXmQdtheX1mdwgdYEHd1fjYSDd7e3YfueAedYtaeDeUYp1eAeYX8hd7ekYBjd2euYGadwewYLFdteqYPodueeYUEdxeOYYbd3eBYcueBd3Yg/eOdxYlRecduYpkepdsYwSewdsYxiewdsYq9enduYkteadyYereLd5YYud9eGYSwd0eYYMpdvevYGRdtfGX/gdtfWX4OdxfbXwQd2fTXzRd7fBY6Ld/ewYnOd/euYWwd7fAYG0d3fvX1odyg4XhPduiPXG2dsjpWiAdsk8VrKdsl6UWDdsmjTgydsm6VAvdsnDVXVdpnEVL+dgnEUW4dXnESJ/dOnEMTDbznENYPc2nESsjdQnEUyKdZnEVohdinEV4KdqnDVU0dsm1R3fdumOUofd+lMWdAenjwXssfqiAYtHhIgWZtIiwfFa5ckHeOcd4k9dzao7lTdsZkilPdsZtulKdsZ6QlSdsaLFlpdsahrmHdsa/8mkdsbn/m2dsckBm2dscPvmedsbUGlrdtaaMkcdxZnji5d3Y8PhWd9YWegIeDX0RfYeGYlDfHeCZGYfLd8Y9NfQd2Y0yfMdwYtGe+dtYmIepdwYf0eSd1YaHeBd8YU+d2eCYQVdweHYMKdueI","boxes":"\"yC\"yC\"yC\"yC\"yC(ks(kq(kp(kp(kp+IH+IL+IP+IP+IP.`X.`W.`V.`V.`V2ja2ja2ja2ja2ja6rU6rU6rU6rW6rX","pads":",Zz8G,ko>k,|dE16&!:!6&!CW6Gj>k&=b:5&NW9p","map":"palm-cove","ramps":true,"padLength":7.41};
 
+// BEGIN ADVENTURE COURSES
+const ADVENTURE_COURSES = {"sky-harbor":{"map":"sky-harbor","length":2531.241442,"road":"OeP-P1PnR#R:UsTf[2Y']Z`AUVZ0Fr@$=c6b:o6q=DBrE9T)P;WnU|VXV}U(U1THT=SxSYSdS@T\"T?U8XcX*a&^+eCd}cVfo\\D]mT\"N#QCNPU6_g[U^BZXAvI;6s9~9p8m:u7'AsA?JsPjQ^U\\UuY\\Y-]5\\#]_]N\\3]UXcX~VPU|TjSrSQR\\R^Q}R)QXQeQBQMQ:Q<Q7Q5Q6Q5Q9Q:Q@QEQLQbQ\\QcQaQwQoR$Q~R1R%RVQzT2S,Xt_d_zi4ekiQgahmhCgGhYd|jEY]VgSCO\\PBN|OQOJOROiOcP\"OvP,P)P/P0P+P2OxP2O4OnLiIUG\"2u9*405]3E24582Y8$4\"?$?dG(M:LhP,O6P3OxP/P*P2P/P6P4P9P5P@P;PTPIQ,Q0RYU2Uwbt^ql6hhmhnKmipzl8qcg{jj_kViVMNiP.K4LJF_I'AgCd=T=(;=8S;q9P?4@hDXJRJ|R{Q&V=TxV!V>TCU>QgS'LYLgD';7:n094[,H11+)/#-?+h:#38H0F\\RXV6YN]2]~bX`6a{_)XXYMJFOv?oC9;B:A:77a:~8>>+AUA_D<C:B6BN>=?h;w<@;x:s=/<5>@>\"?&>R?Y>l@aAWC\\OKKlco]<fag.eZfqeSh]bhd:\\-U3T{NzPTNhO7NQNoMhN;LSM&JeJMI*GfHIH+HdIHITJuJVL\"KQLbLHM.M*MQMTMsN!N:NTNcO1O1OkO]PHP,PvPXQaP2UQS\\]ze{cjh1eQg?egg-eygggdVY[{PkQ@PVPGP,OvO{","width":13.2,"boxes":"\"g:(5X,),,tR17n5cv8>z","pads":"#?,:S#?,C%({ZD+,Nn;Y7L09M7_\"A}","padLength":7.59,"fork":[128,[0.1295,0.227,"?6Ic7.Lq8kL16-M<HnFPLHEIFYG4XMB7)7SXZdAb?7Ib]YA%PzD0ROCgSPCNN=DuXeB1]\"A1]y@|tu<TtA<]u|<CjC>G`i@B`p@@WMBNVMBeWqBET=C;SECQS.CWSGCQR8CmQ\\C}PMD<RDCjPsD2O6D\\MjE%N^DkL_ECJ-F+IkF4EqGJB}HF"],null]},"coral-reef":{"map":"coral-reef","length":2438.114601,"road":"NNNmO6O8P(OWQzPvT)T#V@X&XP[;ZL\\T\\4Z{[fYBY9X!W1V^TyU:R6SrOYPWLuL6J5GaG]D7E?AaBdA/@?Ae@jC+D3E4I,GyMdKSPEP6RTR_UUW6Z-m=g2j8jAk,nUjto.j,lJh[f+f0R\\Z0JIJ*F?D2Bt?+@#;K=!>a<`BuB1F1GyI-LAKdN\\M_O;O'OQO]OaOjOjOrOrP'OyPCP2PfP]Q?QlR#R}RiTzSgVsV*Y7Yq[u^{^lcob\"e}e:e:fwcee8ab`~_/[$[~TZX)OtPTLGJWIeG*GuF[F}H[G?KDJ5O/P(SwYjYQcu`Gf(f=d:gE`2`mYdPPPv@OF::a;=:X7k;r:L>HAoB)HvFKL7K#N(N<OuPuQdT!S\\W:UhY\"YYWyXdV\"TsS-N!O9F|J4C{C_BzA5C=CMD`GfFvKII_MDM)O(OhPbR:R8THSbUoU.VoVxW[X=X.XiXDWtX4V:W$TlTiSKROR8PwQ7P0PRP$P#P&O|P0P3PBPeP^QKQ&R!QpRTRcS*SWS_TQT8UNT}V1V*VnW2WEW}WxX}X[Y0Y:XhXsXQXZX0WiW_VKV~U:UeTCT6SXS#RwR4RDQaQzQLQRQ;Q3Q.Q(Q!PhPnP_PdP\\P[P[PZP^PaPcPnPjPxPsQ#Q!Q-Q1Q9QFQHQdQXR.QyRSRbR`RkRdRkRcR7RQQYQnQ'PvP[P6P:OyP$OtOwOyOtP)P\"PFPKP|R<QmX(T>_2_wb}gidPgqcZ\\v_1FuMT@k=O@U>PBcExF.KDI`MYLfN:NXNQ","width":13.2,"boxes":"!y3%t*'m^*Ds2:a3G#5qr:3)","pads":"%!*9M%!*D+2\\GC%2vA;Y4<#>k4|r>k9K&:S9K&C%","padLength":7.31,"fork":[128,null,[0.371,0.477,"N[AuMmAbNsA{NEApO~B8PhBKW!D0V+CvdCHO`pG8c|HBbAGi^BFIZtE?\\MEnTnCTW}DKO*B#GK@2H/@A46<B;T=b55<R0T;d8k=1;I=`:a=R?Y>OC\"?4C0?7CU??Gh@8Id@cG?@/JZ@wMPA[K;A(M(AQOXB/NNArOcB1QqBfQ!BQSnC:UCCb"]]},"kyoto-bloom":{"map":"kyoto-bloom","length":2492.935754,"road":"OBOMOWOUOWOWO^OZOgObOqOpO|P\"P'P0P.P2P1P3P1P7P3P@P6PZP;QSQ`SSVXV|`(\\yfzeceKfyd9gP_U^vX<PFO~FFH`>&AZ:t:X<<9_@9?sESILK]R~QuYlW,`M]cd/e(e-gGdzg1cQc!`m\\\\]6XVZ/V#W9T#T?R(QaO}NOMtK^KvI;J)GlHGGAG2GCG(GaGbH;HmI+JUJ6LiK_NQMyOyP*Q+QgQ~RbR[S,S#SiSKTGT)U(T~UjV%VOW(W2X\"WqXoXOY>Y+YOYTY`Y`Z.ZkZ][=Z|[2[&[E[D[2[NZf[(Z&Z$Y.XKX#VKVcT8U4RUS4Q@Q<PGO~OdO3O6NoNuNRNaM}N@M6MQL5L,K!J4I\\H+H/F/Fu?eC,9[927}5{6H1/5u2{6:5o7.;C8\\HNDVNTOoPWQ\\QUR%Q~R>R7RCR?RDR@RLR>RkRmS3SASiTGTVV'U[X#VyYhY-[g\\!]t_T_ubdaRcZbDa^a}^s_x]@]Y\\N\\][][,[$Z|ZgZ0Z>YCYZY=Y+YsYrZl[a[`\\|\\4\\=\\#YsZuWUXDUxV\"TCS]S,R4R3Q@QQPfP}PMPXPBPEP5P<OsOtO3N@M{JpK{EkHNA8B@<g9F:s7Y:M9.;7=f=GC@@pG&E_J=JEM=NhOvR*R#T+SXU'T\\U4U>TjUCSHStP`NBM'HNI7D#E\\B]BqCQBTEJE'H)IEK>NnNpSXR;V]U%X<WgYmY%]\"^Za8hte0f`eZfSf4ezg;cVfX]a\\fX<SwTHR#RLPeQ7OvP=O]O]OSOOOL","width":13.2,"boxes":"\"\\n(C3+j)0Vy3678Jr;I}","pads":"#xn9M#xnD+)lKC%*xR;Y1j}>k45&9M9nmC%","padLength":7.48},"dutch-windmills":{"map":"dutch-windmills","length":2539.072024,"road":"N^NvO5O-O6O5O<O:O@O>OBOBOBOCOBOAODODOGOHOGOHOIOIOIOKOJOKOHOYOOOtOlP4P3PRPYPuQ$QEQ`R+R}SBVrUyZMY/[9[IZ(ZqX)X(V<UmTSS%SFRRSNTOU\"YbXI_y]t`sbEZm^(QHR,GSC9@'8q=h<CA=H+H]R2PRbA]&gvfVf.f}f$gEeqgLe[h-d%d7a)^U^#[t[hX~YUUyW5S9TUPvQ]NEN]KJJ`HHF9F#CrDrDTE0FhFNI*H3K#J;L#KpLcLfM:MHMhM}N5NQNhONOFP&OtP6P.P7P7P6P7P5P5P4P3P4P3P1P/P.P+P+P(P(P%P%P%P%P\"P#P#P$P#P\"P#P!P\"P\"P\"P!P\"O~P!OzO~OoOvObOeOTOTOIOGO:O3O)O&NjNHN*KmLOEyI!>q@l:t9F;H8e?A?%DXG]I%L2K}N#MYNZNBNoNaO-O%O+O-O%O(NvNwNcN`NEN0MxMFM?LELTJWKCHHIKFWFxE4E%C~BkCuCuD.D<D$CKC3@8A(=3><=><_@=>hCwC?G+GcI_JfKhM7MFNfNOO.N~OHO<OMOHOROPOTOTOWOWOZO[O]O]O]O]O]O\\O\\OZO[OUOXOPOROJOJODOGO9O9O$NwN_N9N%LpM'K@KlK'K0K7K,KUKBL5L'MAM[O-OyR(V^VC[4Z/`}^Tfoe\\eofVeafteUg&eGgMdUg*`x\\O[/UTVHRgSSORPkM^NNL\\M#KFKKJ.IaI/HEH_H.HvIgJ!L-K[M/LbMeMKN.N&NLNONbNnNh","width":13.2,"boxes":"\"gi.HJ0T?46'5l\\8^%;Az","pads":"$\"[;Y(xQD+)(#;Y,Lh:S2um>k9yXD+:&F;Y","padLength":7.62},"giza-sands":{"map":"giza-sands","length":2452.359441,"road":"OpOpOpOoOpOpOpOpOpOpOnOnOkOhOeOZO]ONOUOCOeNZS`G:7Q<n6&8g7Z7$917X9v5G>8?dGN]mW+_?\\o_{`m^}`=\\x[xZ6VZW1RUT3PrQCP+OjOdOIOSOPOSOYOVO\\O\\O^O_O`ObOaOcObOdOdOeOdOfOeOgOfOgOgOgOhOhOiOhOjOiOjOjOjOkOjOkOkOkOkOkOjOkOjOjOjOjOjOiOiOjOhOiOhOhOgOfOfOcOcOWOaO=ORNgNxMmMALJJ7JTEYGtB&Bm?q>5>j<&?)@wA,F6DFH\"GXH`I+HfHsHBGPGWEyFREDEBEXE3F-F/FoGVG_I$HWJ6I?K{KrM;MsNQOiO[PtPPQ6Q(Q6Q:Q7Q5Q6Q3Q7QAQ?QfQPR1Q|RkRzSGS{T\"TkTXUbUAUuV/UOUvTISpRbOkP;J<M+F(GCBRA+?f<E=m;D<k<_;kB0@bD[DeFvH9I$K<K&NSM$QoP,U>U#Y7[b]3b^a(f9dTd1e]`gb\"]i\\?[cYuZX[(Zr[~[{[Q\\7Z;Z@XfW@W%TgUDS*SxRFRUQmQ_Q8PsP`OsP%N`O>MmN8L^LoJzJ%HZDhEP?(A/>3=#@d??D/F6GGK/IyJvJ{F~HUD)C&C3A_CKCzDeH'F|JrIgL(L.LxMFMTN%N!NNN@NvN^O;O2ObOlP.PVPXQ+PzQZQ>R#QrRQRVS*SQSmTuT_VjUqWz\\pMQL9CH7>;t7F9_7\\898q6:<l7[FxRmN1ObO5OZOMOeObOkOmOmOoOnOoOnOoOoOoOoOoOnOp","width":13.2,"boxes":"\"Wc&ns(?g+\"m--)4^*8b~","pads":"\"-|A})vL9M)vLD+'Ls:S3s%C%:3s>k","padLength":7.36,"fork":[125.5,null,[0.468,0.659,"SQDSS@DOS-DKR~DHRhDCRnDDRVD?RnDDRND=S%DIReDBS2DLS$DIS;DNS8DMSHDQS`DVSQDSStD[SRDSSDDPSADOQuD1RUD?O^C`PQCrLiC&LtC(I(B=GkB%DNAFAP@p?^@P;-?d;;?f8??79e?M8<?7<7?v@\"@WAd@tDnALEqA_HVB3I&B<KSBlKIBjN8CCMLC4Q&C}OsCdT@DeS>DNXqElXEEa_(GE_UGQfhIUg3IaiYJHg'I]aTH&_oGX\\jFk\\JFb[OFL"],null,[0.07,0.15,"L|B0MKB9L/A~KuAyN#BDNHBLMaB>L5B!N'BEN(BEM)B2H{ABIPALP^BxR(C79=>UQtC3]zF%70>4Ai@\"A0?v2V=P6/>'7)>56`>.84>E:v>oA%?tB%@'?~?bJDA]KOArFJ@sP`ByRvCHP4BoWYDO\\<E\\]qF\"gFH[m2JEq\"K]q&K^kiIyh5Hr"]]},"rio-carnival":{"map":"rio-carnival","length":2683.110206,"road":"OcOjOfO}OzP^PsR/RqTaV%X8ZD\\V`B_pbQ_x`G]>\\DXwVuSKQ\"M.I\\FvCOAe>%>Q;C>t>VBWDNG2ICK2M*N0OXP'PyQ*QSQZQpQmQtQqQ|Q^QWQ,PuP;OmO<N`NVN0NBN@NLNTNZNcNgNoNqNxNuN{NlNjNRNHN'MoMFM'LTL2KGJuIbH_GIF\"D}CAB^@dA&?O@|@LBMC6D_EJG.HdINJVK2L)LFL{M9M\\N%NGNyOGP$P^Q4QsR8RiS-STT$T@UBVLVyW_XPYyYmZ{Y`YQW~VgUjTDT\"S'S!R[RERBQDP|O1MeKcIJG\\DHDFB}B2@W?6;j;{82:R8D;?9c?=ACEcI7KMN$OzR\"SdUUVxXhYB[)Z6Z]YcYSXQWuW,VOUkU3TMSsS(RFQXPiP0OBO#NLN<N!MjMRM@M/LuLaLGL!L)KaLPL9NbNtTfY\\]kejcvgJe*fxdWhf^/YCSSMfKMGzFCCxBj@?@e>p@yA?AoC8?M<,;U7w:B8i:F8Y;'6FC5HMK(N4N\"NlNhNxN}O&O&O)O(O(O+O+O-O/O0O0O4O4O?O=OXO[P&P5P_P{Q/Q>QPQ\\QoQxR-R=RAR[R'R1Q!PZOCN]MbLtLKKcL)KHMJMWQ!S5TgV|V;WCT{TYQCOcLfJBH_F<F_E@GBG^IrK&LnN6OAPUQ'QwQmR+QpQmQTQDQ5Q%PzPrPbP\\P@P<O[OJN;MnL2MvD{<y=\"8@:+6p9r8?:e7v?!@DH[Q.O1PTPLPwPsQ$P{Q!PqPlPXPIP7P#OzOkOk","width":13.2,"boxes":"\"I0(%5)<8,.U2!K4nv:^z","pads":"\"ya:S(J?C%*aT9M*V-C%3Zf>k;?gD+;?g9M","padLength":6.71,"fork":[128,null,[0.077,0.136,"GvBPJ)C%JLC.H:BXE3AqCrATE=AsF1B)FDB-@e@oC'ABFTB1GpBOF|B;>T@BESAxG^BJHeBc>b@EC!AADvAjE,Ao@#@`@}@tA(@vAI@~D,AYBKA5D$AWHuBgIoB}JuC8MBCtPjDnQ2DyS$EMU'F'VkFXX#F|YEGGZcGo\\)H<\\UHL](H\\]tHv"],null,[0.887,0.961,"Y\"KtXaKiX7KZW8K9VJJ}U5JVS[J$RtIlP)HvOlHnL}G|ITF}L'GbE~F!EVEuIZF~=hCx=!Cg>ZD-?hDH?0D:==Cn<7CV=(Ci=vC{>&D!<jCb;lCM=+Cj=@Co=oCz<CCY<nCd>xD5?3D;9jC!?5D;H}Fn@`D]I7FuX:K[TNJ?WFK>X5KYX:K["]]},"iceland-lights":{"map":"iceland-lights","length":4953.078695,"road":"OyOuOpOeOSOAO-N{NnNeNSN-MOL^KVK6KbL2L}N#O<PrRHS]TVUtWoZz]L]j\\t[6YnXyYHZf\\)\\d\\Q\\\"[M[TZ@Y{Z#Z?Zt[T\\'[z['Y}Y(X@WoWOVhV9UwUQU-T_T&S9R&P8MtKBH;EJC9A<?Q>w@+BkEjHBJ=KoM4N`PaRyV$Zc`]eGfRe)_iYCUVT\"SnT}W&Yi\\r^NZnP7Bn:W8}:M@^G<JnKlKZJ\\HJD{?f:58C8;8T8Y;O?nCFF5I/KGL^MNN#NNNwOFOsPEPvQJR.S9T^V[Y9\\/^C^g\\nY+TROkKtHKEZC`DZE.EID@@w;{9R94:/=6A8E[H;IdIzIaIIIAIXJ5K6LKMTN\\OSP.PPPTPLP<P&OoO\\OQOLOKOMOSO]OiOyP,P:PEPKPOPRPSPUPXP^PgPtQ1QZR&R[RrQrN>HqAQ:\\8p9+:UAfH>LdN2NvOBOdP!P<PUPjPzQ,Q:QNQpQ~R8RGRCR-QYPbOLM}LFJhI3GHF7F:FcGPHRIoK/L:M$MIMBLnKtJ#H2F:DpD/E}LAW.agf1e^`9XeSDPmO~OvP&P:PFPIPEP>P7P2P/P.P0P7P>PGPUPgQ!QEQyRpT;VKY@\\D^{`G`'^X]w]t]Z\\!Y/V%STQvP|PQP1OfNcLYIJF:DUE;@s:M7v7&7!6}72:|ECEpD;D/EbG~J9LGNLO~Q<R$R>R$QsQeQOQ;Q+PxPdPGP,OgOLO;O2O-O\"NpNZNAMvM6LJKTJMI>G|GdHnJLLAM}N{OBOPOVO]OeOmOtOv","width":13.2,"boxes":"#WE'0[+NB/{t3E>7#m>xiE?LI(PM`WT\"!","pads":"%)^:S%)^C%,iT9M.`bC%1hP:S4p>C%5'E;Y7rq>k=C7C%QI[;YQYIA}UM!D+Ul[9M","padLength":7.43},"venice-tide":{"map":"venice-tide","length":2463.181594,"road":"O]OaOeOcOeOdObOeOYO_OLONO4O%NrN>NHMXN$L_M>K/KNI$GwFXBjD3C(C*I^G?M#M:NkO}O\\P!OtOzOxOyOxP!OyP2P-PLP]PhQ)Q'QMQ>R)QqRMR=S+S*T'TrUGWqW3YvXk[;Zd\\|];^z`y`{dIbld^cv`hb`]!^$Y~YJW#TRT=QHR+OQPKN_NtN9N(N%MwM{MwM|N,N'NCN:NMNKNYN\\NdNkNsO-O(O=O6O>O=O=O@O:O7O7O0O5O>O6P'OGQTP~SOT;U>W\"VoXBWwY,Y'W{X+W]WMW\\W<X5Y@YT]0[n`K_LaRbs``a}^h]V\\7X|YOUAV|RkT$P9O{NDM-M'L'L:K[KmKDKQK9K<K(K!JyJbJzK2K2KpKYL2L'LFLRLHLCLIL]LGKlL!K'KGJVJaI~IgIPH}I0HsI$IVI8JJJ$K>K?L0LbLqMJMDM{MjNNN9NeNbNzO%O.O<O<OIOEONOKOPONOQOQOROSOSOTOROQOSO;OKNuO'N@N:MYM%L^K:KPGyIvD!EH@3>l=@9F<!:.<S?w?1CxBaD4DNCWBnCOC4CYCJCiDwDHF2EkFcFlFrF~FbFCF8E'ELC~DHCmC)D~D?G)HFIdMELXOZN^P3O}PCPLPJPMPKPJPLPRPPPiP\\P}PzQ-Q4Q6Q<Q;Q=Q=QFQGQ+Q0Q$Q\"P{PwPwPsPuPxPvQEQ\"R5QfSXP<Z&c_aPhReKfRenfsgqeSiP`L`}X&J,NuM4McM,M9M+L|MEMCMhN&N3NjN_OAO+OUOQO[O`O^","width":13.2,"boxes":"\"H]$$\\(5a0Jc47)9u#","pads":"#A,C%)6#9M)@PA}2&bC%521>k:h99M","padLength":7.39,"fork":[128,[0.335,0.4175,"KRB5L:B2O.B1O{BAO{B4RmB@SbBeStBXU|BoV\\C=W%C2XPCKY]CsY6D$Y)CqYdC[Z-CtZ,CcZECSZiCY[#C[[$C\\ZoCC[^D0\\^Dc[$C}\\'EE^CFA\\TD|]$F<_hG!^}Eb^GE|`!F1`pE2^cDO]PD3_7Cl[{B~XTB_ZPBaW1B7SYB0UYB4StB+"],[0.4465,0.531,"TIC/T2C3T!C8S)CDR?CXQKCgP8C|OGD9N4DCLwDVL4DmK!DhIsDmHrDtHYDkGzDGF<D$FVC}F*C;DdBqDnBlDYB8DDB3DGB4DhB\"EVB5F'BUFmBuGVC6HHCLIGCaJWCjL!D@L?D[L^D:NBDWNTDVO)D*PID+PTCvQNCUR)CKQoC;RJC.RKC-"]]},"mexico-fiesta":{"map":"mexico-fiesta","length":1747.760489,"road":"N~O,OAOIOAOIOIOFOUOXOPOlOzOdP4PTP(PkQKP`QURIQSRISER?SSU%SWU7WlV'Wq[XZ9[C_m_e_CcRelc<d@g/dqbWc7c&`{a.aM_7^b_V]a\\w^!\\8[2\\D[#Z%ZfZBZ6Y]Zf\\>Z4\\k`y^w`Le<exc|eLgud]b^e\\bT\\n]Y]9W!U&W\"T)RqT\"R9Q<R3Q%P8PzP7O]P/OeO>ObODO&OJO!NRO+NGMPN@MGK{LlK|J.JZJ:HXHXHcGOG2GSFpGbG=C;BoDD;M3[9B8X5(7A7L3f5O7>4f5;8)6Y52:\\<i5rB'Lt?)N}_SS$]Dlpgbh?r(v?mXm.r6lBj<pNipaTiSa5L\"J#L|;b3=;#6.0P5C5:0`4)6b3<4b;0:c7=F7PoGWOeW3Q{TEVpV*U2TBU}SeQ1S,Q5NEORNeLbLkM$LSKkLcN0M&N(Q}QDQUX'YOWT_$cP_Dd-iSeqefi)i9bw_\\f:[dR)[URpIhNjL1H6GfJBLhI2MaTdQCTT]5\\G\\ScXewc)eQh,eLe>h7eub;bsbw^J]>_!ZFWbZ7WAU7WCT|RlU\"RnP\\RUPxO1P;OONBNgN[N5M~NHNqMpO(QJO\"QSX[W=X$bagfbwfYj)fbi7o3kAhVjnjHg$h3izcC`(fF\\\"R_YMU\\Q]S|RcPxR(Q(OTPYOSMWOGM@I+M)Hx=O:v>28q5f906<1]5e5S0r3~6(2x4@7#3w3$<=?:5fL3`/Ng\\jl/f=bT`^eH^2WN\\HX2RfU4S^POQ<P~OOORObO7O2O:O-","width":13.2,"boxes":"\"AJ%w|(Mn+P=-WS1FD3D>","pads":"#$Q9M#$QD+'+SC%,eW:S.<M>k2dzD+","padLength":6.99},"paris-glow":{"map":"paris-glow","length":2530.976001,"road":"OhOhOjOiOhOgObOcOYO]OQOTOIOJOCOAOBO@OEOAONOYOjP\\PIS+QGX-U-_W_gd*gudagZb0a[\\KSiUKPqR#P#PUOzP%O{OyO{O{O}O~P$P'P)P/P.P.P.P0P.P0P0P1P2P1P1P.P/P*P*P\"OyOqO[OZO.O<N\\NkNUNWNONLNQNSNQNONONMNONMNTNtNiPKOZR;QYSrSnU)USUvVGVEV_V^W*VqVcVdU'URTtT}TmTbU%TrUaUeVrWsXNZ^Z8\\/[U\\Q\\?[c\\=Z-ZnX:XRV)UFSuR7R.PoQ(P@PSPEPIPJPIPLPOPEPTP#P7O*NbMZL)K^I/IJERFgBjCPCABDE]DOILJ<MMP1PaR|RiT2T*V5UWY-Wf[;Zo\\5\\t[o\\[ZDZ&X3V)UvSmT3RpS2R5RSQxR'QcQnQ?QDPfPRP&OROAN[NaM{N.MTMlLvM%LkLOMLM1NdNxPRQuRZTnTWVPU}VoVaV)VUTnU;SJSWQlQFOyNmM}L%L+J2J]IPIlI]IVJ!IiJ\\J?KmKmMPNDO\\QbQtTGSoU>TvU9U5U.U.U4UGTrTmTPT5T>T8T>T>THTzTjV:UWWaW%Y9X}[([E].^A_Lb^aGcNb3b~b@a+aH`naP_M`^]%]TZ5YKW9UKT@QSQVNQO9MHMvM@MHMHMEMQMTMQMQMPM`M>M1LcL'KJE6GP9|=,9K8}:&8z:96d>T=kFEMbM8Q_PUQzQ[RPR4S1RnSaS_SmS}SXSYS4R~RiRJR:QTQ^PqQ)PAPXP%P+OsOpOlOjOi","width":13.2,"boxes":"\"o?$De(@<+(i0bP4hp9,+","pads":"#\\d>k)SDD+*CL:S2P.9M2P.D+32hA};_g>k","padLength":7.59},"kenya-safari":{"map":"kenya-safari","length":5007.518841,"road":"OmOlOrP1Q$R^UUZD_]csafV;Hp@c?ZDgH;K'M(NGO(OBOKOPOSOUOWOYO\\O`OcOgOiOkOlOkOlOlOlOkOlOlOnOtP\"P5PLPmQBR?TNXa]ucFeqf#_pXPTZRiQrQ;PZOAM,IhF6D*E~P0_BdP]sLq?*BiQp_GbN[]Q[J~H.H:JEL0MwOPQ\"RhU:Xl\\g_I_6\\MXWTHP<M*J!FMB&=%9{9K<1ADFJI{L:MON\"N+MpM@LZKpK/JnK$L,N4QvVW[%^)_T^CZ_V(R7OjNUN6NJO!OuPlQOQ{R5RBRFRCR<R3R+R&R%R'R;R.R*R\"QxQqQjQeQcQbQfQkQzRTTkY!_DdGesdm`hX^NcFQA)>x@>CbHXLENdP*PoQ5QKQ\\QqR*RDR\\RtSHSfT=U.V*V}WZWqWiWGVlV)UIT{U7U#UEUbUgUGTiS{S0RHQOP;NZLMIeH9G<G9G}I'J.JpJ<GABJ<09/8@8]>PI)LtK=GMEeJKU|`YeFf^fuf|ad[tYnWzV!T)QiM~Fd=m9v8x8O8S<<C~G{I2I<I?I~KxOQTKY6[RZ>UlOGJcHUHhJ+KTL_MSN9N|OcPWQLR:S/T0UGW*YP]5cWfPfXfPfQa*Z:V2T(RfQzQHQ$PfPPPAP8P2P-P,P'P$P!O~O}O{OzOzOxOwOwOvOuOvOuOtOtOsOtOrOsOrOsOrOrOrOrOuOvOyO{O~P!P#P%P&P(P+P+P,P0P1P3P6P;P@PCPGPMPSP[PfPxQ*QHQfR/RiScUUWMX&W(TgR6PVOuOl","width":13.2,"boxes":"#OF'L=+3t/;J19u:%Y=;8C;xGSLJy)","pads":"%(UC%%HR:S)%L>k,pD9M0G~C%:p2:S<c}A}@{Q:SE__D+I,[C%ILX:SLWW>k","padLength":7.51,"fork":[128,null,[0.306,0.362,"PQ<uPN<tP[<wOo<gOH<_MM<8L1;}P0<mh{CJl]Db_z@c[P?PTB=hSZ=XQb=/Mv<@OT<aN5<FJa;aMN<8M.<1Jn;cL-;|MM<8L_<(K|;yMy<AN(<DMd<=NL<KO-<YOJ<_O[<cP.<mPb<xQ@='Q^=.R-=8S+=MT3=dT1=dU`>&WH>NWc>TYt?)[;?K\\$?]]w@/"]]},"alpine-rail":{"map":"alpine-rail","length":2433.129124,"road":"N/NcNPONSpPRbh`qe4hGe\\g\\ecgGesguh<Vj[^PnN,P3OFQ'RZRvWiU|Y}YgZ(ZkYaYfXqWKW^U4V3T/TBSYS<S8S&S#RoRrQxRQPtQ/OwOMO,N7NTNGNINjN]N}O!O)O2O0O5O1O,O0N|O%NnNoNaNXNSNCNEN%N8M[MiM;M8LqLYL?KPKaI/KeC4Dj=(7b9u5t8I5c7M6_6Z886j9E4b>DC[D.K*H{J{J=K@KBKQKkKFK>J}InJ8GmHjFBF3EED8E'D]EIG^FaK&IRM]MjOqQLQaSJS'TkT)UeU7VmVlX/Y3Y`\\,[H^8]E^<^{]H^,\\-[?ZOX5XdRYUaN(ONI-G.DD>^@+;'<o>]<hB{A{F5GbHjK/JeLYL!LxLoLlM)L@L:KVJiJNG8HeCZDw@~?d?S=!?7?9@7DUBeHQG2JuKML`N'N!O6NsOIO?O3OCNkNmN9MnM]L\\LxK[L,K-K.JiJQJVJDJPJ]JXJtJnJuJ~JdJ\\JKIxJ0J<J5JYJ@K1K+KmL7LLM<M,N,McNXNKN{O/O2OYO+NbNcJJMTDDE.?w<5<t8H;):S:t?o=rBHBKCNC|C~CoD.DFD<EdE1FPFrFFGNDeAGAI6e9g:)99:C8T:s6i>+CVEnbKX}g-gXeOg%e>gldTe@bMVeZWScS}T=T&TVT_U%UtUcVuVDWUW+XaWW[k_>_sgGdOfZf)e_fWe8j#`9^HWxHDLK=KAu=b<#?d>dB5DSDwH8G=J*I'K'K!KgL\"LEL|L|MrMWNEN3NVNdNO","width":13.2,"boxes":"\"L3$;#(kS*lN-l\\6r5:vd","pads":"#A#;Y'ihC%)m=>k-$/9M-$/C%","padLength":7.3,"fork":[128,[0.531,0.609,"9`F\"9tEy6}F|;BEK>eDA<[E#BcC-FxAyDWBXI5A?Ly@CK`@aMi@0PE?SQ`?6Q>?>S3>tTf>STi>SUO>DV2>6V^>,VX>-VK>0V0>6V'>8U;>HT2>_SD>pRo>{Q9??OQ?fON?gMk@/Ke@`K7@kJ\"A+H+AZG1ArFYB#E4BHDYBXD`BVD:BaD)Bf"],[0.609,0.726,"L]BKLdBMLVBJL\\BKLhBNLYBKLcBMLXBJLGBFL9BBKzB;K@B,K0B)JDAtIbAeISAaI2AYHkAPHhAPH2ACHdAOHNAJI(AWITAaIeAfJgA}J`A{KrB9KsB9LkBOM2BXMeBeNIBvN\\B{O7C,OWC5NvC$P5CEMNB_N,BoK!B%E;@aGkA:@G?[@)?T?#?@:l>M:e>L"]]},"guilin-river":{"map":"guilin-river","length":2601.828447,"road":"OyOwOrOwOvP\"P0P;PePjQ_QVS?RF]eYcfddCg>gFg0h\"fkgnfgi)dfixZ;SFTkSDS0RIR>QlQiQEQCQ$Q'PoPtPgPkPiPhPtPmQ'PzQDQ?QRQMQiQcR1R(RvReTMTOWZYI\\_bYb(gPd}g*e@g(d\\`F`0W!Y-QKSKOhP]O?OTO-O.O*O(O.O,O4O4O=O=OHOJOXOaOmO~P)P@PCPbP_PvPrQ(Q#QAQ5QiQQRIR$SLR~U\"TVW(V|YLZ$[c]!]2^\\]D]o\\I\\7Z9W#W&TOTiRcS)Q`R\"PjQ4O?P7L|N?IRJtE2Ek@~@!>V<O>e<dB$C1F~J?KqO8OdRcRITNSyTXT5S(S<P-Q5L*N+GrImCaDw?f@R:t8/:68G:C8;;\\:;>l@DBvEcF]IMISKfKPM!LhMkMWNLN5ODNmQ8P!TORmY<Ww_$_IcRf\"dzgqbzd_]C[^UtQNNCI$G~BqC9?2@0<k><>D>fAi@{DZC?G:F'IGHdK+JrLBLHM3MFMaMtMpM|McM`M=M*LRKQKLJ`JXIHIWHKHdGcH!FfG?DvF&AvC4=~>D:k9I:*8D:m8`=R<hAkD1EBGGG1H'GOG1FdE=E3B~C#=;>i7X9l5v7<5(5c5\"4o4k2.906D>W<GFvIZK[M6N3O0P\"PyQaRvS=TkTeV!U[V\"U_T1TIOFQ;GIK!@WBz<:;`=F:7E/BePBQUZj_,aafGd)hM`LbDR5>\\@Y4N8G0y5:4?5v4s62==;ENkJ!P<OEOPOMOUOSO^O]OhOjOpOtOuOvOw","width":13.2,"boxes":"\"nZ$fR2+/3_q7n-9GY<P6","pads":"$!@:S#[A>k1FeD+1Fe;Y59?C%:vh9M:vhD+","padLength":6.5,"fork":[128,[0.282,0.441,"O>B4OGB2OOB0OuB&OkB(PNAvP<AzQ!AiQIA_QIA_RxA<R<AKShA)To@oT?@{Vv@AVt@BWp@-Z2?ZYj?c[W?>\\~?!]3>{]d>q_>>R]u>n`I>=\\;?0[]?=Z9?YXY?{X.@'V5@QV/@RT^@sTa@rS@A3SQA/QxATR)APPTAtOWB-O7B6KuC+MTB_I$CvI7CqFXD[CIEXB|Ee>aG.?BFv:sHNA1F>>VG1G+DMG^D>L;C!N1BPOzB$Q\"AiQlAWQNA^QzASPbAqOQB/"],[0.282,0.441,"R5A0RAA3RKA6RuA@RvAASgAUS^ASU$AuTsAqV{BHVjBCYZC0Y5C%\\AC{\\\"Cr^&DN]8D7^HDX\\LC~\\UD#ZjCOZ5C@XnByU%AuV'B1RyAAShAUQiA&QdA$P}@qPO@eP:@`OW@POV@PN'@.N\\@;KV?ULe?nH2>lHw>{Dt>*Bb=^B4=T=-<V?\\=%>5<i<A<H?)<y@\"=,?\"<xDA=}E^>9F)>BLC?fJ>?:M}@,P'@\\P$@[SJANRPA7TlAoT{AsU8AzUzB.T}AtS{AZ"],null,[0.456,0.537,"MyBqQGBiMUBjI,C9KRC>FAC]C:E/E=Dw>hE~;?Hz?MIg>-J%<BKm>iM!>.Lw<KN`?(O[?AN/=EO2?lOeA3Km@*KI@CK]AdGTCRGiA9G/BeD5G>EED$DGF7B}JUD8HPCMJ{C!MOCjM+C>O:C1PTCNQ-C1R|C)SNC1TQB{V*BwUaBzW=BrXdBt"]]},"outback-rush":{"map":"outback-rush","length":2428.547893,"road":"NmO&O8O4OAO:OTOLOfOhOuP$P$P0P-P4P2P/P0P/P*P7P4PJPnPjRCQ=TDSNVtWmY6[i[>]y]#^.^X\\7]\\Y;XsU_R:Q>IRL[;a?08V6\"7}5(7T4R6}3}5O7Z5P:q6hAdDgHdQaOBT2R+YAVv^&_:aLf\"c%dhbJ\\[_,T9WSNhNTIbFGD|>I@Q<5=+>q<oBbB?FKI<J(NJM=Q#OkQKQNQVQfQTQNQJQ6Q;P}Q-PkPtPRPQP0OlOaNsO1M+NIJMKWF^DpBI<7>(8r:V<O:@AD@,EPGoHMKMJ8J.JIFBGaD>D!B^@lAU@&A,BKAeEVD;GkG|IVJmJ~LHL)M7LmM\\MMMyN!N6NKNMNhN`O\"NtO,O,O2O3O6O9O9O>O=OLOBO`OUP\"P%PLPvP~Q|Q\\RjRLS4S:SNS\\SdT-SuSKS[S6S@S%S$RtRkRgRXR[RHRORBRBR@R<RDRDRQRhReSQS'T;SqUGUTVjX;X?ZXYo\\D[p\\N]6[h\\8ZJY$XXU'V:R>SFQ&PnP7O]OfOEOOOJOKONONOPOOOROVOUOWOWOZOXO]O\\OaObOgOjOnOvOtP$O{P+P(P2P4P9P>P@PJPFP]PRPpPpPyQ.PsQ&PNN`OZI=L!DCCPA:<{@l@vCHN$IeY|V&_bbgaVdfa3_<_3\\=]EZdZpZ{[IZVZOZ&YCYPY&XzZ&Y8\\+\\5^gb+aIevcjb'ch\\6^3X%VtT~RqRFOFP%J\\LzH%GaGlF#IVKALqS]QWVPUpU'UXStSKRdQSQYP+PYOIOaO9O6O'","width":13.2,"boxes":"\"Fi$:K&5s(CF+dX2A63Of9D[","pads":"#Ei:S(!mD+$xK;Y(3u>k3!7C%8vc9M8vcD+","padLength":7.29,"fork":[128,null,[0.433,0.612,"QG@'Qj@0QU@*R&@6Qa@-R!@5Qb@.Qi@/QN@)QL@(Q8@#Q\"?|P~?|PH?oPE?nOy?dOk?`OH?XO5?TN~?ONT?EN[?FMp?5NJ?BM9?)NA?@Mv?7ME?,Nx?MLK>vO4?SL?>sN6?>Ll>}MD?+L|?#Mi?4MC?+P1?iO??VP~?|P&?fQn@1Ps?yR;@;Q\\@,Rd@ER;@;S/@ORt@ISS@YSR@XSx@bT7@iTB@lTu@yT|@{U[A-UrA3VSACVyANW]A_X'AjY%B%YjB8Z'B@"],[0.905,0.968,"NkAxLYBPN]A{Q1A?MhB3JwBzJ~BxSH@jNiAxMBB=KTBjV+@.Rr@vOYAeN9B'QFA:_~>#QQA7OqA^Tg@Lh+<N[G>|c7=Ej:<*g|<QeN<{VJ@'GLCxJmB}bR=RD-DwEfDJJrB|Vh?~P>ATJQC'L&B^MTB8OXAeK]BhI]C>GtClFiD-FkD,EbDK"],null]},"marrakesh-market":{"map":"marrakesh-market","length":4980.025802,"road":"OmOmOmOlOjOgOdO`O]O^O^O]O]O\\OXOHO:O-O$N~NzNwNsNvO5OnPQQ.QZQcQuQbQ\\QfQ{R:RdS:T$T+T1T-S3P3KADX=h<8>[BmG}KNM/MiN#O$R!URWZX|YKY=Y#XkXMWjWHW6W4WaXb[f\\Y[&Y)VZTHR?PvP;P.P)P$P!OzOqOgO]OYOUOSOOOKOGOFOEONOSORO`P?QtTzWcYXYmXpV.R!M!HECYCwENHmKnMcN_O1OAOSO~P^QKR5RiSKTNT{UOV;W&WsXLXkY\"X%W*W1WHW_WeWzX$WaWbXeYwZmZ|Z#X3TjQaPEOsO^OGNiMOK=I8GPF.E@E6EnF>G@I+IkJ2J&IKH>FnE1E2FvH`JCK\\LLLvMCNPOkQ;RlT/U<VfX@XIWLV!TQS@RVR/QhQ7PrPNP'OcOOOGOKONOROSOTOUOUOWO[O^OcOgOjOlOmOmOmOmOmOlOiO_O<NUMpMDM2M.M5L}M!L{LjLOL3L:L:L-L/LsMGN2NxOKOcOkOmOoOvP.PZQBRHS;S+S8S?SKSaTLUiWIX_Y_Y]YAX>V^TdReQOQ3Q+Q*Q)Q/Q@QVQRQfQvR+RBS>U*VxXGY2Y@XkWZV'SZQ_PxPgP_PZPTPPPEP:P2P3P7P>PAP<OwONO<O5O7OBOXOrP.P9P6P2P)P$P\"O~OzOwOsOnOkOgOdOcOdObOcObObOaO_OcOiO{P1PMPlQ5QQQkRDR{S{U/VcWPVVUWTnS~S/R6Q)OYNeN]NZN\\N^N\\N_NoO)ODOZOgOlOm","width":13.2,"boxes":"#SG&R3)13,j:0@$3D,7IV>#HCimE<qIR3O/}W5W","pads":"%6AD+%@y9M11P:S2\"|A}5vRD+6Bv;Y9l(:S<uLC%G%)C%JSU;YL6OC%V.w:SV9QC%","padLength":7.47,"fork":[128,[0.834,0.934,"E8KCENK;F\"K)FhJoH;J>I1J!JHIYK8I?L&I'LeHqMGH]MuHNNMH>NvH1OEH#OnGuP;GhPgG[Q:GLQnG=RKG,S6FuT)F^U)FCV1F'WgE]XnEBZ>D|[<Dd[DDb[-DhZHDyXnEBWeE^VGF!U;F>TBFWSVFlS!F{RAG/QuG;QVGDQ,GQPvGVPVG`P@GfP.GlOoGuOhGwOGH#O@H%O%H-NvH1N]H9NGH@N<HCMrHOMcHTM5HbLqHmLLHyL.I$KnI.KEI;K`I2K.IB"],[0.834,0.934,"Z8LDZ!L;Y7L!XZKjWHKCV;J|U;J\\T3J:SJJ#RgIlR/IZQ]IJQ<I@PqI3PVI*P7I!OyHvO_HnO@HdO'H]N_HQN?HHMvH<M@H,LiGzL'GfK.GMJ*G1HgFkG+FAE^EzCwEPBcE2BmE5CUEGDYE`FZF4GwFVISG\"JaGAK^G[LKGqM\"H#M_H5N*HANKHKNrHWO.H_OPHiOfHpP/H|PBI$PqI3Q,I;QdILR#IVS\"ItSRJ%TcJJUpJnWFKBY?L$[BLj]SMZ_%N3^}N1"]]}};
+// END ADVENTURE COURSES
+function circuit(map) {
+  if (typeof map === 'string' && Object.hasOwn(ADVENTURE_COURSES, map)) return ADVENTURE_COURSES[map];
+  return COURSE;
+}
 const NEUTRAL = { f: 0, b: 0, s: 0, d: false, i: false, h: false, r: false, l: false };
 // END SHARED COURSE DATA
 
 // BEGIN SHARED RACE RULES
 // Browser rules are generated from this section. Keep it independent of either track representation.
+// Roughly five kilometres per race. Ignore lap counts from older clients.
+function courseLaps(map) {
+  if (map==='iceland-lights' || map==='kenya-safari' || map==='marrakesh-market') return 1;
+  return map==='mexico-fiesta' ? 3 : 2;
+}
+
 const RACE_RULES = {
   physicsHz: 60, countdownMs: 3500, finishWindowMs: 10000, loadingMinMs: 3000, loadingTimeoutMs: 15000,
   maxSpeed: 38, accel: 22, reverseSpeed: 12, brake: 45, coast: 8,
@@ -16,6 +29,9 @@ const RACE_RULES = {
   wallRestitution: 0.35, kartRestitution: 0.55, kartRadius: 1.3,
   kartHalfWidth: 0.85, kartHalfLength: 1.33, kartContactHeight: 1.05, bumpImpact: 2, bumpCooldown: 0.3,
   itemCooldown: 0.28, itemDraw: 1.6, itemDrawRecovery: 0.2,
+  coinCap: 10, coinSpeed: 0.006, coinKick: 1.1, coinRadius: 2.15, coinRespawn: 6, coinLoss: 3,
+  dropLandMs: 450, dropOwnerMs: 1800, dropLifeMs: 6000, dropLimit: 72,
+  magnetRadius: 9, magnetTime: 8, shieldTime: 6, shieldGrace: 0.65, pulseRadius: 12, pouchBoost: 0.45,
   mushroomBoost: 1.3, hitProtection: 1.4, spinTime: 1.1, tumbleTime: 1.6,
   padBoost: 1, padCooldown: 0.35, trickBoost: 0.7, trickStrength: 0.8, rampCooldown: 0.6, rampMinSpeed: 6,
   driftMinSpeed: 9.6, driftCancelSpeed: 8, driftSteer: 0.22, driftSpeedFactor: 0.88,
@@ -27,7 +43,150 @@ const DIFFICULTY = {
   normal: { aiSpeedFactor: 0.94, aiSkill: 0.75, rubberBand: 0.12 },
   hard: { aiSpeedFactor: 1, aiSkill: 0.95, rubberBand: 0.16 },
 };
-const ONLINE_ITEM_CYCLE = ['mushroom', 'banana', 'green_shell', 'red_shell'];
+const ONLINE_ITEM_CYCLE = ['mushroom', 'banana', 'green_shell', 'red_shell', 'coin_pouch', 'shield', 'magnet', 'pulse'];
+// Three coins per line. Centre of line, lateral offset, then sideways step in metres.
+// Coin trails on the inside of actual turns. As for boost pads, store
+// metres biased by 128. Leave room for lap-specific gates and landing zones.
+const APEX_ROWS = {
+  'kyoto-bloom': [[.075,123],[.132,125],[.174,123],[.249,133],[.339,125],[.396,123],[.495,133],[.570,133],[.618,123],[.660,123],[.843,125],[.921,123]],
+  'dutch-windmills': [[.090,133],[.264,128],[.357,128],[.411,133],[.453,133],[.516,133],[.597,123],[.657,123],[.711,133],[.753,133],[.855,128],[.903,133],[.945,131]],
+  'rio-carnival': [[.069,133],[.174,123],[.216,123],[.261,125],[.303,133],[.381,133],[.546,128],[.591,125],[.633,125],[.675,123],[.723,133],[.771,133],[.816,133],[.858,133],[.924,123]],
+  'iceland-lights': [[.075,123],[.120,123],[.195,123],[.273,123],[.345,123],[.405,133],[.540,123],[.609,123],[.663,123],[.717,123],[.801,123],[.861,123],[.942,133]],
+  'mexico-fiesta': [[.087,123],[.141,133],[.222,131],[.264,123],[.324,123],[.390,133],[.441,123],[.510,123],[.576,123],[.648,133],[.798,128],[.852,133],[.909,123]],
+  'paris-glow': [[.078,125],[.132,123],[.183,125],[.225,123],[.276,131],[.318,133],[.366,131],[.432,123],[.570,128],[.618,123],[.702,128],[.765,125],[.807,123],[.855,131],[.897,123],[.945,128]],
+  'kenya-safari': [[.084,133],[.144,133],[.204,123],[.246,133],[.408,125],[.510,123],[.561,133],[.606,133],[.657,133],[.723,123],[.786,133],[.852,133],[.897,133],[.942,123]],
+  'guilin-river': [[.087,133],[.147,123],[.228,133],[.303,123],[.363,133],[.405,133],[.489,133],[.543,133],[.597,133],[.702,123],[.747,133],[.789,133],[.894,133]],
+  'outback-rush': [[.072,123],[.132,123],[.189,123],[.237,133],[.297,133],[.342,125],[.393,123],[.570,123],[.612,123],[.654,131],[.783,131],[.858,123],[.921,123]],
+  'marrakesh-market': [[.093,133],[.147,123],[.213,133],[.255,123],[.303,125],[.363,133],[.444,131],[.486,133],[.555,133],[.621,123],[.666,123],[.732,133],[.774,133],[.816,133],[.858,133],[.900,131],[.945,128]],
+};
+
+function coinLayout(map) {
+  const rows = APEX_ROWS[map];
+  const lines = rows ? rows.map(([t,x])=>[t,x-128,Math.sign(x-128)]) : map === 'sky-harbor'
+    ? [[.088,3,1],[.088,-5,0],[.143,0,-1],[.182,-3,0],[.215,2,1],[.261,1,-1],[.323,-4,1],[.323,5,1],
+       [.376,5,0],[.376,-5,0],[.433,-3,1],[.493,0,0],[.567,-3,0],[.594,2,1],[.622,1,-1],
+       [.695,-4,1],[.695,5,1],[.767,3,0],[.767,-6,0],[.837,-2,-1],[.837,6,0],[.929,0,0]]
+    : map === 'coral-reef'
+    ? [[.068,5,0],[.068,-5,0],[.117,-3,0],[.117,6,0],[.153,-3,0],[.218,2,1],[.267,4,0],[.267,-5,0],
+       [.301,4,0],[.357,0,0],[.397,-4,0],[.397,5,0],[.436,-4,0],[.502,1,1],[.555,3,0],[.609,-4,1],
+       [.688,0,-1],[.736,4,0],[.736,-5,0],[.793,0,0],[.861,-3,-1],[.861,6,0],[.942,2,1]]
+    : [[.065,0,0],[.121,-4,1],[.121,5,1],[.177,3,1],[.177,-6,1],[.213,0,0],[.302,-3,-1],[.302,6,-1],
+       [.364,3,1],[.409,0,-1],[.467,-3,0],[.467,6,0],[.528,4,0],[.597,-3,-1],[.636,0,0],[.704,3,1],
+       [.774,-4,0],[.774,5,0],[.838,0,-1],[.865,4,0],[.865,-5,0],[.943,0,0]];
+  for (const fork of [FORKS[map], EXTRA_FORKS[map]]) if (fork) {
+    const [start, end] = fork;
+    // Reachable coin trails lead into both lanes, away from the divider.
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (lines[i][0] > start - .025 && lines[i][0] < end + .012) lines.splice(i, 1);
+    }
+    for (const side of [-1, 1]) {
+      for (const u of [-.07, .26, .62, .88]) {
+        lines.push([start + (end - start) * u, side * 7, u < .5 ? side : -side]);
+      }
+    }
+  }
+  const islands=ROAD_ISLANDS[map];
+  if (islands) for (const t of islands.centers) {
+    for (let i=lines.length-1;i>=0;i--) if (Math.abs(lines[i][0]-t)<.012) lines.splice(i,1);
+    const lane=Math.round(islands.radius+4.5);
+    lines.push([t,-lane,0],[t,lane,0]);
+  }
+  const coins = [];
+  for (const [mid, offset, step] of [[.021,-4.5,0],[.021,4.5,0],[.037,0,0],...lines,[.969,-4.5,0],[.969,4.5,0]]) {
+    for (let i = -1; i <= 1; i++) {
+      coins.push({ t: mid + i * .0036, lat: offset + i * step });
+    }
+  }
+  return coins.sort((a, b) => a.t - b.t);
+}
+
+function nearbyCoinIds(layout, t, lat, length, clearance, magnetTimer, ids = [], map) {
+  ids.length = 0;
+  const radius = magnetTimer > 0 ? RACE_RULES.magnetRadius : RACE_RULES.coinRadius;
+  if (clearance > radius) return ids;
+  // Search the short arc around the kart. The arc may cross the finish line.
+  const start = t - radius / length;
+  const firstT = start - Math.floor(start);
+  let lo = 0, hi = layout.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (layout[mid].t < firstT) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo; i < lo + layout.length; i++) {
+    const id = i % layout.length;
+    const coin = layout[id];
+    const dx = (coin.t + (i >= layout.length ? 1 : 0) - firstT) * length - radius;
+    if (dx > radius) break;
+    const dy = coin.lat - lat;
+    if (dx * dx + dy * dy + clearance * clearance <= radius * radius && !separated(map,t,lat,coin.lat)) ids.push(id);
+  }
+  return ids;
+}
+
+// Scatter in track coordinates so every landing stays inside the road, even
+// at a wall, a lap seam or a flying section. Only the landing is networked.
+function scatterCoins(drops, owner, amount, elapsed, at, lateral, length, map) {
+  const born = Math.round(elapsed);
+  const center = Math.max(-7.5, Math.min(7.5, lateral));
+  for (let i = 0; i < amount; i++) {
+    const side = i - (amount - 1) / 2;
+    const distance = at - 4.2 + 2 * Math.abs(side);
+    const lane = forkLimits(map,(distance/length)%1,lateral,1);
+    const x = center + side * 3.2;
+    // Nonnegative ids belong to fixed coins, -1 to the pouch. A driver
+    // cannot be hit twice on one tick, so the timestamp and seat are unique.
+    const id = -2 - born * 32 - owner * 3 - i;
+    drops.push({ id, owner, born,
+      at: Math.round((distance - Math.floor(distance / length) * length) * 100) / 100,
+      lat: Math.round((lane ? Math.max(lane[0]+1,Math.min(lane[1]-1,x)) : x) * 100) / 100 });
+  }
+  if (drops.length > RACE_RULES.dropLimit) drops.splice(0, drops.length - RACE_RULES.dropLimit);
+}
+
+function expireDrops(drops, elapsed) {
+  let n = 0;
+  while (n < drops.length && elapsed - drops[n].born >= RACE_RULES.dropLifeMs) n++;
+  if (n) drops.splice(0, n);
+}
+
+function dropAvailable(coin, seat, elapsed) {
+  const age = elapsed - coin.born;
+  const delay = seat === coin.owner ? RACE_RULES.dropOwnerMs : RACE_RULES.dropLandMs;
+  return age >= delay && age < RACE_RULES.dropLifeMs;
+}
+
+// Remove each claimed coin immediately, including at the ten-coin cap.
+function claimDrops(drops, seat, elapsed, at, lat, length, clearance, magnetTimer, ids, map) {
+  ids.length = 0;
+  const radius = magnetTimer > 0 ? RACE_RULES.magnetRadius : RACE_RULES.coinRadius;
+  for (let i = drops.length - 1; i >= 0; i--) {
+    const coin = drops[i];
+    if (!dropAvailable(coin, seat, elapsed)) continue;
+    const delta = coin.at - at;
+    const dx = delta - Math.round(delta / length) * length, dy = coin.lat - lat;
+    if (dx * dx + dy * dy + clearance * clearance > radius * radius || separated(map,(at/length)%1,lat,coin.lat)) continue;
+    ids.push(coin.id);
+    drops.splice(i, 1);
+  }
+}
+
+function coinLane(layout, ready, elapsed, length, at, lateral, lane, range, drops, seat) {
+  let choice = Infinity, aim = lane;
+  const count = layout.length + (drops?.length ?? 0);
+  for (let i = 0; i < count; i++) {
+    const drop = i >= layout.length ? drops[i - layout.length] : null;
+    if (drop ? !dropAvailable(drop, seat, elapsed) : ready[i] > elapsed) continue;
+    const lat = (drop ?? layout[i]).lat;
+    const delta = (drop ? drop.at : layout[i].t * length) - at;
+    const ahead = delta - Math.round(delta / length) * length;
+    if (ahead < 0 || ahead > range || Math.abs(lat - lateral) > 2 + ahead * 0.16) continue;
+    const score = Math.abs(lat - lane) + Math.abs(lat - lateral) + ahead * 0.25;
+    if (score < choice) { choice = score; aim = lat; }
+  }
+  return aim;
+}
+
 const RACER_STATS = [
   { speed: 3, accel: 3, handling: 3, weight: 3 },
   { speed: 3, accel: 4, handling: 3, weight: 2 },
@@ -39,8 +198,465 @@ const RACER_STATS = [
   { speed: 2, accel: 4, handling: 4, weight: 1 },
 ];
 // Forward start as a fraction of the circuit, half-width and rise in meters.
-const RAMP_LAYOUT = [[0.649, 10, 1.7], [0.244, 9, 1.5]];
+// For each optional feature a character per stage: "-" absent, "+" active,
+// "L"/"R" active on a particular side. A missing pattern means always on.
+const WORLD_RAMPS = {
+  'kenya-safari': [[.093,3.5,1.55,null,122.5]],
+  'venice-tide': [[.225,3.5,1.25,null,133.5]],
+  'dutch-windmills': [[.732,3.5,1.4,null,122.5]],
+  'marrakesh-market': [[.404,3.5,1.65,null,122.5]],
+  'rio-carnival': [[.693,3.5,1.45,null,122.5]],
+  'palm-cove': [[.649,10,1.7],[.244,9,1.5],[.806,4.5,1.6,'-+-',122.5],[.806,4.5,1.6,'--+',133.5]],
+  'alpine-rail': [[.746, 8, 1.8, '--+']],
+  'outback-rush': [[.289, 9, 1.8, '-++'], [.332, 8, 1.55, '--+'], [.372, 7, 1.95, '--+']],
+  'guilin-river': [[.606, 7, 1.6, '-++']],
+};
+function activeAt(pattern, stage = 1) { return !pattern || pattern[stage-1] !== '-'; }
 const RAMP_SAMPLES = 2000;
+// ShortGame literal constants use unsigned offsets, biased by 128 like the pads.
+const ZONES = {
+  glides: [[.294,.34],[.434,.482],[.875,.965]],
+  rings: [[0.25, 125], [0.5, 131], [0.75, 128]],
+  water: [[.046,.094],[.5,.536]],
+  dive: [.094,.5],
+  channels: [[.349,.371],[.477,.5]],
+  currents: [[.055,.078,125], [0.275, 0.305, 132], [.314,.329,124], [.509,.528,131]],
+};
+// The second flight changes from a slalom to a sweeping line. Underwater
+// currents reverse, then split wider. The approach sections stay familiar.
+function zoneLane(start, offset, stage) {
+  if (!(stage > 1)) return offset;
+  if (start === ZONES.glides[1][0]) {
+    return stage === 2 ? (offset ? -Math.sign(offset)*4 : 3) : offset < 0 ? -6 : offset > 0 ? 0 : 6;
+  }
+  if (ZONES.currents.some(([a]) => a === start && a > ZONES.dive[0] && a < ZONES.dive[1])) return stage === 2 ? -offset : Math.sign(offset)*6;
+  return offset;
+}
+// Each sector follows the race clock. Clients and bots can sample the same
+// lane in the future without sending animated transforms in room snapshots.
+const WORLD_EVENTS = {
+  'kyoto-bloom': ['gate', 'bridge', 'gate'],
+  'dutch-windmills': ['wind', 'gate', 'wind'],
+  'giza-sands': ['sand', 'rock', 'sand'],
+  'rio-carnival': ['beat', 'gate', 'beat'],
+  'iceland-lights': ['ice', 'geyser', 'ice'],
+  'venice-tide': ['bridge', 'tide', 'bridge'],
+  'mexico-fiesta': ['cart', 'beat', 'gate'],
+  'paris-glow': ['signal', 'gate', 'signal'],
+  'kenya-safari': ['herd', 'sand', 'herd'],
+  'alpine-rail': ['rail', 'ice', 'rail'],
+  'guilin-river': ['tide', 'bridge', 'gate'],
+  'outback-rush': ['rock', 'wind', 'rock'],
+  'marrakesh-market': ['cart', 'signal', 'cart'],
+};
+// Place the three permanent sectors around the actual turns. The second
+// array is a short sequence which can change while the sector is clear.
+const SECTORS = {
+  'alpine-rail': [[.13,.39,.908], [[.777,'ski','LRL'],[.812,'ski','RLR'],[.847,'ski','-RL'],[.879,'ski','--R']]],
+  'kyoto-bloom': [[.152,.442,.857], [[.705,'chicane','-LR'],[.751,'chicane','-RL'],[.799,'gate','--+']]],
+  'dutch-windmills': [[.146,.428,.79], [[.312,'wind','-++'],[.58,'wind','--+']]],
+  'rio-carnival': [[.213,.344,.823], [[.402,'beat','+LR'],[.426,'beat','-RR'],[.452,'beat','-LL'],[.474,'beat','--R']]],
+  'iceland-lights': [[.151,.424,.83], [[.287,'geyser','L--'],[.34,'geyser','R--']]],
+  'mexico-fiesta': [[.209,.493,.866], [[.704,'cart','-++'],[.739,'chicane','-RL'],[.781,'cart','--+']]],
+  'paris-glow': [[.237,.412,.79], [[.455,'chicane','-LR'],[.493,'chicane','--L'],[.535,'chicane','-RR']]],
+  'kenya-safari': [[.158,.535,.753], [[.196,'herd','+--'],[.226,'herd','+--']]],
+  'guilin-river': [[.16,.736,.854], [[.66,'tide','--+']]],
+  'outback-rush': [[.223,.795,.848], []],
+  'marrakesh-market': [[.126,.342,.786], [[.16,'chicane','R--'],[.196,'cart','+--'],[.238,'chicane','L--']]],
+};
+const PISTE = [.756,.896];
+
+// Piecewise smooth half-widths in metres. Each run joins a normal road
+// with a flat tangent. Junctions, water and launch lips keep their own mesh.
+const ROAD_WIDTHS = {
+  'dutch-windmills': [
+    [.148,12,.162,17,.179,24,.19,19,.202,24,.215,18,.229,22,.249,14,.269,12],
+    [.476,12,.516,10,.558,12], [.864,12,.891,16,.93,12],
+  ],
+  'kenya-safari': [[.17,12,.193,16,.207,15,.237,12]],
+  'sky-harbor': [[.236,12,.259,17,.282,12]],
+  'coral-reef': [[.647,12,.68,16,.717,11,.746,12]],
+  'giza-sands': [[.271,12,.294,16,.306,16,.333,12]],
+  'kyoto-bloom': [[.205,12,.242,10,.277,16,.296,16,.325,12]],
+  'guilin-river': [[.053,12,.084,16,.119,12]],
+  'outback-rush': [[.022,12,.049,16,.079,12]],
+  'paris-glow': [[.643,12,.665,17,.68,17,.722,10,.764,12]],
+  'rio-carnival': [[.255,12,.283,15,.31,12]],
+};
+// A circular median has a world-space radius and a half-span in lap units.
+// Shared by the model, collision edges, both maps and steering helpers.
+const ROAD_ISLANDS = {
+  'dutch-windmills': { centers:[.179,.202,.229], radius:8.25, span:.00325 },
+  'kyoto-bloom': { centers:[.288], radius:4.2, span:.001685 },
+  'paris-glow': { centers:[.669], radius:4.5, span:.001778 },
+  'giza-sands': { centers:[.3], radius:3.9, span:.00159 },
+};
+function roadHalf(map,t) {
+  const rows = ROAD_WIDTHS[map];
+  if (rows) for (const row of rows) {
+    if (t<row[0] || t>row[row.length-2]) continue;
+    for (let i=2;i<row.length;i+=2) if(t<=row[i]) {
+      const u=(t-row[i-2])/(row[i]-row[i-2]);
+      return row[i-1]+(row[i+1]-row[i-1])*u*u*(3-2*u);
+    }
+  }
+  return 12;
+}
+
+// Distances are fractions of the original centreline so both roads share a
+// lap counter. The last field moves the old events clear of the junctions.
+// Encode signed offsets as positive literals for the room module validator.
+const FORKS = {
+  'kenya-safari': [.306,.362,128],
+  'marrakesh-market': [.834,.934,128],
+  'sky-harbor': [0.102,0.227,128],
+  'guilin-river': [0.282,0.441,128],
+  'outback-rush': [0.433,0.612,128],
+  'coral-reef': [0.371,0.477,128],
+  'rio-carnival': [0.077,0.136,128],
+  'venice-tide': [.335, .531, 128, [.18, .651, .759]],
+  'alpine-rail': [.531, .726, 128],
+  'giza-sands': [.468, .659, 125.5, [.18, .41, .767]],
+};
+const EXTRA_FORKS = {
+  'giza-sands': [.07,.15,125.5],
+  'guilin-river': [.456,.537,128],
+  'outback-rush': [.905,.968,128],
+  'rio-carnival': [.887,.961,128],
+};
+function forkAt(map,t) {
+  const extra = EXTRA_FORKS[map];
+  const main = FORKS[map];
+  // Include the approach to a second fork, even when it precedes the main one.
+  return extra && (extra[0]<main[0] ? t<=extra[1] : t>main[1]) ? extra : main;
+}
+function eventCenters(map) { return FORKS[map]?.[3] ?? SECTORS[map][0]; }
+
+// Signed inside edge of a drift spreading from one shoulder. Rendering,
+// tyre contact and the approach line must agree even as the tide pulses.
+function bankEdge(map,i,u) {
+  const side = i===2 || map==='alpine-rail' ? -1 : 1;
+  const k = 1-u*u;
+  return side*(13.2-k*k*(10.8+.9*Math.sin(9*u+i)+.45*Math.sin(19*u)));
+}
+
+// A whole field sees the same change. Finish the previous passage before
+// lowering a gate, even for backmarkers or a kart reversing out of a fork.
+function nextCourseStage(map, current, racers, length) {
+  const fork = FORKS[map], links = SECTORS[map]?.[1], ramps = WORLD_RAMPS[map]?.filter(r=>r[3]);
+  const zone = map === 'sky-harbor' ? ZONES.glides[1] : map === 'coral-reef' ? ZONES.dive : fork;
+  const start = Math.min(zone?.[0] ?? 1, fork?.[0] ?? 1, links?.[0]?.[0] ?? 1, ramps?.[0]?.[0] ?? 1);
+  const end = Math.max(zone?.[1] ?? 0, links?.[links.length-1]?.[0] ?? 0, ramps?.[ramps.length-1]?.[0] ?? 0);
+  let lap = 1;
+  for (const k of racers) {
+    if (k.abandoned) continue;
+    const t = length ? (k.at / length) % 1 : k.trackT;
+    if (t > start - .055 && t < end + .04) return current;
+    lap = Math.max(lap, k.lap);
+  }
+  return 1 + (lap - 1) % 3;
+}
+// Normalized distances on the branches. The arcade is a level quay shared
+// by both routes. Keep the wall, water and AI transitions at the same edges.
+const QUAY = [.42,.57];
+const GIZA_GATES = [.212,.793];
+function tombGate(i, elapsed, stage) {
+  const x = (i === 0) === (stage !== 3) ? -10.4 : -5.9;
+  const drop = stage === 1 && i ? 0 : Math.min(1, Math.max(0,
+    .6 + 1.65 * Math.cos(elapsed * (stage===3 ? .0014 : .0011) + i*Math.PI)));
+  return {x,drop,shut:drop>.68};
+}
+function forkLane(map, t, lat, seat, stage, elapsed=0, length=0, speed=0) {
+  const islands = ROAD_ISLANDS[map];
+  if (islands && t>islands.centers[0]-.04 && t<islands.centers[islands.centers.length-1]+.016) {
+    // Commit before the nose of the first bed. A displaced driver can
+    // take the other side at either of the two open crossovers.
+    const right = t<islands.centers[0]-.017 ? seat%2 : lat>=0;
+    return (right ? 1 : -1)*Math.min(islands.radius+5.25,roadHalf(map,t)-3);
+  }
+  const f = forkAt(map,t);
+  if (!f || t < f[0] - .034 || t >= f[1]) return null;
+  if (map === 'alpine-rail' && stage > 1) return stage === 2 ? 7 : -7;
+  const u = (t - f[0]) / (f[1] - f[0]);
+  if (f === EXTRA_FORKS[map]) {
+    // After a short merge, keep the current side rather than cutting across traffic.
+    return (u<0 && (f[0]<FORKS[map][0] || f[0]-FORKS[map][1]>.034) ? seat%2 : lat>=f[2]-128) ? 7 : -7;
+  }
+  const chase = stage > 1 && seat % 3;
+  let side = t < f[0] ? (chase ? forkBonus(map,stage,0) : seat%2 ? 1 : -1) : lat < f[2]-128 ? -1 : 1;
+  if (map === 'venice-tide' && chase && u <= QUAY[1]) {
+    const exit = forkBonus(map,stage,1);
+    if (u>=QUAY[0]) side=exit;
+    else if (u>.34 && side!==exit) return side*3.6;
+  }
+  if (map === 'giza-sands' && side < 0) {
+    for (let i=0; i<GIZA_GATES.length; i++) {
+      const d = GIZA_GATES[i]-u;
+      if (d < -.009 || d > .14) continue;
+      const gate = tombGate(i,elapsed+Math.max(0,d)*(f[1]-f[0])*length*1000/Math.max(speed,15),stage);
+      if (gate.shut) return gate.x < -8 ? -6 : -10;
+    }
+  }
+  for (const [p,x,flow] of FORK_PADS[map]) {
+    if (Math.sign(x-128) === side && p > u-.012 && p < u+.15 && (flow || litForkPad(map,x-128,stage,p))) return x-128;
+  }
+  return side*7;
+}
+// Signed inside limits for the current lane. Retain the previous side on
+// collision so a sideways hit cannot move a kart through the median.
+function forkLimits(map, t, lat, stage) {
+  const beds=ROAD_ISLANDS[map];
+  if (beds) for (const center of beds.centers) {
+    const u=(t-center)/beds.span;
+    if (Math.abs(u)>=1) continue;
+    const r=beds.radius*Math.sqrt(1-u*u), outer=roadHalf(map,t)+1.2;
+    return lat<0 ? [-outer,-r] : [r,outer];
+  }
+  const f = forkAt(map,t);
+  if (!f || t < f[0] - .02 || t > f[1] + .02) return null;
+  let d = Math.min(t - f[0], f[1] - t);
+  if (map === 'alpine-rail' && stage > 1) {
+    const boundary = -13.2 + 14.4 * Math.min(1, 1 + d / .02);
+    return stage === 2 ? [boundary,13.2] : [-13.2,-boundary];
+  }
+  if (d < 0) return null;
+  if (map === 'venice-tide') {
+    const span=f[1]-f[0], offset=t-f[0];
+    d=Math.min(d,Math.max(QUAY[0]*span-offset,offset-QUAY[1]*span));
+    if (d<=0) return [-13.2,13.2];
+  }
+  const gap = Math.min(1,d * 100) * (map === 'venice-tide' ? .9 : 1.2);
+  const pinch = map === 'giza-sands' ? Math.max(0,1-Math.abs(t-.575)/.036)*1.8 : 0;
+  const mid = f[2]-128;
+  return lat < mid ? [-13.2 + pinch, mid - gap] : [mid + gap, 13.2];
+}
+function separated(map,t,x,y) {
+  const lane=forkLimits(map,t,x,1);
+  return lane && (y<lane[0] || y>lane[1]);
+}
+function closedCoin(coin, stage, map = 'alpine-rail') {
+  if (map !== 'alpine-rail' || !(stage > 1)) return false;
+  const f = FORKS['alpine-rail'];
+  return coin.t >= f[0]-.02 && coin.t <= f[1]+.02 && (stage === 2 ? coin.lat < 0 : coin.lat > 0);
+}
+
+// The exposed detours have longer acceleration zones to reward holding
+// a clean line. Short routes have ordinary pads that rotate with the lap.
+const FORK_PADS = {
+  'kenya-safari': [[.32,121,1.6],[.68,135]],
+  'marrakesh-market': [[.26,121,1.3],[.71,135,1.3]],
+  'sky-harbor': [[.28,135],[.6,121,1.32]],
+  'guilin-river': [[.22,121],[.55,135,1.4],[.79,121]],
+  'outback-rush': [[.2,135,1.45],[.54,121],[.74,135]],
+  'coral-reef': [[.32,135,1.4],[.67,121]],
+  'rio-carnival': [[.32,121],[.64,135,1.1]],
+  'venice-tide': [[.135,121],[.23,133],[.265,119,2.6],[.603,134,2.4],[.68,137],[.74,121],[.873,133]],
+  'alpine-rail': [[.37,135,2.1],[.623,137,2.1],[.78,121]],
+  'giza-sands': [[.078,133,2.5],[.30,119],[.337,136,2.6],[.57,134]],
+};
+function forkBonus(map, stage, u) {
+  return (map === 'venice-tide' && u>.5 ? -1 : 1) * (stage === 2 ? 1 : -1);
+}
+function litForkPad(map, x, stage, u) {
+  return !(stage > 1) || Math.sign(x) === forkBonus(map,stage,u);
+}
+function forkMotion(map, t, lat, stage, elapsed) {
+  const f = forkAt(map,t);
+  if (!f || t < f[0] || t > f[1]) return null;
+  const u = (t - f[0]) / (f[1] - f[0]);
+  const water = map === 'venice-tide' && lat > 0 && (u<QUAY[0] || u>QUAY[1]);
+  const snow = map === 'alpine-rail' && stage === 3 && lat < 0;
+  if (map === 'giza-sands' && f === FORKS[map] && lat < -2.5) {
+    for (let i=0; i<GIZA_GATES.length; i++) {
+      if (Math.abs(u-GIZA_GATES[i])>.006) continue;
+      const gate=tombGate(i,elapsed,stage);
+      if (gate.shut && Math.abs(lat-gate.x)<2.25)
+        return {kind:'fork',grip:13,steer:1,speed:.68,drag:105,impact:true,push:gate.x < -8 ? 42 : -42,ground:true};
+    }
+  }
+  const pad = f === FORKS[map] && FORK_PADS[map].find(([p,x,flow]) => Math.abs(u-p) < .012 && Math.abs(lat-(x-128)) < 2.45 && (flow || litForkPad(map,x-128,stage,p)));
+  const speed = water ? (u>QUAY[1] ? 1.17 : .98) : 1;
+  return { kind: water ? 'water' : snow ? 'snow' : 'fork', speed, grip: water ? 9 : snow ? 10 : 13, steer: water ? .9 : 1, boost:!!pad, duration:pad?.[2], ground: true };
+}
+
+function eventState(kind, index, elapsed, sideMark) {
+  const time = elapsed / 1000 + index * 2.17;
+  const period = kind === 'beat' ? 3 : kind === 'gate' ? 6 : kind === 'geyser' ? 5 : 8;
+  const phase = (time % period) / period;
+  const wave = Math.sin(phase * 2 * Math.PI);
+  const side = phase < .5 ? -1 : 1;
+  let x = wave * 7, width = 3.4, span = .0026, active = true;
+  if (kind === 'bridge') {
+    x = 0; width = 7; span = .028; active = wave > 0;
+  } else if (kind === 'signal' || kind === 'beat') {
+    x = side * 5.8; width = 5.25; span = kind === 'signal' ? .006 : .005;
+  } else if (kind === 'wind') {
+    x = 0; width = 14; span = .025;
+  } else if (kind === 'ice' || kind === 'sand' || kind === 'tide') {
+    x = wave * 5.8; width = 5.6; span = .019;
+  } else if (kind === 'geyser') {
+    x = 0; width = 3.6; active = phase > .45;
+  } else if (kind === 'chicane') {
+    width = 5.8; span = .002;
+  } else if (kind === 'ski') {
+    width = 3.7; span = .002;
+  } else if (kind !== 'gate') {
+    // The obstacle moves beyond the rails before reversing direction.
+    x = wave * (kind === 'rail' ? 22 : 16);
+    width = kind === 'rail' ? 6.1 : kind === 'herd' ? 3.7 : 2.55;
+    span = .0016;
+  }
+  if (sideMark === 'L' || sideMark === 'R') x = sideMark === 'L' ? -5.8 : 5.8;
+  return { kind, x, width, span, wave, phase, active };
+}
+
+function bridgeRise(u, wave) {
+  return Math.abs(u) < 1 ? (1 + Math.cos(Math.PI * u)) * (1 + wave) * 1.35 : 0;
+}
+
+// Query the nearest live feature. Bots may look past a feature they just
+// cleared to set up the next turn before reaching the midpoint.
+function nearbyEvent(map, t, elapsed, stage, length, speed) {
+  const events = WORLD_EVENTS[map];
+  if (!events) return null;
+  const centers = eventCenters(map);
+  const links = SECTORS[map]?.[1];
+  let nearest = null, best = Infinity;
+  const range = length ? 70 / length : .028;
+  for (let i=0; i<3+(links?.length ?? 0); i++) {
+    const link = i>=3 ? links[i-3] : null;
+    const ahead = (link ? link[0] : centers[i]) - t;
+    const distance = Math.abs(ahead);
+    if (distance > range || distance >= best || (link && !activeAt(link[2],stage))) continue;
+    const arrival = elapsed + (length ? 1000 * Math.max(0,ahead) * length / Math.max(15,speed) : 0);
+    const z = eventState(link ? link[1] : events[i],i,arrival,link?.[2][stage-1]);
+    if (ahead < -z.span || (!length && distance > z.span)) continue;
+    if ((map==='alpine-rail'||map==='giza-sands'||map==='venice-tide') && (z.kind==='sand' || z.kind==='ice' || z.kind==='tide')) {
+      const edge=bankEdge(map,i,length ? 0 : -ahead/z.span);
+      z.width=(13.2-Math.abs(edge))/2;
+      z.x=edge+Math.sign(edge)*z.width;
+    }
+    best = distance;
+    z.distance = distance;
+    nearest = z;
+  }
+  return nearest;
+}
+function worldMotion(map, t, lat, elapsed, stage) {
+  const z = nearbyEvent(map,t,elapsed,stage);
+  if (map==='alpine-rail' && t>=PISTE[0] && t<PISTE[1]) {
+    return {kind:z?'ski':'snow',grip:10,steer:.95,speed:1.06,ground:true,
+      boost:!!z && Math.abs(lat-z.x)<=z.width};
+  }
+  if (!z) return null;
+  const {kind,distance} = z;
+  const inside = Math.abs(lat - z.x) <= z.width;
+  let boost = false, grip = 13, steer = 1, speed = 1, push = 0, drag = 0, impact = false;
+  if (kind === 'chicane') {
+    boost = inside;
+    if (lat * z.x <= 0) { impact = true; drag = 78; push = z.x * 7; boost = false; }
+  } else if (kind === 'wind') push = z.wave * 39;
+  else if (kind === 'bridge') boost = inside && z.active && distance < .003;
+  else if (kind === 'signal' || kind === 'beat' || kind === 'gate') {
+    boost = inside;
+    if (kind === 'signal' && Math.abs(lat + z.x) <= z.width) drag = 26;
+  } else if (inside && z.active) {
+    if (kind === 'ice') { grip = 4; steer = .82; }
+    else if (kind === 'sand') { speed = .72; drag = 9; }
+    else if (kind === 'tide') { speed = .83; push = 24 * z.wave; }
+    else {
+      impact = true;
+      drag = kind === 'rail' ? 128 : 92;
+      // A glancing hit nudges toward the nearer clear lane, without pinning
+      // stopped drivers at a crossing or taking away their steering.
+      push = (lat >= z.x ? 1 : -1) * 42;
+    }
+  } else return null;
+  return { kind, speed, steer, grip, push, drag, boost, impact, ground: true };
+}
+
+// Leave enough speed to recover from a crossing even with several karts nearby.
+// A stunned, stopped kart shouldn't slide sideways across the whole track.
+function sidePush(motion,speed) {
+  return motion.kind==='wind' ? motion.push*Math.min(1,Math.abs(speed)/12) : motion.push;
+}
+function eventSpeed(speed, motion, dt) {
+  return motion?.drag && speed > 12 ? Math.max(12, speed - motion.drag * dt) : speed;
+}
+
+function eventLane(map, t, length, elapsed, speed, stage = 1) {
+  const z = nearbyEvent(map,t,elapsed,stage,length,speed);
+  if (!z) return null;
+  const kind = z.kind;
+  if (kind === 'gate' || kind === 'signal' || kind === 'beat' || kind === 'bridge' || kind === 'chicane' || kind === 'ski') return z.x;
+  if (kind === 'wind') return -z.wave * 2;
+  if (!z.active || Math.abs(z.x) > z.width + 4) return null;
+  return (z.x >= 0 ? -1 : 1) * Math.min(8, z.width + 2);
+}
+
+// Short jumps are guided between the two road lips. Keep lateral control
+// but carry a braking or stunned kart all the way to the landing.
+const LAUNCH_RUN = .009;
+const LEAPS = {
+  'iceland-lights': [[.554,.611],[.729,.771]],
+  'marrakesh-market': [[.221,.23],[.248,.255],[.532,.537],[.553,.558],[.581,.586],[.597,.603],[.798,.805]],
+  'kenya-safari': [[.372,.426],[.471,.479],[.803,.852],[.868,.919],[.934,.976]],
+  'alpine-rail': [[.151,.215]],
+  'venice-tide': [[.8,.852]],
+  'dutch-windmills': [[.347,.386]],
+  'outback-rush': [[.41,.422],[.694,.762]],
+  'guilin-river': [[.207,.263]],
+  'paris-glow': [[.161,.218],[.37,.385],[.559,.571],[.584,.6]],
+  'rio-carnival': [[.142,.153],[.164,.176],[.49,.499],[.51,.519],[.53,.539],[.753,.794]],
+  'coral-reef': [[.769,.852]],
+};
+function runUp(a,b) { return Math.min(LAUNCH_RUN,(b-a)*.45); }
+function flights(map) { return map === 'sky-harbor' ? ZONES.glides : LEAPS[map]; }
+// A crosswind carries gliders around the floating turns. Steering still
+// controls the lateral line through each ring, even at full boost.
+function leapAngle(lat, steer, leap) { return (steer*8 - lat)*(leap ? .014 : .034); }
+function leapSpeed(speed, leap) { return Math.max(leap ? 43 : 22, speed); }
+function arc(map,t,a,b) {
+  const u = (t-a)/(b-a);
+  return map === 'sky-harbor' ? 12*Math.sin(Math.PI*u) : Math.max(8,850*(b-a))*u*(1-u);
+}
+function flightHeight(map,t) {
+  const spans = flights(map);
+  if (spans) for (const [a,b] of spans) {
+    if (t>=a && t<b) return arc(map,t,a,b);
+  }
+  return null;
+}
+
+function courseMotion(map, t, lateral = 0, elapsed = 0, stage = 1) {
+  const spans = flights(map);
+  if (spans) {
+    for (const [start, end] of spans) {
+      if (t >= start-runUp(start,end) && t < start) return {kind:'launch',speed:1.18,steer:.85,grip:14,ground:true,boost:true,duration:1.6};
+      if (t < start || t >= end) continue;
+      const height = arc(map,t,start,end);
+      if (map !== 'sky-harbor') return {kind:'glide',leap:true,height,speed:1.2,steer:.72,grip:8};
+      let boost = false;
+      for (const [fraction, offset] of ZONES.rings) {
+        if (Math.abs(t - (start + fraction * (end - start))) <= 0.0015 && Math.abs(lateral - zoneLane(start,offset-128,stage)) <= 3.8) boost = true;
+      }
+      return { kind: 'glide', height, speed: 1.10, steer: 0.72, grip: 8, boost };
+    }
+  }
+  if (map === 'coral-reef') {
+    const lane=forkMotion(map,t,lateral,stage,elapsed);
+    if (lane) return {kind:'dive',speed:.93,steer:.92,grip:11,boost:lane.boost,ground:true,duration:lane.duration};
+    if (t < ZONES.water[0][0] || t >= ZONES.water[1][1]) return null;
+    let boost = false;
+    for (const [start, end, offset] of ZONES.currents) {
+      if (t >= start && t < end && Math.abs(lateral - zoneLane(start,offset-128,stage)) <= 3) boost = true;
+    }
+    return t >= ZONES.dive[0] && t < ZONES.dive[1]
+      ? { kind: 'dive', height: 0, speed: 0.90, steer: 0.92, grip: 11, boost }
+      : { kind: 'water', height: 0, speed: 0.97, steer: 0.90, grip: 10.5, boost };
+  }
+  return forkMotion(map, t, lateral, stage, elapsed) ?? worldMotion(map, t, lateral, elapsed, stage);
+}
 const ROCKET_STARTS = { full: [1.2, 1], partial: [0.5, 0.7], stall: [0.9, 0] };
 
 function physicsSubsteps(dtMs) {
@@ -65,6 +681,9 @@ function kartTuning(stats) {
     mass: statMultiplier(stats.weight, 0.75, 1.4),
   };
 }
+function coinSpeedFactor(coins = 0) {
+  return 1 + Math.min(RACE_RULES.coinCap, Math.max(0, coins)) * RACE_RULES.coinSpeed;
+}
 function roadTopSpeed(base, boost, offroad) {
   return (offroad && !boost ? base * RACE_RULES.offroadSpeed : base) + RACE_RULES.boostSpeed * boost;
 }
@@ -88,15 +707,14 @@ function steeringRate(speed, tuning) {
 function canStartDrift(speed, steer) {
   return speed > RACE_RULES.driftMinSpeed && Math.abs(steer) > RACE_RULES.driftSteer;
 }
-function driftChargeFor(charge, steerIntoDrift, multiplier, dt, assist) {
+function driftChargeFor(charge, steerIntoDrift, multiplier, dt) {
   const rate = 1 + steerIntoDrift * (steerIntoDrift < 0 ? 0.3 : 0.4);
-  const next = charge + rate * multiplier * dt;
-  return assist ? Math.min(RACE_RULES.driftThresholds[1], next) : next;
+  return charge + rate * multiplier * dt;
 }
-function driftLevelFor(charge, assist) {
-  const max = assist ? 2 : RACE_RULES.driftThresholds.length;
+function driftLevelFor(charge) {
+  const thresholds = RACE_RULES.driftThresholds;
   let level = 0;
-  while (level < max && charge >= RACE_RULES.driftThresholds[level]) level++;
+  while (level < thresholds.length && charge >= thresholds[level]) level++;
   return level;
 }
 function driftBlendFor(seconds) {
@@ -113,6 +731,18 @@ function driftYawFor(yaw, dir, steer, turnRate, blend) {
 }
 function driftGripFor(blend) { return 13 + (4.9 - 13) * blend; }
 function driftPushFor(steerIntoDrift) { return 0.055 * (1 + Math.min(0, steerIntoDrift)); }
+// Look ahead through the open space between beds. This is steering advice
+// only: the physical divider still ends at each circular kerb.
+function islandAvoid(map,t,lat,future,travel) {
+  const beds=ROAD_ISLANDS[map];
+  if (beds) for (const center of beds.centers) {
+    const d=center-t;
+    if (d<0 || d>travel) continue;
+    const side=Math.sign(Math.abs(lat)>3 ? lat : future) || 1;
+    return side*Math.min(1, (1-d/travel)*5, Math.max(0,(beds.radius+3.75-side*future)/3));
+  }
+  return 0;
+}
 function assistStrength(lateral, predictedLateral, edge) {
   if (Math.abs(predictedLateral) <= Math.abs(lateral) + 0.25) return 0;
   const t = Math.min(1, Math.max(0, (Math.abs(predictedLateral) - (edge - 1.6)) / 2.4));
@@ -129,7 +759,7 @@ function kartImpactImpulse(impact, ma, mb) { return (1 + RACE_RULES.kartRestitut
 
 // SAT on the two chassis footprints. Sweeping their relative translation catches fast crossings between ticks.
 function kartHullContact(x, y, ax, ay, bx, by, scaleA = 1, scaleB = 1, oldX = x, oldY = y) {
-  const { kartHalfLength: length, kartHalfWidth: width } = RACE_RULES;
+  const length = RACE_RULES.kartHalfLength, width = RACE_RULES.kartHalfWidth;
   let entry = 0, exit = 1, depth = Infinity, initiallyOverlapping = true;
   let nx = 0, ny = 0, sweepX = 0, sweepY = 0;
   for (const [fx, fy] of [[ax, ay], [-ay, ax], [bx, by], [-by, bx]]) {
@@ -201,23 +831,55 @@ const BANANA_LIFETIME = 16000;
 const BANANA_LIMIT = 20;
 const TRAIL_DISTANCE = 2.45;
 const SHELL_LIMIT = 20;
-const ITEM_BOX_ITEMS = ['mushroom', 'banana', 'mushroom', 'green_shell', 'banana', 'mushroom', 'red_shell', 'banana', 'mushroom'];
+const ITEM_BOX_ITEMS = ['mushroom', 'banana', 'shield', 'green_shell', 'magnet', 'mushroom', 'red_shell', 'coin_pouch', 'banana', 'pulse'];
 
 // BEGIN SHARED TRACK MATH
 function clamp(value, low, high) { return Math.min(high, Math.max(low, value)); }
 function wrap(value, size) { return ((value % size) + size) % size; }
 function mix(a, b, t) { return a + (b - a) * t; }
-function street(distance, reversed) {
-  const p = wrap(reversed ? -distance : distance, COURSE.length) / COURSE.length * COURSE.road.length;
-  const index = Math.floor(p);
-  const a = COURSE.road[index], b = COURSE.road[(index + 1) % COURSE.road.length];
-  const curve = (mix(a[0], b[0], p - index) - 100000) / 1000000;
-  const left = mix(a[1], b[1], p - index);
-  const right = mix(a[2], b[2], p - index);
-  return reversed ? [-curve, right, left] : [curve, left, right];
+// Packed by tools/generate-courses.mjs. Read just the two adjacent samples.
+const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function pair(s, i) { return DIGITS.indexOf(s[i]) * 64 + DIGITS.indexOf(s[i + 1]); }
+function bend(s, i) { return pair(s, i) * 64 + DIGITS.indexOf(s[i + 2]); }
+function digitPair(s, i) { return (s.charCodeAt(i) - 33) * 94 + s.charCodeAt(i + 1) - 33; }
+function branchValue(s, i, t) { return mix(digitPair(s, i), digitPair(s, i + 4), t); }
+// Pickup stations and pad lanes are exact centimetres in three and two
+// printable digits respectively. Restore the lane before removing its bias.
+function station(s, i) { return (digitPair(s,i)*94 + s.charCodeAt(i+2)-33)/100; }
+function padLane(s, i) { return (digitPair(s,i+3)+10000)/100-128; }
+// The fourth value is physical metres per lap metre at logical lateral zero.
+// Only the chosen road changes frame. Both rejoin the same lap coordinate.
+function street(distance, course, lat) {
+  const { road, width, length, fork } = course;
+  const u = wrap(distance, length) / length;
+  const side = fork && lat < fork[0] - 128 ? 1 : 2;
+  const extra = fork?.[side + 2];
+  const branch = extra && u >= extra[0] && u <= extra[1] ? extra : fork?.[side];
+  if (branch && u >= branch[0] && u <= branch[1]) {
+    const [lo, hi, data] = branch;
+    const segments = data.length / 4 - 1, sample = (u - lo) / (hi - lo) * segments;
+    const index = Math.min(segments - 1, Math.floor(sample)), offset = index * 4;
+    const t = sample - index;
+    return [(branchValue(data, offset, t) - 4400) / 80000, width, width, branchValue(data, offset + 2, t) / 3000];
+  }
+  const count = width ? road.length / 2 : road.length / 7;
+  const p = u * count;
+  const i = Math.floor(p), j = (i + 1) % count, t = p - i;
+  if (width) {
+    const wall=roadHalf(course.map,u)+1.2;
+    return [(mix(digitPair(road,2*i),digitPair(road,2*j),t)-4400)/80000, wall, wall, 1];
+  }
+  const a = i * 7, b = j * 7;
+  const curve = (mix(bend(road, a), bend(road, b), t) - 100000) / 1000000;
+  const left = mix(pair(road, a + 3) / 100, pair(road, b + 3) / 100, t);
+  const right = mix(pair(road, a + 5) / 100, pair(road, b + 5) / 100, t);
+  return [curve, left, right, 1];
 }
 // END SHARED TRACK MATH
-function loopDelta(to, from) { return wrap(to - from + COURSE.length / 2, COURSE.length) - COURSE.length / 2; }
+function boxAt(course, i) {
+  return [station(course.boxes,3*(course.width ? Math.floor(i/5) : i)),120+i%5*4];
+}
+function loopDelta(course, to, from) { return wrap(to - from + course.length / 2, course.length) - course.length / 2; }
 function itemKind(item) { return item === true ? 'mushroom' : ITEM_BOX_ITEMS.includes(item) ? item : null; }
 function canContact(racer) { return racer.finish === null && !racer.abandoned && kartContactAllowed(racer.spin, racer.stall, racer.respawn); }
 function valid(input) {
@@ -238,6 +900,7 @@ function driver(seat, name = null) {
     hop: 0, bodyYaw: 0, driftTime: 0, driftEntrySpeed: 0, driftArmed: false, assist: 0, item: null, reserveItem: null, itemCooldown: 0,
     pickupCount: 0, pickupSlot: 0, pickupBox: 0, drawUntil: 0, awardCount: 0, awardItem: null,
     itemUseCount: 0, itemUsed: null, trailingItem: null, itemBlockCount: 0, blockAt: 0, blockLat: 0,
+    coins: 0, coinPickups: 0, coinLosses: 0, lastCoinId: -1, shieldBlocks: 0, shieldTimer: 0, magnetTimer: 0,
     boost: 0, boostKind: '', boostCount: 0, boostStrength: 1, padLock: 0, launchHeldAt: null,
     airHeight: 0, airVy: 0, rampLock: false, rampCooldown: 0, driftHeld: false, trickTime: null,
     jumpCount: 0, landCount: 0, landImpact: 0,
@@ -256,6 +919,7 @@ function changeDriver(state, racers, seat) {
 }
 
 export function initial(seats, rng, setup) {
+  const course = circuit(setup?.map);
   const selectedCharacters = setup?.characters ?? [];
   const remainingCharacters = Array.from({ length: 8 }, (_, index) => index)
     .filter(index => !selectedCharacters.includes(index));
@@ -265,13 +929,14 @@ export function initial(seats, rng, setup) {
     racer.characterIndex = validCharacter(selected) ? selected : remainingCharacters.shift() ?? racer.characterIndex;
     return racer;
   });
-  return { racers, boxes: COURSE.boxes.map(() => 0), bananas: [], nextBananaId: 1, shells: [], nextShellId: 1,
+  return { racers, boxes: Array(course.boxes.length/3 * (course.width ? 5 : 1)).fill(0), bananas: [], nextBananaId: 1, shells: [], nextShellId: 1,
+    coinReady: Array(coinLayout(course.map).length).fill(0), drops: [],
     ...(setup?.startGate === 'waiting' || setup?.startGate === 'loading'
       ? { staging: { phase: setup.startGate, ms: 0, ready: racers.map(() => false) } } : {}),
-    clock: 0, elapsed: 0, finishDeadline: null, length: COURSE.length, difficulty: Object.hasOwn(CLASS_SPEED, setup?.difficulty) ? setup.difficulty : 'normal',
-    reversed: setup?.map === 'palm-cove-reverse',
+    clock: 0, elapsed: 0, finishDeadline: null, length: course.length, difficulty: Object.hasOwn(CLASS_SPEED, setup?.difficulty) ? setup.difficulty : 'normal',
+    map: course.map,
     driveMode: setup?.driveMode === 'assist' ? 'assist' : 'manual',
-    laps: [1, 3, 5].includes(setup?.laps) ? setup.laps : 1, done: false };
+    laps: courseLaps(course.map), done: false };
 }
 
 export function onJoin(state, seat, player) {
@@ -309,7 +974,7 @@ function consumeSlot(racer) {
 
 function completeItemDraw(racer, seat, elapsed) {
   if (!(racer.drawUntil > 0) || elapsed < racer.drawUntil) return;
-  const index = (racer.pickupCount - 1 + seat + Math.floor(racer.pickupBox / 5)) % ITEM_BOX_ITEMS.length;
+  const index = (racer.pickupCount - 1 + seat + 2 * Math.floor(racer.pickupBox / 5)) % ITEM_BOX_ITEMS.length;
   const item = ITEM_BOX_ITEMS[index];
   if (racer.pickupSlot === 1) racer.reserveItem = item;
   else {
@@ -321,27 +986,55 @@ function completeItemDraw(racer, seat, elapsed) {
   racer.awardCount = (racer.awardCount ?? 0) + 1;
 }
 
-function trailingPosition(racer) {
-  return { at: racer.at - Math.cos(racer.angle) * TRAIL_DISTANCE,
+function stretchAt(course, racer) {
+  return course.fork ? street(racer.at, course, racer.lat)[3] : 1;
+}
+
+function trailingPosition(racer, course) {
+  return { at: racer.at - Math.cos(racer.angle) * TRAIL_DISTANCE / stretchAt(course, racer),
     lat: racer.lat - Math.sin(racer.angle) * TRAIL_DISTANCE };
 }
 
-function consumeItem(racer, seat, elapsed, classSpeed, room) {
+function gainCoins(racer, amount, id, classSpeed) {
+  racer.coins = Math.min(RACE_RULES.coinCap, (racer.coins ?? 0) + amount);
+  racer.coinPickups = (racer.coinPickups ?? 0) + amount;
+  racer.lastCoinId = id;
+  const top = kartTuning(RACER_STATS[racer.characterIndex]).maxSpeed * classSpeed * coinSpeedFactor(racer.coins);
+  if (racer.speed >= 0 && racer.speed < top) racer.speed = Math.min(top, racer.speed + RACE_RULES.coinKick * amount);
+}
+
+function consumeItem(racer, seat, elapsed, classSpeed, room, course) {
   const item = racer.item;
   consumeSlot(racer);
   racer.itemUseCount = (racer.itemUseCount ?? 0) + 1;
   racer.itemUsed = item;
+  if (item === 'shield') {
+    racer.shieldTimer = RACE_RULES.shieldTime;
+    return;
+  }
+  if (item === 'magnet') {
+    racer.magnetTimer = RACE_RULES.magnetTime;
+    return;
+  }
+  if (item === 'coin_pouch') {
+    gainCoins(racer, 2, -1, classSpeed);
+    boost(racer, RACE_RULES.pouchBoost, 'item', classSpeed);
+    return;
+  }
+  // Apply all pulses together after movement, so seat order cannot bypass a shield.
+  if (item === 'pulse') return;
   if (item === 'mushroom') {
     boost(racer, RACE_RULES.mushroomBoost, 'item', classSpeed);
     return;
   }
   if (item !== 'banana') {
-    addShell(item, racer, seat, elapsed, room);
+    addShell(item, racer, seat, elapsed, room, course);
     return;
   }
-  const at = wrap(racer.at - Math.cos(racer.angle) * 3, COURSE.length);
-  const [, left, right] = street(at, room.reversed);
-  const lat = clamp(racer.lat - Math.sin(racer.angle) * 3, -left + 0.75, right - 0.75);
+  const at = wrap(racer.at - Math.cos(racer.angle) * 3 / stretchAt(course, racer), course.length);
+  const [, left, right] = street(at, course, racer.lat);
+  const bounds = forkLimits(course.map,at/course.length,racer.lat,racer.stage);
+  const lat = clamp(racer.lat - Math.sin(racer.angle) * 3, (bounds?.[0] ?? -left)+.75, (bounds?.[1] ?? right)-.75);
   if (room.bananas.length >= BANANA_LIMIT) room.bananas.shift();
   room.bananas.push({ id: room.nextBananaId++, owner: seat, at, lat, born: elapsed, expires: elapsed + BANANA_LIFETIME });
 }
@@ -352,24 +1045,25 @@ function boost(racer, seconds, kind, classSpeed, strength = 1) {
   racer.boost = Math.max(racer.boost, seconds);
   racer.boostKind = kind;
   racer.boostCount++;
-  const top = roadTopSpeed(kartTuning(RACER_STATS[racer.characterIndex]).maxSpeed * classSpeed, strength, false);
+  const top = roadTopSpeed(kartTuning(RACER_STATS[racer.characterIndex]).maxSpeed * classSpeed * coinSpeedFactor(racer.coins), strength, false);
   if (racer.speed < top) racer.speed = Math.min(top, racer.speed + RACE_RULES.boostKick * strength);
 }
 
-function rampRise(at, lateral, reversed) {
-  const spacing = COURSE.length / RAMP_SAMPLES;
+function rampRise(at, lateral, course, stage) {
+  const ramps = WORLD_RAMPS[course.map];
+  if (!ramps) return -1;
+  const spacing = course.length / RAMP_SAMPLES;
   const length = rampSampleCount(spacing) * spacing;
-  for (const [fraction, halfWidth, height] of RAMP_LAYOUT) {
-    const start = fraction * COURSE.length;
-    const entrance = reversed ? -start - length : start;
-    const distance = wrap(at - entrance, COURSE.length);
-    if (distance <= length && Math.abs(lateral) <= halfWidth) return height * distance / length;
+  for (const [fraction, halfWidth, height, pattern, x=128] of ramps) {
+    if (!activeAt(pattern,stage)) continue;
+    const distance = wrap(at - fraction * course.length, course.length);
+    if (distance <= length && Math.abs(lateral-(x-128)) <= halfWidth) return height * distance / length;
   }
   return -1;
 }
 
-function updateJump(racer, previousAt, seconds, disabled, classSpeed, reversed) {
-  const rise = rampRise(racer.at, racer.lat, reversed);
+function updateJump(racer, previousAt, seconds, disabled, classSpeed, course) {
+  const rise = rampRise(racer.at, racer.lat, course, racer.stage);
   if (rise < 0) racer.rampLock = false;
   if (racer.airHeight > 0) {
     const gravity = RACE_RULES.gravity;
@@ -400,13 +1094,14 @@ function endDrift(racer) {
   racer.driftArmed = false;
 }
 
-function prepareDriver(racer, seconds, disabled, smart, classSpeed, driftPressed = false) {
+function prepareDriver(racer, seconds, disabled, smart, classSpeed, course, elapsed, driftPressed = false) {
   const { f, s, d } = disabled ? NEUTRAL : racer.input;
+  const motion = course.ramps ? null : courseMotion(course.map, wrap(racer.at, course.length) / course.length, racer.lat, elapsed, racer.stage);
+  const glide = motion?.kind === 'glide';
   const airborne = racer.airHeight > 0;
   const pressed = !disabled && (driftPressed || d && !racer.driftHeld);
   racer.driftHeld = racer.input.d;
-  if (pressed && airborne && racer.trickTime === null) racer.trickTime = 0;
-  const offroad = Math.abs(racer.lat) > 12;
+  const offroad = Math.abs(racer.lat) > roadHalf(course.map, racer.at/course.length%1);
   racer.steer = s;
   racer.throttle = f;
   racer.boost = Math.max(0, racer.boost - seconds);
@@ -415,11 +1110,20 @@ function prepareDriver(racer, seconds, disabled, smart, classSpeed, driftPressed
   racer.rampCooldown = Math.max(0, (racer.rampCooldown ?? 0) - seconds);
   racer.wallCooldown = Math.max(0, (racer.wallCooldown ?? 0) - seconds);
   racer.itemCooldown = Math.max(0, (racer.itemCooldown ?? 0) - seconds);
+  racer.shieldTimer = Math.max(0, (racer.shieldTimer ?? 0) - seconds);
+  racer.magnetTimer = Math.max(0, (racer.magnetTimer ?? 0) - seconds);
   racer.spin = Math.max(0, (racer.spin ?? 0) - seconds);
   if (!racer.spin) racer.stall = false;
   racer.invuln = Math.max(0, (racer.invuln ?? 0) - seconds);
   racer.respawn = Math.max(0, (racer.respawn ?? 0) - seconds);
   racer.bumpCooldown = Math.max(0, (racer.bumpCooldown ?? 0) - seconds);
+  if (glide) {
+    endDrift(racer);
+    racer.hop = 0;
+    racer.trickTime = null;
+    return motion;
+  }
+  if (pressed && airborne && racer.trickTime === null) racer.trickTime = 0;
   if (pressed && !airborne && !racer.hop && !racer.drift) {
     racer.hop = 2 * RACE_RULES.hopVelocity / RACE_RULES.hopGravity;
     racer.driftArmed = d;
@@ -432,35 +1136,83 @@ function prepareDriver(racer, seconds, disabled, smart, classSpeed, driftPressed
     racer.driftArmed = false;
   }
   if (racer.drift && (!d || racer.speed < RACE_RULES.driftCancelSpeed)) {
-    if (!d && !disabled && racer.level) boost(racer, RACE_RULES.turboTimes[racer.level - 1], 'miniTurbo', classSpeed, RACE_RULES.turboStrength[racer.level - 1]);
+    if (!d && !disabled && racer.level) {
+      const times = RACE_RULES.turboTimes, strengths = RACE_RULES.turboStrength;
+      boost(racer, times[racer.level - 1], 'miniTurbo', classSpeed, strengths[racer.level - 1]);
+    }
     endDrift(racer);
   }
   if (racer.drift) {
     racer.driftTime = (racer.driftTime ?? 0) + seconds;
     if (!airborne && !racer.hop && !offroad) {
       const tuning = kartTuning(RACER_STATS[racer.characterIndex]);
-      racer.charge = driftChargeFor(racer.charge, s * racer.drift, tuning.driftCharge, seconds, smart);
-      racer.level = driftLevelFor(racer.charge, smart);
+      racer.charge = driftChargeFor(racer.charge, s * racer.drift, tuning.driftCharge, seconds);
+      racer.level = driftLevelFor(racer.charge);
     }
   }
+  return motion;
 }
 
-function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpeed, reversed) {
+// Both flight types use distance for vertical motion, even after a hit.
+function updateGlide(racer, seconds, next) {
+  const height = next?.height ?? 0;
+  const wasFlying = racer.airHeight > 0;
+  if (height > 0 && !wasFlying) {
+    endDrift(racer);
+    racer.hop = 0;
+    racer.jumpCount++;
+  } else if (!height && wasFlying) {
+    racer.landImpact = Math.abs(racer.airVy);
+    racer.landCount++;
+  }
+  racer.airVy = height > 0 ? (height - racer.airHeight) / seconds : 0;
+  racer.airHeight = height;
+}
+
+function applyTrackBoost(racer, classSpeed, course, next) {
+  // A slow crossing can outlast the regular strip cooldown. Re-arm on exit.
+  if (racer.onBoostLane && !(next?.ground && next.boost)) racer.onBoostLane = false;
+  if ((racer.padLock && next?.kind !== 'launch') || racer.onBoostLane) return;
+  if (!next?.boost) {
+    if (racer.airHeight > 0) return;
+    let onPad = false;
+    const at = wrap(racer.at, course.length);
+    for (let i=0; i<course.pads.length; i+=5) {
+      if (wrap(at - station(course.pads,i), course.length) < course.padLength && Math.abs(racer.lat - padLane(course.pads,i)) < 2.6) {
+        onPad = true;
+        break;
+      }
+    }
+    if (!onPad) return;
+  }
+  boost(racer, next?.duration ?? RACE_RULES.padBoost, 'pad', classSpeed);
+  if (next?.ground && next.boost) racer.onBoostLane = true;
+  racer.padLock = RACE_RULES.padCooldown;
+}
+
+function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpeed, course, motion) {
   const { f, b, s } = disabled ? NEUTRAL : racer.input;
-  const [curve, left, right] = street(racer.at, reversed);
-  const offroad = Math.abs(racer.lat) > 12;
-  const airborne = racer.airHeight > 0;
+  const [curve, left, right, stretch] = street(racer.at, course, racer.lat);
+  const half = course.width ? left - 1.2 : 12;
+  const offroad = motion?.kind !== 'glide' && Math.abs(racer.lat) > half;
+  const airborne = !!WORLD_RAMPS[course.map] && racer.airHeight > 0 && motion?.kind !== 'glide';
   const tuning = kartTuning(RACER_STATS[racer.characterIndex]);
   const boosting = racer.boost > 0;
-  let top = roadTopSpeed(tuning.maxSpeed * classSpeed, boosting ? racer.boostStrength ?? 1 : 0, offroad);
+  if (motion?.impact && !racer.inCrossing && racer.speed > 12) {
+    racer.crossingHits = (racer.crossingHits ?? 0) + 1;
+    racer.crossingSpeed = racer.speed;
+  }
+  if (motion?.impact || racer.inCrossing) racer.inCrossing = !!motion?.impact;
+  let top = roadTopSpeed(tuning.maxSpeed * classSpeed * coinSpeedFactor(racer.coins) * (motion?.speed ?? 1), boosting ? racer.boostStrength ?? 1 : 0, offroad);
   let speed = racer.speed;
   if (!airborne) {
     if (racer.drift && !boosting && !offroad) top = driftTopSpeed(top, racer.driftEntrySpeed, racer.driftTime);
-    const spinDrag = racer.spin > 0 ? (racer.hitItem && racer.hitItem !== 'banana' && !racer.stall ? 30 : 22) : 0;
+    const spinDrag = racer.spin > 0 ? (racer.hitItem && racer.hitItem !== 'banana' && racer.hitItem !== 'pulse' && !racer.stall ? 30 : 22) : 0;
     speed = drivingSpeed(speed, top, tuning.accel, f, b, boosting ? RACE_RULES.boostAccel : 0, spinDrag, offroad, seconds);
+    speed = eventSpeed(speed, motion, seconds);
   }
 
-  const turnRate = steeringRate(speed, tuning);
+  const turnRate = steeringRate(speed, tuning) * (motion?.steer ?? 1);
   const blend = racer.drift ? driftBlendFor(racer.driftTime ?? 0) : 0;
   racer.bodyYaw = mix(racer.bodyYaw ?? 0, kartDriftYaw(racer.drift, s), 1 - Math.exp(-10 * seconds));
   let yaw = s * turnRate * (speed < -0.5 ? -1 : 1);
@@ -473,9 +1225,15 @@ function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpee
   const follow = curve * along / clamp(1 - curve * racer.lat, 0.6, 1.4);
   const lookAhead = racer.drift ? 0.6 : 0.5;
   const future = racer.lat + side * lookAhead + (yaw - follow) * speed * lookAhead ** 2 * 0.5;
-  const danger = !airborne && !disabled && smart && speed > 3 ? assistStrength(racer.lat, future, 12 - RACE_RULES.kartRadius) : 0;
+  const bounds = forkLimits(course.map, wrap(racer.at, course.length)/course.length, racer.lat, racer.stage);
+  const centre = bounds ? (bounds[0]+bounds[1])/2 : 0;
+  const edge = bounds ? (bounds[1]-bounds[0])/2 : half;
+  const steerable = !airborne && !disabled && smart && speed > 3;
+  const avoid = steerable ? islandAvoid(course.map,wrap(racer.at,course.length)/course.length,racer.lat,future,speed*1.25/course.length) : 0;
+  const danger = steerable ? assistStrength(racer.lat-centre, future-centre, edge - RACE_RULES.kartRadius) : 0;
+  if (avoid) yaw=mix(yaw,clamp((Math.sign(avoid)*.46-racer.angle)*3.5+follow,-turnRate,turnRate),Math.abs(avoid));
   if (danger) {
-    const safeHeading = -Math.sign(future) * 0.32;
+    const safeHeading = -Math.sign(future-centre) * 0.32;
     const correction = clamp((safeHeading - racer.angle) * 3.5 + follow, -turnRate, turnRate);
     yaw = mix(yaw, correction, danger);
     speed -= Math.min(Math.max(0, speed - 13), danger * RACE_RULES.brake * 0.5 * seconds);
@@ -483,12 +1241,18 @@ function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpee
   racer.assist = danger;
   const turn = yaw * seconds;
   racer.angle = wrap(racer.angle + turn - follow * seconds + Math.PI, Math.PI * 2) - Math.PI;
-  const grip = airborne ? 0.4 : racer.spin > 0 ? 3 : driftGripFor(blend);
+  const grip = airborne ? 0.4 : racer.spin > 0 ? 3 : motion && !racer.drift ? motion.grip : driftGripFor(blend);
   racer.slip = (racer.slip * Math.cos(turn) - speed * Math.sin(turn)) * Math.exp(-grip * seconds);
+  if (motion?.push) racer.slip += sidePush(motion,speed) * seconds;
   if (racer.drift && !airborne) racer.slip -= racer.drift * Math.abs(speed) * driftPushFor(s * racer.drift) * seconds * blend;
+  if (motion?.kind === 'glide') {
+    racer.angle = leapAngle(racer.lat,s,motion.leap);
+    racer.slip = 0;
+  }
+  if (motion?.kind === 'glide') speed = leapSpeed(speed,motion.leap);
   racer.lat += (Math.sin(racer.angle) * speed + Math.cos(racer.angle) * racer.slip) * seconds;
   const hullWidth = kartWallReach(Math.sin(racer.angle - racer.bodyYaw));
-  const wall = clamp(racer.lat, -left + hullWidth, right - hullWidth);
+  const wall = clamp(racer.lat, (bounds?.[0] ?? -left) + hullWidth, (bounds?.[1] ?? right) - hullWidth);
   if (wall !== racer.lat) {
     const outward = Math.sign(racer.lat - wall);
     racer.lat = wall;
@@ -512,9 +1276,11 @@ function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpee
   }
   racer.speed = speed;
   const previousAt = racer.at;
-  racer.at = Math.max(-35, racer.at + (Math.cos(racer.angle) * speed - Math.sin(racer.angle) * racer.slip) * seconds / clamp(1 - curve * racer.lat, 0.6, 1.4));
-  updateJump(racer, previousAt, seconds, disabled, classSpeed, reversed);
-  const line = COURSE.length * racer.lap;
+  racer.at = Math.max(-35, racer.at + (Math.cos(racer.angle) * speed - Math.sin(racer.angle) * racer.slip) * seconds / clamp(1 - curve * racer.lat, 0.6, 1.4) / stretch);
+  const next = course.ramps ? null : courseMotion(course.map, wrap(racer.at, course.length) / course.length, racer.lat, elapsed, racer.stage);
+  if (motion?.kind === 'glide' || next?.kind === 'glide') updateGlide(racer, seconds, next);
+  else if (WORLD_RAMPS[course.map]) updateJump(racer, previousAt, seconds, disabled, classSpeed, course);
+  const line = course.length * racer.lap;
   if (racer.at >= line) {
     const crossedAt = Math.round(elapsed - seconds * 1000 * (racer.at - line) / Math.max(0.001, racer.at - previousAt));
     racer.bestLap = Math.min(racer.bestLap ?? Infinity, crossedAt - racer.lapStarted);
@@ -530,6 +1296,7 @@ function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpee
     }
     racer.lap++;
   }
+  if (!disabled) applyTrackBoost(racer, classSpeed, course, next);
 }
 // END SHARED KART MOTION
 
@@ -551,42 +1318,32 @@ function launch(racer, previousClock, clock, classSpeed) {
   }
 }
 
-function clearance(racer, reversed) {
-  return racer.airHeight > 0 ? racer.airHeight - Math.max(0, rampRise(racer.at, racer.lat, reversed)) : 0;
+function clearance(racer, course) {
+  if (racer.airHeight > 0 && flightHeight(course.map,wrap(racer.at,course.length)/course.length) !== null) return 0;
+  return racer.airHeight > 0 ? racer.airHeight - Math.max(0, rampRise(racer.at, racer.lat, course, racer.stage)) : 0;
 }
 
-function move(racer, seat, seconds, itemPressed, itemReleased, driftPressed, elapsed, room) {
+function move(racer, seat, seconds, itemPressed, itemReleased, driftPressed, elapsed, room, course) {
   const disabled = racer.spin > 0 || racer.respawn > 0;
   const itemReady = !disabled && racer.item && !(racer.itemCooldown > 0);
   const smart = room.driveMode === 'assist';
   const classSpeed = CLASS_SPEED[room.difficulty];
-  prepareDriver(racer, seconds, disabled, smart, classSpeed, driftPressed);
+  const motion = prepareDriver(racer, seconds, disabled, smart, classSpeed, course, elapsed, driftPressed);
   if (!itemReady || (racer.trailingItem && racer.trailingItem !== racer.item)) racer.trailingItem = null;
   else if (racer.trailingItem && !racer.input.h) {
     racer.trailingItem = null;
-    if (itemReleased) consumeItem(racer, seat, elapsed, classSpeed, room);
+    if (itemReleased) consumeItem(racer, seat, elapsed, classSpeed, room, course);
   } else if (!racer.trailingItem && itemPressed) {
-    if (racer.input.h && racer.item !== 'mushroom') racer.trailingItem = racer.item;
-    else consumeItem(racer, seat, elapsed, classSpeed, room);
+    if (racer.input.h && (racer.item === 'banana' || racer.item === 'green_shell' || racer.item === 'red_shell')) racer.trailingItem = racer.item;
+    else consumeItem(racer, seat, elapsed, classSpeed, room, course);
   }
-  advanceDriver(racer, seconds, elapsed, room.laps, disabled, smart, classSpeed, room.reversed);
+  advanceDriver(racer, seconds, elapsed, room.laps, disabled, smart, classSpeed, course, motion);
   if (racer.finish !== null) return;
-  // The start, item boxes and boost pads occupy the same world positions in either direction.
-  const at = wrap(room.reversed ? -racer.at : racer.at, COURSE.length);
-  const lat = room.reversed ? -racer.lat : racer.lat;
-  if (!disabled && !(racer.airHeight > 0) && !racer.padLock) {
-    for (const [start, lateral, length, width] of COURSE.pads) {
-      if (wrap(at - start, COURSE.length) < length && Math.abs(lat - (lateral - 128)) < width) {
-        boost(racer, RACE_RULES.padBoost, 'pad', classSpeed);
-        racer.padLock = RACE_RULES.padCooldown;
-        break;
-      }
-    }
-  }
-  if (!disabled && !racer.reserveItem && !racer.drawUntil && clearance(racer, room.reversed) < 2.25) {
-    for (let index = 0; index < COURSE.boxes.length; index++) {
-      const [atBox, latBox] = COURSE.boxes[index];
-      if (room.boxes[index] <= elapsed && Math.hypot(loopDelta(at, atBox), lat - (latBox - 128)) < 2.7) {
+  if (!disabled && !racer.reserveItem && !racer.drawUntil && clearance(racer, course) < 2.25) {
+    const at = wrap(racer.at, course.length);
+    for (let index = 0; index < room.boxes.length; index++) {
+      const [atBox, latBox] = boxAt(course, index);
+      if (room.boxes[index] <= elapsed && Math.hypot(loopDelta(course, at, atBox), racer.lat - (latBox - 128)) < 2.7) {
         racer.pickupSlot = racer.item ? 1 : 0;
         racer.pickupBox = index;
         racer.pickupCount = (racer.pickupCount ?? 0) + 1;
@@ -599,33 +1356,33 @@ function move(racer, seat, seconds, itemPressed, itemReleased, driftPressed, ela
   completeItemDraw(racer, seat, elapsed);
 }
 
-function itemChassis(previous, racer, reversed) {
-  const [curve] = street(racer.at, reversed);
+function itemChassis(previous, racer, course) {
+  const [curve,,, stretch] = street(racer.at, course, racer.lat);
   const heading = racer.angle - (racer.bodyYaw ?? 0);
   return {
     at: previous.at, lat: previous.lat, along: racer.at - previous.at, side: racer.lat - previous.lat,
-    scale: clamp(1 - curve * racer.lat, 0.6, 1.4), fx: Math.cos(heading), fy: Math.sin(heading),
-    fromHeight: clearance(previous, reversed) + hopHeight(previous.hop), toHeight: clearance(racer, reversed) + hopHeight(racer.hop),
+    scale: stretch * clamp(1 - curve * racer.lat, 0.6, 1.4), fx: Math.cos(heading), fy: Math.sin(heading),
+    fromHeight: clearance(previous, course) + hopHeight(previous.hop), toHeight: clearance(racer, course) + hopHeight(racer.hop),
   };
 }
 
-function itemChassisContact(from, along, side, chassis) {
-  const x = loopDelta(from.at, chassis.at), y = from.lat - chassis.lat;
+function itemChassisContact(course, from, along, side, chassis) {
+  const x = loopDelta(course, from.at, chassis.at), y = from.lat - chassis.lat;
   const dx = along - chassis.along, dy = side - chassis.side;
-  if (Math.abs(x) > 3.5 + Math.abs(dx) || Math.abs(y) > 2.5 + Math.abs(dy)) return Infinity;
+  if (Math.abs(x) > 3.5 / chassis.scale + Math.abs(dx) || Math.abs(y) > 2.5 + Math.abs(dy)) return Infinity;
   const time = kartHullHit(x * chassis.scale, y, dx * chassis.scale, dy, chassis.fx, chassis.fy, 0.75);
   if (time === Infinity) return time;
   const verticalGap = mix(chassis.fromHeight, chassis.toHeight, time);
   return verticalGap < 1.25 ? time : Infinity;
 }
 
-function hitBananas(racers, previous, chassis, bananas, elapsed) {
+function hitBananas(course, racers, previous, chassis, bananas, elapsed) {
   for (let i = bananas.length - 1; i >= 0; i--) {
     const banana = bananas[i];
     for (const [seat, racer] of racers.entries()) {
       if (!canContact(racer) || racer.invuln > 0 || !canContact(previous[seat])) continue;
       if (seat === banana.owner && elapsed - banana.born < BANANA_GRACE) continue;
-      if (itemChassisContact(banana, 0, 0, chassis[seat]) === Infinity) continue;
+      if (itemChassisContact(course, banana, 0, 0, chassis[seat]) === Infinity) continue;
       hitRacer(racer, banana.owner, 'banana');
       bananas.splice(i, 1);
       break;
@@ -634,7 +1391,16 @@ function hitBananas(racers, previous, chassis, bananas, elapsed) {
 }
 
 function hitRacer(racer, owner, item) {
-  const spin = item === 'banana';
+  if (racer.shieldTimer > 0) {
+    racer.shieldTimer = 0;
+    racer.shieldBlocks = (racer.shieldBlocks ?? 0) + 1;
+    racer.invuln = RACE_RULES.shieldGrace;
+    return;
+  }
+  const lost = Math.min(RACE_RULES.coinLoss, racer.coins ?? 0);
+  racer.coins = (racer.coins ?? 0) - lost;
+  racer.coinLosses = (racer.coinLosses ?? 0) + lost;
+  const spin = item === 'banana' || item === 'pulse';
   const stun = spin ? RACE_RULES.spinTime : RACE_RULES.tumbleTime;
   racer.spin = racer.spinDuration = stun;
   racer.stall = false;
@@ -649,17 +1415,18 @@ function hitRacer(racer, owner, item) {
   endDrift(racer);
 }
 
-function addShell(type, racer, seat, elapsed, room) {
+function addShell(type, racer, seat, elapsed, room, course) {
   const back = racer.input.l === true;
   const angle = racer.angle + (back ? Math.PI : 0);
-  const at = wrap(racer.at + Math.cos(angle) * 2.7, COURSE.length);
-  const [, left, right] = street(at, room.reversed);
-  const lat = clamp(racer.lat + Math.sin(angle) * 2.7, -left + 0.75, right - 0.75);
+  const at = wrap(racer.at + Math.cos(angle) * 2.7 / stretchAt(course, racer), course.length);
+  const [, left, right] = street(at, course, racer.lat);
+  const bounds = forkLimits(course.map,at/course.length,racer.lat,racer.stage);
+  const lat = clamp(racer.lat + Math.sin(angle) * 2.7, (bounds?.[0] ?? -left)+.75, (bounds?.[1] ?? right)-.75);
   let target = -1, nearest = Infinity;
   if (type === 'red_shell' && !back) {
     for (const [index, opponent] of room.racers.entries()) {
       if (index === seat || !canContact(opponent)) continue;
-      const ahead = loopDelta(opponent.at, racer.at);
+      const ahead = loopDelta(course, opponent.at, racer.at);
       if (ahead > 0 && ahead < nearest) { target = index; nearest = ahead; }
     }
   }
@@ -669,55 +1436,56 @@ function addShell(type, racer, seat, elapsed, room) {
     bounces: 0, born: elapsed, expires: elapsed + (type === 'red_shell' ? 11000 : 8000) });
 }
 
-function shellContact(from, shell, start, end, radius) {
-  const x = loopDelta(from.at, start.at), y = from.lat - start.lat;
-  const dx = loopDelta(shell.at, from.at) - loopDelta(end.at, start.at);
+function shellContact(course, from, shell, start, end, stretch) {
+  const x = loopDelta(course, from.at, start.at), y = from.lat - start.lat;
+  const dx = loopDelta(course, shell.at, from.at) - loopDelta(course, end.at, start.at);
   const dy = (shell.lat - from.lat) - (end.lat - start.lat);
-  return circleSweep(x, y, dx, dy, radius);
+  return circleSweep(x * stretch, y, dx * stretch, dy, 1.4);
 }
 
-function moveShells(racers, previous, hulls, items, elapsed, seconds, reversed) {
+function moveShells(racers, previous, hulls, items, elapsed, seconds, course) {
   for (let index = items.shells.length - 1; index >= 0; index--) {
     const shell = items.shells[index];
     const from = { at: shell.at, lat: shell.lat };
-    const [curve] = street(from.at, reversed);
+    const [curve,,, stretch] = street(from.at, course, from.lat);
     const target = racers[shell.target];
     if (target && canContact(target)) {
-      const ahead = Math.max(3, loopDelta(target.at, from.at));
+      const ahead = Math.max(3, loopDelta(course, target.at, from.at) * stretch);
       shell.angle = Math.atan(clamp((target.lat - from.lat) / ahead, -0.72, 0.72));
     } else shell.angle -= curve * Math.cos(shell.angle) * shell.speed * seconds;
-    shell.at = wrap(from.at + Math.cos(shell.angle) * shell.speed * seconds, COURSE.length);
+    shell.at = wrap(from.at + Math.cos(shell.angle) * shell.speed * seconds / stretch, course.length);
     shell.lat = from.lat + Math.sin(shell.angle) * shell.speed * seconds;
-    const [, left, right] = street(shell.at, reversed);
-    const roadLat = clamp(shell.lat, -left + 0.75, right - 0.75);
+    const [, left, right] = street(shell.at, course, from.lat);
+    const bounds = forkLimits(course.map,shell.at/course.length,from.lat,items.stage);
+    const roadLat = clamp(shell.lat, (bounds?.[0] ?? -left) + .75, (bounds?.[1] ?? right) - .75);
     if (roadLat !== shell.lat) {
       shell.lat = roadLat;
       shell.angle = -shell.angle;
       if (++shell.bounces > (shell.type === 'red_shell' && shell.target < 0 ? 0 : 5)) { items.shells.splice(index, 1); continue; }
     }
 
-    const along = loopDelta(shell.at, from.at), side = shell.lat - from.lat;
+    const along = loopDelta(course, shell.at, from.at), side = shell.lat - from.lat;
     let time = Infinity, struckSeat = -1, blocked = false, struckBanana = -1;
     for (const [seat, racer] of racers.entries()) {
       if (!canContact(racer) || (seat === shell.owner && elapsed - shell.born < BANANA_GRACE)) continue;
-      const chassis = racer.invuln > 0 ? Infinity : itemChassisContact(from, along, side, hulls[seat]);
+      const chassis = racer.invuln > 0 ? Infinity : itemChassisContact(course, from, along, side, hulls[seat]);
       let guard = racer.trailingItem && seat !== shell.owner
-        ? shellContact(from, shell, trailingPosition(previous[seat]), trailingPosition(racer), 1.4) : Infinity;
-      if (guard < Infinity && mix(clearance(previous[seat], reversed), clearance(racer, reversed), guard) >= 1.45) guard = Infinity;
+        ? shellContact(course, from, shell, trailingPosition(previous[seat], course), trailingPosition(racer, course), stretch) : Infinity;
+      if (guard < Infinity && mix(clearance(previous[seat], course), clearance(racer, course), guard) >= 1.45) guard = Infinity;
       const contact = Math.min(chassis, guard);
       if (contact < time) {
         time = contact; struckSeat = seat; blocked = guard <= chassis;
       }
     }
     for (const [id, banana] of items.bananas.entries()) {
-      const contact = shellContact(from, shell, banana, banana, 1.4);
+      const contact = shellContact(course, from, shell, banana, banana, stretch);
       if (contact < time) { time = contact; struckBanana = id; }
     }
     if (struckBanana >= 0) items.bananas.splice(struckBanana, 1);
     else if (struckSeat >= 0) {
       const racer = racers[struckSeat];
       if (blocked) {
-        const position = trailingPosition(racer);
+        const position = trailingPosition(racer, course);
         racer.blockAt = position.at;
         racer.blockLat = position.lat;
         racer.itemBlockCount = (racer.itemBlockCount ?? 0) + 1;
@@ -728,19 +1496,24 @@ function moveShells(racers, previous, hulls, items, elapsed, seconds, reversed) 
   }
 }
 
-function separate(racer, at, lateral, reversed) {
+function separate(racer, at, lateral, course) {
   // Position correction cannot advance a lap; the next movement tick owns lap timing.
-  racer.at = clamp(racer.at + at, -35, COURSE.length * racer.lap - 0.001);
-  const [, left, right] = street(racer.at, reversed);
+  const old = racer.at;
+  racer.at = clamp(old + at, -35, course.length * racer.lap - 0.001);
+  // A contact can push a glider past a landing between two motion steps.
+  if (racer.airHeight && flightHeight(course.map,old/course.length%1) !== null &&
+      flightHeight(course.map,racer.at/course.length%1) === null) updateGlide(racer,1,null);
+  const [, left, right] = street(racer.at, course, racer.lat);
   const hullWidth = kartWallReach(Math.sin(racer.angle - (racer.bodyYaw ?? 0)));
-  racer.lat = clamp(racer.lat + lateral, -left + hullWidth, right - hullWidth);
+  const bounds = forkLimits(course.map,wrap(racer.at,course.length)/course.length,racer.lat,racer.stage);
+  racer.lat = clamp(racer.lat + lateral, (bounds?.[0] ?? -left) + hullWidth, (bounds?.[1] ?? right) - hullWidth);
 }
 
-function kartHeight(racer, reversed) {
-  return Math.max(racer.airHeight ?? 0, rampRise(racer.at, racer.lat, reversed)) + hopHeight(racer.hop ?? 0);
+function kartHeight(racer, course) {
+  return Math.max(racer.airHeight ?? 0, rampRise(racer.at, racer.lat, course, racer.stage)) + hopHeight(racer.hop ?? 0);
 }
 
-function resolveContacts(racers, previous, classSpeed, reversed, clock) {
+function resolveContacts(racers, previous, classSpeed, course, clock) {
   const reach = 2 * Math.hypot(RACE_RULES.kartHalfLength, RACE_RULES.kartHalfWidth);
   for (let i = 0; i < racers.length; i++) {
     const a = racers[i];
@@ -749,28 +1522,35 @@ function resolveContacts(racers, previous, classSpeed, reversed, clock) {
       const b = racers[j];
       if (!canContact(b)) continue;
       const oldA = previous[i], oldB = previous[j];
-      const along = loopDelta(b.at, a.at), y = b.lat - a.lat;
-      const oldAlong = loopDelta(oldB.at, oldA.at), oldY = oldB.lat - oldA.lat;
-      if (Math.min(Math.abs(along), Math.abs(oldAlong)) > reach / 0.6 && along * oldAlong > 0) continue;
+      const along = loopDelta(course, b.at, a.at), y = b.lat - a.lat;
+      const oldAlong = loopDelta(course, oldB.at, oldA.at), oldY = oldB.lat - oldA.lat;
+      // A sign change at half a lap is a wrap of the distance, not a crossing.
+      if (Math.abs(along - oldAlong) > course.length / 2) continue;
+      if (Math.min(Math.abs(along), Math.abs(oldAlong)) > reach / 0.5 && along * oldAlong > 0) continue;
       if (Math.min(Math.abs(y), Math.abs(oldY)) > reach && y * oldY > 0) continue;
-      const [curve] = street(a.at + along * 0.5, reversed);
-      const alongScale = clamp(1 - curve * (a.lat + b.lat) * 0.5, 0.6, 1.4);
-      const turn = curve * along * 0.5;
+      if (separated(course.map,(a.at + along*.5)/course.length%1,a.lat,b.lat)) continue;
+      const mid = (a.lat + b.lat) * 0.5;
+      const [curve,,, stretch] = street(a.at + along * 0.5, course, mid);
+      const alongScale = stretch * clamp(1 - curve * mid, 0.6, 1.4);
+      const turn = curve * stretch * along * 0.5;
       const aHeading = a.angle - turn, bHeading = b.angle + turn;
       const aHull = aHeading - (a.bodyYaw ?? 0), bHull = bHeading - (b.bodyYaw ?? 0);
       const contact = kartHullContact(along * alongScale, y, Math.cos(aHull), Math.sin(aHull),
         Math.cos(bHull), Math.sin(bHull), 1, 1, oldAlong * alongScale, oldY);
       if (!contact) continue;
       const { nx, ny, depth: overlap, time } = contact;
-      const height = mix(kartHeight(oldB, reversed) - kartHeight(oldA, reversed),
-        kartHeight(b, reversed) - kartHeight(a, reversed), time);
+      const height = mix(kartHeight(oldB, course) - kartHeight(oldA, course),
+        kartHeight(b, course) - kartHeight(a, course), time);
       if (Math.abs(height) > RACE_RULES.kartContactHeight) continue;
       const ta = kartTuning(RACER_STATS[a.characterIndex]), tb = kartTuning(RACER_STATS[b.characterIndex]);
       const ma = ta.mass, mb = tb.mass;
-      const pushA = overlap * mb / (ma + mb), pushB = overlap - pushA;
-      const remaining = 1 - time;
-      separate(a, (oldA.at - a.at) * remaining - nx * pushA / alongScale, (oldA.lat - a.lat) * remaining - ny * pushA, reversed);
-      separate(b, (oldB.at - b.at) * remaining + nx * pushB / alongScale, (oldB.lat - b.lat) * remaining + ny * pushB, reversed);
+      // Remove only relative travel through the contact plane. Both karts keep
+      // moving forward when they brush sides while aiming for the same pickup.
+      const approach = (oldAlong - along) * alongScale * nx + (oldY - y) * ny;
+      const depth = overlap + Math.max(0, approach) * (1 - time);
+      const pushA = depth * mb / (ma + mb), pushB = depth - pushA;
+      separate(a, -nx * pushA / alongScale, -ny * pushA, course);
+      separate(b, nx * pushB / alongScale, ny * pushB, course);
 
       // Resolve the approach along the contact normal in the track coordinate frame.
       const aForward = nx * Math.cos(aHeading) + ny * Math.sin(aHeading);
@@ -780,8 +1560,8 @@ function resolveContacts(racers, previous, classSpeed, reversed, clock) {
       const impact = aForward * a.speed + aSide * a.slip - bForward * b.speed - bSide * b.slip;
       if (impact <= 0) continue;
       const impulse = kartImpactImpulse(impact, ma, mb);
-      a.speed = clamp(a.speed - aForward * impulse / ma, -RACE_RULES.reverseSpeed, ta.maxSpeed * classSpeed + RACE_RULES.boostSpeed);
-      b.speed = clamp(b.speed + bForward * impulse / mb, -RACE_RULES.reverseSpeed, tb.maxSpeed * classSpeed + RACE_RULES.boostSpeed);
+      a.speed = clamp(a.speed - aForward * impulse / ma, -RACE_RULES.reverseSpeed, ta.maxSpeed * classSpeed * coinSpeedFactor(a.coins) + RACE_RULES.boostSpeed);
+      b.speed = clamp(b.speed + bForward * impulse / mb, -RACE_RULES.reverseSpeed, tb.maxSpeed * classSpeed * coinSpeedFactor(b.coins) + RACE_RULES.boostSpeed);
       a.slip = clamp(a.slip - aSide * impulse / ma, -15, 15);
       b.slip = clamp(b.slip + bSide * impulse / mb, -15, 15);
       if (impact > RACE_RULES.bumpImpact && !(a.bumpCooldown > 0 || b.bumpCooldown > 0)) {
@@ -790,39 +1570,61 @@ function resolveContacts(racers, previous, classSpeed, reversed, clock) {
         a.bumpCount = (a.bumpCount ?? 0) + 1;
         a.bumpWith = j;
         a.bumpImpact = impact;
-        a.bumpAt = a.at + loopDelta(b.at, a.at) * 0.5;
+        a.bumpAt = a.at + loopDelta(course, b.at, a.at) * 0.5;
         a.bumpLat = (a.lat + b.lat) * 0.5;
-        a.bumpHeight = Math.max(0, (clearance(a, reversed) + clearance(b, reversed) + hopHeight(a.hop) + hopHeight(b.hop)) * 0.5);
+        a.bumpHeight = Math.max(0, (clearance(a, course) + clearance(b, course) + hopHeight(a.hop) + hopHeight(b.hop)) * 0.5);
       }
     }
   }
 }
 
-function botLane(racer, reversed, elapsed, lane, look, nearby, bananas, boxes) {
+function botLane(racer, course, elapsed, lane, look, nearby, bananas, boxes, coinReady, drops, seat) {
+  const fork = forkLane(course.map, wrap(racer.at,course.length)/course.length, racer.lat, seat, racer.stage, elapsed, course.length, racer.speed);
+  if (fork !== null) return fork + lane*.22;
   const range = 14 + Math.max(0, racer.speed) * 0.58;
-  const direction = reversed ? -1 : 1;
   let choice = Infinity, aim = lane;
-  for (const [at, lateral, length] of COURSE.pads) {
-    const ahead = loopDelta(direction * at - (reversed ? length : 0) + length * 0.5, racer.at);
-    const target = direction * (lateral - 128);
+  for (let i=0; i<course.pads.length; i+=5) {
+    const ahead = loopDelta(course, station(course.pads,i) + course.padLength * 0.5, racer.at);
+    const target = padLane(course.pads,i);
     const score = Math.abs(target - racer.lat) * 2 + Math.max(0, ahead) * 0.18;
     if (ahead >= -2 && ahead < range && score < choice && (ahead > 5 || Math.abs(target - racer.lat) < 4)) {
       choice = score;
       aim = target;
     }
   }
+  // Look through the next gate and leave some room for overtaking.
+  if (!course.ramps) {
+    const t = wrap(racer.at, course.length) / course.length;
+    if (course.map === 'sky-harbor') {
+      for (const [a, b] of ZONES.glides) for (const [u, x] of ZONES.rings) {
+        const ahead = (a + u * (b - a) - t) * course.length;
+        if (ahead >= -3 && ahead < range * 1.6) { aim = zoneLane(a,x-128,racer.stage) + lane; choice = 0; }
+      }
+    } else if (course.map === 'coral-reef') {
+      for (const [a, b, x] of ZONES.currents) {
+        if (t < b && (a - t) * course.length < range) { aim = zoneLane(a,x-128,racer.stage) + lane; choice = 0; }
+      }
+    } else {
+      const target = eventLane(course.map, t, course.length, elapsed, racer.speed, racer.stage);
+      if (target !== null) { aim = target + lane * .3; choice = 0; }
+    }
+  }
   if (choice === Infinity && !racer.reserveItem && !racer.drawUntil && Math.abs(look) < 0.036) {
-    for (let i = 0; i < COURSE.boxes.length; i++) {
+    for (let i = 0; i < boxes.length; i++) {
       if (boxes[i] > elapsed) continue;
-      const [at, lateral] = COURSE.boxes[i];
-      const ahead = loopDelta(direction * at, racer.at);
-      const target = direction * (lateral - 128);
+      const [at, lateral] = boxAt(course, i);
+      const ahead = loopDelta(course, at, racer.at);
+      const target = lateral - 128;
       const score = Math.abs(target - lane) + Math.abs(target - racer.lat) + Math.max(0, ahead) * 0.2;
       if (ahead >= -1 && ahead < range - 2 && score < choice && (ahead > 7 || Math.abs(target - racer.lat) < 2.7)) {
         choice = score;
         aim = target;
       }
     }
+  }
+  // Prefer pads, gates and boxes. On open road, follow a reachable line of coins.
+  if (choice === Infinity && racer.coins < RACE_RULES.coinCap && !racer.magnetTimer && Math.abs(look) < 0.035 && coinReady) {
+    aim = coinLane(coinLayout(course.map), coinReady, elapsed, course.length, racer.at, racer.lat, lane, range, drops, seat);
   }
   for (const [ahead, lat, speed] of nearby) {
     if (ahead <= 0 || ahead > 10 + Math.max(0, racer.speed - speed) * 0.8 || Math.abs(aim - lat) >= 2.3) continue;
@@ -837,6 +1639,10 @@ function botLane(racer, reversed, elapsed, lane, look, nearby, bananas, boxes) {
 
 function botItem(racer, turn, nearby) {
   if (!racer.item || racer.itemCooldown > 0 || racer.spin > 0 || racer.respawn > 0) return false;
+  if (racer.item === 'coin_pouch') return !racer.boost;
+  if (racer.item === 'magnet') return !racer.magnetTimer;
+  if (racer.item === 'shield') return !racer.shieldTimer;
+  if (racer.item === 'pulse') return nearby.some(([ahead, lat]) => Math.hypot(ahead, lat - racer.lat) <= RACE_RULES.pulseRadius);
   if (racer.item === 'mushroom') return !racer.boost && (Math.abs(racer.lat) > 12 ||
     Math.abs(turn) < 0.016 && Math.abs(racer.angle) < 0.25 && racer.airHeight <= 0);
   return nearby.some(([ahead, lat]) => {
@@ -847,51 +1653,83 @@ function botItem(racer, turn, nearby) {
   }) || (!!racer.reserveItem && racer.item !== 'red_shell' && Math.abs(turn) < 0.016);
 }
 
-export function bot({ racer, reversed, difficulty = 'normal', clock = RACE_RULES.countdownMs,
-  boxes = [], nearby = [], bananas = [] }, seat) {
+export function bot({ racer, map, difficulty = 'normal', clock = RACE_RULES.countdownMs,
+  boxes = [], nearby = [], bananas = [], coinReady, drops }, seat) {
   if (!racer) return null;
   if (clock < RACE_RULES.countdownMs) {
     // Use the same launch window as players. Stagger starts without relying on every tick arriving.
     const held = difficulty === 'easy' && seat % 3 === 0 ? 0 : 540 + (seat * 67 % 350);
     return { f: clock >= RACE_RULES.countdownMs - held ? 1 : 0, b: 0, s: 0, d: false, i: false };
   }
+  const course = circuit(map);
+  const motion = course.ramps ? null : courseMotion(course.map, wrap(racer.at, course.length) / course.length, racer.lat, clock - RACE_RULES.countdownMs, racer.stage);
   const speed = Math.max(0, racer.speed);
   const tuning = kartTuning(RACER_STATS[racer.characterIndex ?? seat % RACER_STATS.length]);
   const { aiSpeedFactor, aiSkill } = DIFFICULTY[difficulty];
-  const cruise = tuning.maxSpeed * (aiSpeedFactor + Math.max(0, CLASS_SPEED[difficulty] - 1) - (seat * 5 % 7) * 0.004);
-  const rate = steeringRate(Math.max(1, speed), tuning);
-  const curve = street(racer.at, reversed)[0];
-  const near = street(racer.at + 3 + speed * 0.2, reversed)[0];
-  const look = street(racer.at + 10 + speed * 0.5, reversed)[0];
+  const cruise = tuning.maxSpeed * coinSpeedFactor(racer.coins) * (aiSpeedFactor + Math.max(0, CLASS_SPEED[difficulty] - 1) - (seat * 5 % 7) * 0.004);
+  const rate = steeringRate(Math.max(1, speed), tuning) * (motion?.steer ?? 1);
+  const [curve,,, stretch] = street(racer.at, course, racer.lat);
+  const near = street(racer.at + (3 + speed * 0.2) / stretch, course, racer.lat)[0];
+  const look = street(racer.at + (10 + speed * 0.5) / stretch, course, racer.lat)[0];
   const lane = (seat % 4 - 1.5) * 1.5 + clamp((near * 0.45 + look * 0.55) * 85, -3, 3);
-  const aim = botLane(racer, reversed, clock - RACE_RULES.countdownMs, lane, look, nearby, bananas, boxes);
+  const aim = botLane(racer, course, clock - RACE_RULES.countdownMs, lane, look, nearby, bananas, boxes, coinReady, drops, seat);
   const follow = mix(curve, near, 0.28) * speed / clamp(1 - curve * racer.lat, 0.6, 1.4);
-  const air = racer.airHeight > 0;
-  const desiredSide = clamp(((Math.abs(racer.lat) > 10 ? lane : aim) - racer.lat) * 1.4, -8, 8);
-  const heading = clamp(desiredSide / Math.max(speed, 9) + follow / 13, -0.53, 0.53);
+  const air = !!WORLD_RAMPS[course.map] && racer.airHeight > 0 && motion?.kind !== 'glide';
+  const nearWall = Math.abs(racer.lat) > roadHalf(course.map,racer.at/course.length%1)-2;
+  const desiredSide = clamp(((nearWall ? lane : aim) - racer.lat) * 1.4, -8, 8);
+  const heading = clamp(desiredSide / Math.max(speed, 9) + follow / (motion?.grip ?? 13), -0.53, 0.53);
   const yaw = follow + (heading - racer.angle) * 4.2;
-  const steer = clamp(yaw / (rate * (air ? 0.4 : 1)), -1, 1);
+  const steer = motion?.kind === 'glide' ? clamp(aim/8,-1,1) : clamp(yaw / (rate * (air ? 0.4 : 1)), -1, 1);
 
-  let target = cruise;
+  let target = cruise * (motion?.speed ?? 1);
   for (let distance = 0; distance <= 48; distance += 6) {
-    const curvature = street(racer.at + distance, reversed)[0];
+    const curvature = street(racer.at + distance / stretch, course, aim)[0];
     const safeCurve = Math.abs(curvature) / clamp(1 - curvature * aim, 0.65, 1.35);
     const corner = tuning.turnRate * (0.48 + aiSkill * 0.18) / Math.max(0.015, safeCurve);
     target = Math.min(target, Math.sqrt(corner * corner + 2 * 14 * distance));
   }
-  if (Math.abs(racer.lat) > 10 || Math.abs(racer.angle) > 0.6) target = Math.min(target, 15);
+  if (nearWall || Math.abs(racer.angle) > 0.6) target = Math.min(target, 15);
   const throttle = clamp((target - speed) * 0.48 + 0.35, 0, 1);
   const brake = clamp((speed - target - 1.1) * 0.18, 0, 0.85);
   return { f: throttle, b: brake, s: steer, d: false, p: air && racer.trickTime === null, i: botItem(racer, look, nearby) };
 }
 
-function simulateSubstep(state, inputs, clock, dtMs) {
+function collectCoins(racer, seat, layout, course, room, elapsed, ids) {
+  const t = wrap(racer.at, course.length) / course.length;
+  const height = Math.max(0, clearance(racer, course));
+  for (const id of nearbyCoinIds(layout, t, racer.lat, course.length, height, racer.magnetTimer, ids,room.map)) {
+    if (room.coinReady[id] > elapsed || closedCoin(layout[id],room.stage,room.map)) continue;
+    room.coinReady[id] = Math.round(elapsed + RACE_RULES.coinRespawn * 1000);
+    gainCoins(racer, 1, id, CLASS_SPEED[room.difficulty]);
+  }
+  if (room.drops.length) {
+    claimDrops(room.drops, seat, Math.round(elapsed), racer.at, racer.lat, course.length, height, racer.magnetTimer, ids,room.map);
+    for (const id of ids) gainCoins(racer, 1, id, CLASS_SPEED[room.difficulty]);
+  }
+}
+
+function pulse(racers, source, seat, course) {
+  const height = kartHeight(source, course);
+  const stretch = stretchAt(course, source);
+  for (const target of racers) {
+    if (target === source || !canContact(target) || target.invuln > 0 || separated(course.map,(source.at/course.length)%1,source.lat,target.lat)) continue;
+    const along = loopDelta(course, target.at, source.at) * stretch;
+    if (Math.hypot(along, target.lat - source.lat, kartHeight(target, course) - height) <= RACE_RULES.pulseRadius) {
+      hitRacer(target, seat, 'pulse');
+    }
+  }
+}
+
+function simulateSubstep(state, inputs, clock, dtMs, layout, ids) {
   const elapsed = Math.max(0, clock - RACE_RULES.countdownMs);
+  const course = circuit(state.map);
+  state.stage = nextCourseStage(state.map, state.stage ?? 1, state.racers, course.length);
   const { bananas, shells } = state;
   for (let i = bananas.length - 1; i >= 0; i--) if (bananas[i].expires <= elapsed) bananas.splice(i, 1);
   for (let i = shells.length - 1; i >= 0; i--) if (shells[i].expires <= elapsed) shells.splice(i, 1);
   const racers = state.racers.map((previous, seat) => {
     const racer = { ...previous };
+    if (state.stage) racer.stage = state.stage;
     if (racer.abandoned || (racer.bot && racer.finish !== null)) return racer;
     const driving = racer.finish === null;
     if (driving) racer.silence += dtMs;
@@ -920,22 +1758,36 @@ function simulateSubstep(state, inputs, clock, dtMs) {
     racer.item = itemKind(racer.item);
     racer.reserveItem = itemKind(racer.reserveItem);
     if (elapsed > 0) move(racer, seat, dtMs / 1000, item && state.elapsed > 0, released && state.elapsed > 0,
-      driftPressed && state.elapsed > 0, elapsed, state);
+      driftPressed && state.elapsed > 0, elapsed, state, course);
     return racer;
   });
   if (elapsed > 0) {
-    if (shells.length || bananas.length) {
-      const hulls = racers.map((racer, seat) => itemChassis(state.racers[seat], racer, state.reversed));
-      moveShells(racers, state.racers, hulls, state, elapsed, dtMs / 1000, state.reversed);
-      hitBananas(racers, state.racers, hulls, bananas, elapsed);
+    expireDrops(state.drops, Math.round(elapsed));
+    for (const [seat, racer] of racers.entries()) {
+      if (racer.finish === null && !racer.abandoned && !(racer.spin > 0 || racer.respawn > 0)) {
+        collectCoins(racer, seat, layout, course, state, elapsed, ids);
+      }
     }
-    resolveContacts(racers, state.racers, CLASS_SPEED[state.difficulty], state.reversed, clock);
+    for (const [seat, racer] of racers.entries()) {
+      if (racer.itemUsed === 'pulse' && racer.itemUseCount !== state.racers[seat].itemUseCount) pulse(racers, racer, seat, course);
+    }
+    if (shells.length || bananas.length) {
+      const hulls = racers.map((racer, seat) => itemChassis(state.racers[seat], racer, course));
+      moveShells(racers, state.racers, hulls, state, elapsed, dtMs / 1000, course);
+      hitBananas(course, racers, state.racers, hulls, bananas, elapsed);
+    }
+    for (let seat = 0; seat < racers.length; seat++) {
+      const racer = racers[seat];
+      const lost = racer.coinLosses - state.racers[seat].coinLosses;
+      if (lost > 0) scatterCoins(state.drops, seat, lost, elapsed, racer.at, racer.lat, course.length,course.map);
+    }
+    resolveContacts(racers, state.racers, CLASS_SPEED[state.difficulty], course, clock);
   }
   if (state.finishDeadline == null) {
     const first = Math.min(...racers.map(racer => racer.finish ?? Infinity));
     if (first < Infinity) state.finishDeadline = first + RACE_RULES.finishWindowMs;
   }
-  const timeout = state.finishDeadline ?? LIMIT * state.laps;
+  const timeout = raceDeadline(state);
   state.clock = clock;
   state.elapsed = elapsed;
   state.racers = racers;
@@ -962,8 +1814,13 @@ function stageRace(state, inputs, dtMs) {
     ? null : { ...stage, ms, ready } };
 }
 
+function raceDeadline(state) {
+  // Give longer tracks the same metres-per-second budget as Palm Cove.
+  return state.finishDeadline ?? Math.round(LIMIT * state.length / COURSE.length) * state.laps;
+}
+
 function cutoffClock(state) {
-  return (state.finishDeadline ?? LIMIT * state.laps) + RACE_RULES.countdownMs;
+  return raceDeadline(state) + RACE_RULES.countdownMs;
 }
 
 export function step(state, inputs, dtMs) {
@@ -979,7 +1836,10 @@ export function step(state, inputs, dtMs) {
     return { state: { ...state, networkClock, pendingInputs } };
   }
   // Keep snapshots immutable while reusing the mutable item lists within this room update.
+  const layout = coinLayout(state.map);
+  const ids = [];
   state = { ...state, networkClock, boxes: state.boxes.slice(), bananas: state.bananas?.slice() ?? [], nextBananaId: state.nextBananaId ?? 1,
+    coinReady: state.coinReady?.slice() ?? Array(layout.length).fill(0), drops: state.drops?.slice() ?? [],
     shells: state.shells?.map(shell => ({ ...shell })) ?? [], nextShellId: state.nextShellId ?? 1 };
   if (state.pendingInputs) delete state.pendingInputs;
   // Apply input edges once. Held controls carry over to the remaining physics ticks.
@@ -987,7 +1847,7 @@ export function step(state, inputs, dtMs) {
     const nextClock = tick * 1000 / hz;
     const clock = Math.min(nextClock, cutoffClock(state));
     if (clock > networkClock + 1e-9) break;
-    simulateSubstep(state, tick === first ? inputs : null, clock, 1000 / hz - (nextClock - clock));
+    simulateSubstep(state, tick === first ? inputs : null, clock, 1000 / hz - (nextClock - clock), layout, ids);
   }
   return { state };
 }
@@ -997,21 +1857,23 @@ export function view(state, seat) {
   if (racer?.bot) {
     if (state.staging || state.done || racer.finish !== null || racer.abandoned) return { racer: null };
     const { at, lat, angle, speed, item, characterIndex, airHeight, trickTime, boost, itemCooldown, spin, respawn,
-      drawUntil, reserveItem } = racer;
+      drawUntil, reserveItem, coins, shieldTimer, magnetTimer } = racer;
+    const course = circuit(state.map);
     const nearby = [], bananas = [];
     for (const other of state.racers) {
       if (other === racer || !canContact(other)) continue;
-      const ahead = loopDelta(other.at, at);
+      const ahead = loopDelta(course, other.at, at);
       if (ahead > -25 && ahead < 50) nearby.push([ahead, other.lat, other.speed]);
     }
     for (const hazard of state.bananas) {
-      const ahead = loopDelta(hazard.at, at);
+      const ahead = loopDelta(course, hazard.at, at);
       if (ahead > 0 && ahead < 15 && (hazard.owner !== seat || state.elapsed >= hazard.born + BANANA_GRACE)) {
         bananas.push([ahead, hazard.lat]);
       }
     }
     return { racer: { at, lat, angle, speed, item, characterIndex, airHeight, trickTime, boost, itemCooldown, spin, respawn,
-      drawUntil, reserveItem }, reversed: state.reversed, difficulty: state.difficulty, clock: state.clock, boxes: state.boxes, nearby, bananas };
+      drawUntil, reserveItem, coins, shieldTimer, magnetTimer, stage: state.stage ?? 1 }, map: state.map, difficulty: state.difficulty,
+      clock: state.clock, boxes: state.boxes, coinReady: state.coinReady, drops: state.drops, nearby, bananas };
   }
   if (state.staging?.phase === 'waiting') return { ...state, hostSeat: startHostSeat(state) };
   return state;

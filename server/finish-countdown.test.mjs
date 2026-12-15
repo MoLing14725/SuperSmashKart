@@ -57,7 +57,7 @@ test('solo ends early when everyone finishes and a new race starts with no count
 });
 
 function roomRace(elapsed = 89000) {
-  let state = initial(3, 77, { laps: 1 });
+  let state = initial(3, 77, { map:'iceland-lights' });
   for (let i = 0; i < 3; i++) state = onJoin(state, i, { name: `Racer ${i}` });
   state.elapsed = elapsed;
   state.clock = RACE_RULES.countdownMs + elapsed;

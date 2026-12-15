@@ -1,6 +1,8 @@
 // In-race HUD: DOM/CSS overlay in #ui-root plus a couple of small canvases (minimap, speedometer, item icons).
 import { bus } from './events.js';
 import { ITEMS, CHARACTERS, PHYSICS } from './config.js';
+import { RACE_RULES } from './race-rules.js';
+import { bridgeSpans, courseOutline, splitCourseMap } from './course-map.js';
 import { formatTime } from './race.js';
 import { t } from './i18n.js';
 
@@ -109,8 +111,84 @@ function starPath(g, cx, cy, r1, r2) {
   g.closePath();
 }
 
+// The small and large slots share the same cached, high-contrast silhouettes.
+function enamel(g, ...colors) {
+  const paint = g.createLinearGradient(42, 12, 80, 116);
+  colors.forEach((color, i) => paint.addColorStop(i / (colors.length - 1), color));
+  return paint;
+}
+
+function shape(g, path, fill, stroke, width = 5) {
+  const p = new Path2D(path);
+  g.fillStyle = fill;
+  g.fill(p);
+  if (stroke) {
+    g.lineWidth = width;
+    g.strokeStyle = stroke;
+    g.stroke(p);
+  }
+}
+
+function drawCoin(g) {
+  g.translate(64, 64);
+  g.rotate(0.18);
+  g.translate(-64, -64);
+  const disc = (x, r, fill, stroke, width) => {
+    g.beginPath();
+    g.ellipse(x, 64, r * 0.86, r, 0, 0, 2 * Math.PI);
+    g.fillStyle = fill; g.fill();
+    g.strokeStyle = stroke; g.lineWidth = width; g.stroke();
+  };
+  disc(70, 55, enamel(g, '#ffbd18', '#fff9a3', '#e67302', '#ffb324'), '#592915', 6);
+  disc(59, 55, enamel(g, '#fffde2', '#fff35d', '#ffaf0c', '#fff975'), '#802f06', 4);
+  disc(59, 42, enamel(g, '#f98906', '#ffd015', '#ffac0b'), '#c46000', 5);
+  shape(g, 'M63 28L35 69H53L46 99L83 56H65L77 28Z', '#fffde4', '#cb6600', 4);
+  shape(g, 'M24 16L28 28L40 32L28 36L24 49L20 36L8 32L20 28Z', '#fff');
+}
+
 function drawItem(g, type) {
   switch (type) {
+    case 'coin': drawCoin(g); break;
+    case 'coin_pouch': {
+      shape(g, 'M48 36L35 15Q49 4 64 15Q81 4 93 15L80 36C124 71 120 116 81 116H47C8 116 4 71 48 36Z',
+        enamel(g, '#ffcc66', '#fff49c', '#ffad31', '#bf490d'), '#572215');
+      shape(g, 'M46 31H82C91 31 91 45 82 45H46C37 45 37 31 46 31Z', '#fe4151', '#682228');
+      g.translate(30, 43); g.scale(0.54, 0.54);
+      drawCoin(g);
+      break;
+    }
+    case 'shield': {
+      shape(g, 'M64 7L112 25Q115 93 64 120Q13 93 16 25Z',
+        enamel(g, '#fff', '#98fcff', '#569dee'), '#142c62');
+      shape(g, 'M64 21L99 34Q99 81 64 104Q29 81 29 34Z',
+        enamel(g, '#3eeaff', '#108bff', '#14239e'), '#1845a1', 4);
+      shape(g, 'M64 24V99Q33 79 33 36Z', '#bdfaff66');
+      shape(g, 'M64 32L71 52L88 59L71 66L64 87L57 66L40 59L57 52Z', '#fff');
+      break;
+    }
+    case 'magnet': {
+      g.translate(64, 64); g.rotate(0.55); g.translate(-64, -64);
+      shape(g, 'M19 20H47V73A17 17 0 0 0 81 73V20H109V73A45 45 0 0 1 19 73Z',
+        enamel(g, '#ff9b76', '#ff394e', '#ba073e'), '#501936');
+      for (const x of [19, 81]) {
+        g.translate(x, 0);
+        shape(g, 'M0 20H28V42H0Z', enamel(g, '#fff', '#a9e5ff', '#398ad5'), '#272756', 4);
+        g.translate(-x, 0);
+      }
+      shape(g, 'M26 48H32V78L26 70ZM88 48H94V71L88 78Z', '#ffb3b0');
+      shape(g, 'M64 6L51 33H62L57 55L77 26H66L72 6Z', '#ffed4a', '#7e4311', 3);
+      break;
+    }
+    case 'pulse': {
+      g.translate(64, 64); g.rotate(-0.32);
+      for (const r of [52, 33]) {
+        g.beginPath(); g.ellipse(0, 0, r, r * 0.63, 0, 0, Math.PI * 2);
+        g.strokeStyle = '#5124b9'; g.lineWidth = 15; g.stroke();
+        g.strokeStyle = r === 52 ? '#ff95ef' : '#ecdcff'; g.lineWidth = 8; g.stroke();
+      }
+      shape(g, 'M0 -55L10 -12L39 0L10 12L0 55L-10 12L-39 0L-10 -12Z', '#fff8c9', '#ac28f0', 5);
+      break;
+    }
     case 'mushroom': mushroom(g, 64, 62, 1.05); break;
     case 'triple_mushroom':
       mushroom(g, 64, 42, 0.6); mushroom(g, 34, 86, 0.6); mushroom(g, 94, 86, 0.6); break;
@@ -199,7 +277,7 @@ export class HUD {
     this.fpsEl = this.performanceEl.querySelector('.hud-fps');
     this.pingEl = this.performanceEl.querySelector('.hud-ping');
     this.resetFrameSample();
-    this.lapEl = el('div', 'hud-lap', this.tl, `<span class="lbl">${t('lap')}</span><span class="val">1</span><span class="of">/3</span>`);
+    this.lapEl = el('div', 'hud-lap', this.tl, `<span class="lbl">${t('lap')}</span><span class="val">1</span><span class="of"></span>`);
     this.lapVal = this.lapEl.querySelector('.val');
     this.lapOf = this.lapEl.querySelector('.of');
     this.timerEl = el('div', 'hud-timer', this.tl, '0:00.00');
@@ -216,9 +294,24 @@ export class HUD {
       image.alt = '';
       image.style.visibility = 'hidden';
       const count = el('span', 'item-count', slot);
-      return { slot, image, count, key: '' };
+      return { slot, image, count };
     });
     this.itemHint = el('div', 'item-hint', this.itemWrap, t('itemHint'));
+    const effects = el('div', 'hud-powers', this.itemWrap);
+    const powerTimer = (name, duration) => {
+      const dial = el('div', 'power-timer ' + name, effects);
+      dial.hidden = true;
+      dial.setAttribute('role', 'meter');
+      dial.setAttribute('aria-label', t(name));
+      dial.setAttribute('aria-valuemin', '0');
+      dial.setAttribute('aria-valuemax', '100');
+      const icon = el('img', '', dial);
+      icon.alt = '';
+      icon.src = itemIcon(name);
+      return { dial, duration, percent: 0 };
+    };
+    this.shieldDial = powerTimer('shield', RACE_RULES.shieldTime);
+    this.magnetDial = powerTimer('magnet', RACE_RULES.magnetTime);
 
     // standings sit between the lap timer and the minimap
     this.standEl = el('div', 'hud-standings', this.tl);
@@ -237,6 +330,17 @@ export class HUD {
 
     // bottom-right: speedo + place
     this.br = el('div', 'hud-br', r);
+    this.coinMeter = el('div', 'hud-coins', this.br);
+    this.coinMeter.setAttribute('role', 'meter');
+    this.coinMeter.setAttribute('aria-label', t('coins'));
+    this.coinMeter.setAttribute('aria-valuemin', '0');
+    this.coinMeter.setAttribute('aria-valuemax', String(RACE_RULES.coinCap));
+    const coin = el('img', '', this.coinMeter);
+    coin.alt = '';
+    coin.src = itemIcon('coin');
+    this.coinValue = el('span', '', this.coinMeter);
+    el('small', '', this.coinMeter, '/' + RACE_RULES.coinCap);
+    this.reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.speedo = el('div', 'hud-speedo', this.br);
     this.speedCanvas = el('canvas', '', this.speedo);
     this.speedCanvas.width = this.speedCanvas.height = 320;
@@ -338,7 +442,7 @@ export class HUD {
   }
 
   _updateDriftCharge(charge) {
-    const max = (this.player?.driftChargeThresholds ?? DRIFT_THRESHOLDS).at(-1);
+    const max = DRIFT_THRESHOLDS.at(-1);
     const value = Math.min(max, Math.max(0, charge));
     const percent = Math.round(value / max * 100);
     if (percent !== this._last.driftPercent) {
@@ -392,6 +496,10 @@ export class HUD {
     }
     this.itemHint.style.opacity = 0;
     this.itemWrap.classList.remove('blocked');
+    this.coinAnim?.cancel();
+    this._updateCoins(player?.coins || 0);
+    this._updatePower(this.shieldDial, 0);
+    this._updatePower(this.magnetDial, 0);
     this.splitsEl.innerHTML = '';
     this.countEl.className = 'hud-countdown';
     this.setFinishClock(null);
@@ -437,25 +545,74 @@ export class HUD {
     if (!mm || !mm.points || mm.points.length < 2) { this.mapWrap.style.display = 'none'; return; }
     this.mapWrap.style.display = '';
     const W = this.mapCanvas.width, pad = 34;
-    const b = mm.bounds || this._bounds(mm.points);
+    const split = splitCourseMap(track.map, track.curve, track.branches);
+    const points = track.overpass ? courseOutline(track.curve, true) : mm.points;
+    const b = split ? this._bounds(split.points) : mm.bounds || this._bounds(points);
     const spanX = Math.max(1, b.maxX - b.minX), spanZ = Math.max(1, b.maxZ - b.minZ);
     const scale = (W - pad * 2) / Math.max(spanX, spanZ);
     const ox = (W - spanX * scale) / 2, oz = (W - spanZ * scale) / 2;
     this._map = { minX: b.minX, minZ: b.minZ, scale, ox, oz };
     const c = document.createElement('canvas'); c.width = c.height = W;
     const g = c.getContext('2d');
-    const path = () => {
-      g.beginPath();
-      mm.points.forEach((p, i) => { const [x, y] = this._mp(p.x, p.z); if (i === 0) g.moveTo(x, y); else g.lineTo(x, y); });
-      g.closePath();
+    const trace = (lines, closed = false) => {
+      const path = new Path2D();
+      for (const line of lines) line.forEach((p, i) => {
+        const [x, y] = this._mp(p.x, p.z);
+        if (i === 0) path.moveTo(x, y);
+        else path.lineTo(x, y);
+      });
+      if (closed) path.closePath();
+      return path;
     };
     g.lineJoin = 'round'; g.lineCap = 'round';
     const rw = Math.max(10, (track.roadWidth || 24) * scale);
-    path(); g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = rw + 16; g.stroke();
-    path(); g.strokeStyle = '#ffffff'; g.lineWidth = rw + 6; g.stroke();
-    path(); g.strokeStyle = '#5b6b86'; g.lineWidth = rw; g.stroke();
+    const road = trace(split?.road ?? [points], !split);
+    const lanes = split?.lanes.length && trace(split.lanes);
+    const ribbons = split?.ribbons.length && trace(split.ribbons.map(p=>[...p,p[0]]));
+    if (split?.air.length) {
+      g.save();
+      g.setLineDash([5,12]);
+      g.lineWidth = 7;
+      g.strokeStyle = '#83f5ff';
+      g.shadowColor = '#101b48';
+      g.shadowBlur = 5;
+      g.stroke(trace(split.air));
+      g.restore();
+    }
+    // Keep the two lips apart even when a short gap is narrower than the
+    // road stroke. The dashed guidance underneath remains visible.
+    if (split?.air.length || ribbons) g.lineCap = 'butt';
+    // Paint each outline across the junction before filling either road.
+    for (const [color, edge] of [['rgba(0,0,0,0.55)', 16], ['#ffffff', 6], ['#5b6b86', 0]]) {
+      g.strokeStyle = color;
+      g.lineWidth = rw + edge;
+      g.stroke(road);
+      if (ribbons) {
+        g.fillStyle = color;
+        g.fill(ribbons);
+        if (edge) { g.lineWidth=edge; g.stroke(ribbons); }
+      }
+      if (lanes) {
+        g.lineWidth = Math.max(6, rw / 2) + edge * .6;
+        g.stroke(lanes);
+      }
+    }
+    if (track.overpass) {
+      const decks = trace(bridgeSpans(points, scale, rw + 6, split?.cuts));
+      g.lineCap = 'butt';
+      for (const [color, edge] of [['#0c1830', 16], ['#fff', 6], ['#7994bc', 0]]) {
+        g.strokeStyle = color;
+        g.lineWidth = rw + edge;
+        g.stroke(decks);
+      }
+    }
+    for (const p of split?.islands ?? []) {
+      const [x,y] = this._mp(p.x,p.z);
+      g.beginPath(); g.arc(x,y,Math.max(3.5,p.radius*scale),0,2*Math.PI);
+      g.fillStyle='#0c1830'; g.fill(); g.lineWidth=1.5; g.strokeStyle='#fff'; g.stroke();
+    }
     // start line
-    const p0 = mm.points[0], p1 = mm.points[1];
+    const p0 = points[0], p1 = points[1];
     const [x0, y0] = this._mp(p0.x, p0.z), [x1, y1] = this._mp(p1.x, p1.z);
     const ang = Math.atan2(y1 - y0, x1 - x0);
     g.save(); g.translate(x0, y0); g.rotate(ang);
@@ -559,7 +716,7 @@ export class HUD {
     g.stroke(this.speedTicks);
     // The charging track follows the same sweep and centre as the speed gauge.
     if (driftCharge !== null) {
-      const thresholds = this.player?.driftChargeThresholds ?? DRIFT_THRESHOLDS;
+      const thresholds = DRIFT_THRESHOLDS;
       const outer = W * 0.466;
       const gap = 0.115;
       const sweep = SPEEDO_SWEEP - gap * (thresholds.length - 1);
@@ -580,10 +737,39 @@ export class HUD {
     }
   }
 
+  _updateCoins(coins) {
+    const previous = this._last.coins;
+    if (previous === coins) return;
+    this._last.coins = coins;
+    this.coinValue.textContent = coins;
+    this.coinMeter.setAttribute('aria-valuenow', String(coins));
+    this.coinMeter.classList.toggle('full', coins === RACE_RULES.coinCap);
+    if (previous === undefined || this.reduceMotion.matches) return;
+    this.coinAnim?.cancel();
+    const lost = coins < previous;
+    this.coinAnim = this.coinMeter.animate([
+      { transform: 'none' },
+      { transform: lost ? 'translate(-5px,4px) rotate(-5deg)' : 'translateY(-6px) scale(1.14)',
+        color: lost ? '#ff6675' : '#fff186', offset: 0.28 },
+      { transform: lost ? 'translateX(4px)' : 'translateY(1px) scale(0.98)', offset: 0.65 },
+      { transform: 'none' },
+    ], { duration: 300, easing: 'ease-out' });
+  }
+
+  _updatePower(view, time) {
+    const percent = time > 0 ? Math.min(100, Math.ceil(time * 100 / view.duration)) : 0;
+    if (percent === view.percent) return;
+    if (!percent || !view.percent) view.dial.hidden = !percent;
+    view.percent = percent;
+    view.dial.style.setProperty('--remaining', percent + '%');
+    view.dial.setAttribute('aria-valuenow', String(percent));
+  }
+
   _drawItemSlot(view, item, count, spinning) {
-    const key = `${item ?? ''}:${count}:${spinning}`;
-    if (view.key === key) return;
-    view.key = key;
+    if (view.item === item && view.countValue === count && view.spinning === spinning) return;
+    view.item = item;
+    view.countValue = count;
+    view.spinning = spinning;
     if (item) view.image.src = itemIcon(item);
     view.image.alt = item && !spinning ? t(item) ?? '' : '';
     view.image.style.visibility = item ? 'visible' : 'hidden';
@@ -625,7 +811,7 @@ export class HUD {
     const L = this._last;
 
     // lap
-    const laps = race ? race.laps : this.laps || 3;
+    const laps = race?.laps ?? this.laps;
     const lap = Math.max(1, Math.min(laps, player.lap || 1));
     if (L.lap !== lap || L.laps !== laps) {
       if (L.lap != null && lap > L.lap) restartAnim(this.lapEl, 'pulse');
@@ -660,6 +846,9 @@ export class HUD {
     }
 
     this._updateItems(dt, player, itemSystem);
+    this._updateCoins(player.coins || 0);
+    this._updatePower(this.shieldDial, player.shieldTimer);
+    this._updatePower(this.magnetDial, player.magnetTimer);
 
     // speedometer (km/h-ish: units/s * 3.6)
     const sp = Math.abs(player.speed || 0);
