@@ -145,6 +145,9 @@ test('interleaved rooms and prediction use their own roads, heights and boosts o
     running('palm-cove', 1.224, 3, 3),
   ];
   assert.equal(new Set(states.map(s => s.length)).size, 3);
+  // Holding this line now crosses the +3m coin row. Pickups are authoritative
+  // only, so keep them out of the substep-for-substep prediction comparison.
+  states[0].coinReady.fill(30000);
   let peakHeight = 0;
   for (let tick = 0; tick < 20; tick++) {
     for (const [index, state] of states.entries()) {
@@ -159,7 +162,8 @@ test('interleaved rooms and prediction use their own roads, heights and boosts o
     const sky = states[0], kart = sky.racers[0];
     const u = (kart.at/sky.length-1-skyStart)/(skyEnd-skyStart);
     assert.ok(u>0 && u<1);
-    assert.ok(Math.abs(kart.airHeight-12*Math.sin(Math.PI*u))<1e-8);
+    const flare = u > .84 ? 1-.82*((u-.84)/.16)**3 : 1;
+    assert.ok(Math.abs(kart.airHeight-12*Math.sin(Math.PI*u)*flare)<1e-8);
     peakHeight = Math.max(peakHeight,kart.airHeight);
   }
   assert.ok(peakHeight>11.9);

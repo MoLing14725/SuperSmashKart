@@ -52,7 +52,10 @@ export class ChaseCamera {
     this._unsubs = [
       bus.on('kart:hit', (d) => { if (isTarget(d)) this.addShake(d.kind === 'tumble' ? 0.75 : 0.5); }),
       bus.on('kart:wallBump', (d) => { if (isTarget(d)) this.addShake(0.12 + 0.45 * clamp(fin(d.intensity, 0.3), 0, 1)); }),
-      bus.on('kart:land', (d) => { if (isTarget(d)) this.addShake(clamp(0.05 + fin(d.airTime, 0) * 0.15, 0, 0.25)); }),
+      bus.on('kart:land', (d) => {
+        if (isTarget(d)) this.addShake(d.glide ? clamp(.025 + fin(d.impact) * .009, 0, .16)
+          : clamp(.05 + fin(d.airTime) * .15, 0, .25));
+      }),
       bus.on('kart:boost', (d) => { if (isTarget(d) && d.source !== 'star') this.addShake(0.08); }),
       bus.on('kart:bump', (d) => { if (d && this.target && (d.a === this.target || d.b === this.target)) this.addShake(0.1 + 0.25 * clamp(fin(d.intensity, 0.3), 0, 1)); }),
       bus.on('item:explode', (d) => {
@@ -120,6 +123,8 @@ export class ChaseCamera {
       const boosting = fin(kart.boostTimer, 0) > 0 || fin(kart.starTimer, 0) > 0;
       this._boost = lerp(this._boost || 0, boosting ? 1 : 0, k(boosting ? 6 : 2.5, dt));
       const boostAmt = this._boost;
+      const flight = mode === 'race' && kart.flightPose;
+      const ramp = mode === 'race' && kart.motion?.kind === 'launch';
 
       // --- yaw follow: lag behind the heading, swing more while drifting so the kart's angle shows
       let targetYaw = info.heading;
@@ -129,11 +134,15 @@ export class ChaseCamera {
         const diff = wrapAngle(velYaw - info.heading);
         if (Math.abs(diff) < 1.2 && info.speed > 0) targetYaw = info.heading + diff * (kart.drifting ? 0.55 : 0.3);
       }
+      // Let the kart bank across the view without swinging the horizon on
+      // every countersteer. Follow bends promptly so the next gate stays visible.
+      if (flight) targetYaw = flight.yaw - flight.angle*.32;
       const spinning = fin(kart.spinTimer, 0) > 0;
-      const yawRate = spinning ? 1.5 : kart.drifting ? 3.2 : 5.5;
+      const yawRate = flight ? 10 : spinning ? 1.5 : kart.drifting ? 3.2 : 5.5;
       this.yaw += wrapAngle(targetYaw - this.yaw) * k(yawRate, dt);
 
-      if (!kart.airborne) this.slope = lerp(this.slope, info.slope, k(3, dt));
+      if (flight) this.slope = lerp(this.slope, clamp(flight.slope*.55, -.22, .14), k(6,dt));
+      else if (!kart.airborne) this.slope = lerp(this.slope, info.slope, k(3, dt));
 
       const kp = info.pos;
       let fovTarget = this.baseFov;
@@ -164,13 +173,20 @@ export class ChaseCamera {
         // Follow the continuous launch arc in kart space. Absolute vertical
         // lag would put the chase camera below the rim on takeoff, then
         // leave the kart near the bottom of the frame on approach.
-        if (mode === 'race' && kart.motion?.kind === 'glide') {
+        if (flight || ramp) {
           this.camY += kp.y - this.lastKartY;
-          yRate = 8;
-          if (!lookBack) {
-            const lift = smoothstep(clamp(kart.motion.height / 6, 0, 1));
-            this._desired.y += 1.8 * lift;
-            this._desiredLook.y -= .55 * lift;
+          yRate = 9;
+          if (flight && !lookBack) {
+            posRate = 15;
+            lookRate = 18;
+            // Bring the landing zone into view early. A short skip should
+            // barely move the camera, even on a series of launch plates.
+            const rise = smoothstep(clamp(flight.from / 24, 0, 1));
+            const settle = smoothstep(clamp(flight.to / 32, 0, 1));
+            const lift = rise * settle * smoothstep(clamp(flight.span / 90, 0, 1));
+            this._desired.y += 1.55 * lift;
+            // Keep the car in the same band when a boost expires mid-flight.
+            this._desiredLook.y -= (.52 - .36*boostAmt) * lift;
           }
         }
         if (mode === 'countdown') { posRate = 3; yRate = 3; lookRate = 4; }

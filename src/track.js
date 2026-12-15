@@ -16,6 +16,7 @@ import { createWorldEnvironment } from './world-scenery.js';
 import { ROAD_COLORS, worldRoad, addWorldFeatures } from './world-features.js';
 import { addLaunchDecks } from './launch-deck.js';
 import { addAdventureFeatures, deckTexture } from './adventure-features.js';
+import { createGliders } from './glider.js';
 import { createMedianArt } from './median-art.js';
 import { addFlowerIslands } from './flower-islands.js';
 import { createRoadFrame } from './road-frame.js';
@@ -951,6 +952,7 @@ export function createTrack(scene, renderer, circuit) {
   if (leaps) addLaunchDecks({ ...layout, extrude, addMesh, mat }, leaps, sky);
   const features = country ? addWorldFeatures(layout, extrude, addMesh, mat, track)
     : route && addAdventureFeatures(layout, extrude, addMesh, mat, track);
+  let gliders;
   const flowers = map === 'dutch-windmills' ? addFlowerIslands(layout, addMesh, mat, islands) : null;
   if (islands && map !== 'dutch-windmills') createMedianArt(layout, addMesh, mat, islands);
   const islandFork = !country && fork && createFork(layout, extrude, addMesh, mat, track);
@@ -958,7 +960,12 @@ export function createTrack(scene, renderer, circuit) {
 
   // ------------------------------------------------------------------ Track object
   Object.assign(track, {
-    map, name: t(CIRCUITS[map]), attachKarts: features?.attachKarts, frame,
+    map, name: t(CIRCUITS[map]), frame,
+    attachKarts(karts) {
+      features?.attachKarts?.(karts);
+      gliders?.dispose();
+      if (leaps) gliders = createGliders(karts, leaps, length);
+    },
     worldEvents: !!country, overpass: !!route?.overpass, elapsedMs: 0, fork, branches, onFork, islands, stage: 1,
     curve,
     length,
@@ -1013,6 +1020,7 @@ export function createTrack(scene, renderer, circuit) {
         env.update(dt || 0, tt, camera);
         for (const r of rampMeshes) r.top.visible = r.side.visible = activeAt(r.pattern, track.stage);
         features?.update(dt || 0, tt, camera);
+        gliders?.update();
         flowers?.update(dt || 0);
         islandFork?.update?.(dt || 0);
         secondFork?.update?.(dt || 0);
@@ -1024,6 +1032,7 @@ export function createTrack(scene, renderer, circuit) {
     dispose() {
       unsub.forEach((u) => u && u());
       features?.dispose();
+      gliders?.dispose();
       islandFork?.dispose?.();
       secondFork?.dispose?.();
       env.dispose();

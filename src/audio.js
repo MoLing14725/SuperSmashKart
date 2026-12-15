@@ -141,8 +141,8 @@ export class AudioEngine {
     on('kart:hit', (d) => { if (isP(d.kart)) this.hitSound(d.kind); else this.atPos(d.kart && d.kart.position, 0.5, (g) => this.hitSound(d.kind, g)); });
     on('kart:wallBump', (d) => { if (isP(d.kart)) this.thud(clamp(d.intensity ?? 0.5, 0.1, 1)); });
     on('kart:bump', (d) => { if (isP(d.a) || isP(d.b)) this.thud(clamp((d.intensity ?? 0.5) * 0.7, 0.1, 0.8), 180); });
-    on('kart:jump', (d) => { if (isP(d.kart)) this.boing(); });
-    on('kart:land', (d) => { if (isP(d.kart)) this.thud(0.35, 90); });
+    on('kart:jump', (d) => { if (isP(d.kart) && !d.glide) this.boing(); });
+    on('kart:land', (d) => { if (isP(d.kart)) this.thud(d.glide ? Math.min(.32,.13 + d.impact*.012) : .35, 90); });
     on('item:pickup', (d) => { if (isP(d.kart)) this.chime(); });
     on('item:roulette', (d) => { if (isP(d.kart)) { this._rouletteActive = true; this._rouletteTimer = 0; this._rouletteElapsed = 0; } });
     on('item:got', (d) => { if (isP(d.kart)) { this._rouletteActive = false; this.gotItem(); } });
@@ -217,17 +217,21 @@ export class AudioEngine {
       const boosting = (player.boostTimer > 0) || (player.starTimer > 0);
       const shrunk = player.shrinkTimer > 0 ? 1.5 : 1;
       let f = (48 + sp * 2.3 + (boosting ? 22 : 0)) * shrunk;
-      if (player.airborne) f *= 1.12;
+      const gliding = !!player.flightPose;
+      if (player.airborne && !gliding) f *= 1.12;
       this.engA.frequency.setTargetAtTime(f, t, 0.06);
       this.engB.frequency.setTargetAtTime(f * 1.005, t, 0.06);
       this.engSub.frequency.setTargetAtTime(f * 0.5, t, 0.06);
       this.engLfo.frequency.setTargetAtTime(10 + sp * 0.6, t, 0.1);
       this.engFilter.frequency.setTargetAtTime(260 + sp * 45 + (boosting ? 900 : 0), t, 0.08);
-      this.engGain.gain.setTargetAtTime(0.13 + Math.min(sp, 40) * 0.0016, t, 0.1);
-      // drift screech
+      this.engGain.gain.setTargetAtTime((0.13 + Math.min(sp, 40) * 0.0016) * (gliding ? .68 : 1), t, 0.1);
+      // Drifting and gliding are exclusive. Reuse the same filtered noise
+      // for wind, opening the bandwidth as the wheels leave the ground.
       const drifting = player.drifting && sp > 6 && !player.airborne;
-      this.drGain.gain.setTargetAtTime(drifting ? 0.06 : 0, t, drifting ? 0.04 : 0.08);
-      this.drFilter.frequency.setTargetAtTime(1300 + (player.driftLevel || 0) * 280 + Math.sin(t * 13) * 120, t, 0.05);
+      this.drGain.gain.setTargetAtTime(gliding ? Math.min(sp*.001,.065) : drifting ? .06 : 0, t, drifting ? .04 : .08);
+      this.drFilter.Q.setTargetAtTime(gliding ? .65 : 6, t, .06);
+      this.drFilter.frequency.setTargetAtTime(gliding ? 280 + sp*7 + Math.abs(player.flightPose.roll)*500
+        : 1300 + (player.driftLevel || 0) * 280 + Math.sin(t * 13) * 120, t, .05);
     } else {
       this.engGain.gain.setTargetAtTime(0, t, 0.12);
       this.drGain.gain.setTargetAtTime(0, t, 0.05);

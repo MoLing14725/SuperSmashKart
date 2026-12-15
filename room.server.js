@@ -612,13 +612,26 @@ const LEAPS = {
 };
 function runUp(a,b) { return Math.min(LAUNCH_RUN,(b-a)*.45); }
 function flights(map) { return map === 'sky-harbor' ? ZONES.glides : LEAPS[map]; }
-// A crosswind carries gliders around the floating turns. Steering still
-// controls the lateral line through each ring, even at full boost.
-function leapAngle(lat, steer, leap) { return (steer*8 - lat)*(leap ? .014 : .034); }
+// Steer relative to the air corridor. Release levels the wing and holds
+// the chosen line. Only the outer edges guide the pilot back in.
+function leapAngle(lat, steer, leap, angle, dt) {
+  const room = Math.max(0, Math.min(1, (9 - Math.sign(steer)*lat)/3.5));
+  const edge = Math.sign(lat)*Math.max(0,Math.abs(lat)-8.5);
+  const target = steer*(leap ? .17 : .26)*room - edge*.06;
+  const current = Math.max(-.42,Math.min(.42,angle));
+  const change = (target-current)*(1-Math.exp(-(steer ? 10 : 15)*dt));
+  return current + Math.max(-2.25*dt,Math.min(2.25*dt,change));
+}
+function flightSteer(aim, lat) { return Math.max(-1, Math.min(1, (aim-lat)*.32)); }
 function leapSpeed(speed, leap) { return Math.max(leap ? 43 : 22, speed); }
 function arc(map,t,a,b) {
   const u = (t-a)/(b-a);
-  return map === 'sky-harbor' ? 12*Math.sin(Math.PI*u) : Math.max(8,850*(b-a))*u*(1-u);
+  const lift = map === 'sky-harbor' ? 12*Math.sin(Math.PI*u) : Math.max(8,850*(b-a))*u*(1-u);
+  // Match the ramp incline and flare over the landing deck. Leave the
+  // middle of the arc (all three boost rings) at its original altitude.
+  if (u < .16) return lift*(1-.38*(1-u/.16)**3);
+  if (u > .84) return lift*(1-.82*((u-.84)/.16)**3);
+  return lift;
 }
 function flightHeight(map,t) {
   const spans = flights(map);
@@ -1228,7 +1241,8 @@ function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpee
   const bounds = forkLimits(course.map, wrap(racer.at, course.length)/course.length, racer.lat, racer.stage);
   const centre = bounds ? (bounds[0]+bounds[1])/2 : 0;
   const edge = bounds ? (bounds[1]-bounds[0])/2 : half;
-  const steerable = !airborne && !disabled && smart && speed > 3;
+  const gliding = motion?.kind === 'glide';
+  const steerable = !airborne && !gliding && !disabled && smart && speed > 3;
   const avoid = steerable ? islandAvoid(course.map,wrap(racer.at,course.length)/course.length,racer.lat,future,speed*1.25/course.length) : 0;
   const danger = steerable ? assistStrength(racer.lat-centre, future-centre, edge - RACE_RULES.kartRadius) : 0;
   if (avoid) yaw=mix(yaw,clamp((Math.sign(avoid)*.46-racer.angle)*3.5+follow,-turnRate,turnRate),Math.abs(avoid));
@@ -1239,17 +1253,18 @@ function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpee
     speed -= Math.min(Math.max(0, speed - 13), danger * RACE_RULES.brake * 0.5 * seconds);
   }
   racer.assist = danger;
-  const turn = yaw * seconds;
-  racer.angle = wrap(racer.angle + turn - follow * seconds + Math.PI, Math.PI * 2) - Math.PI;
-  const grip = airborne ? 0.4 : racer.spin > 0 ? 3 : motion && !racer.drift ? motion.grip : driftGripFor(blend);
-  racer.slip = (racer.slip * Math.cos(turn) - speed * Math.sin(turn)) * Math.exp(-grip * seconds);
-  if (motion?.push) racer.slip += sidePush(motion,speed) * seconds;
-  if (racer.drift && !airborne) racer.slip -= racer.drift * Math.abs(speed) * driftPushFor(s * racer.drift) * seconds * blend;
-  if (motion?.kind === 'glide') {
-    racer.angle = leapAngle(racer.lat,s,motion.leap);
+  if (gliding) {
+    racer.angle = leapAngle(racer.lat,s,motion.leap,racer.angle,seconds);
     racer.slip = 0;
+    speed = leapSpeed(speed,motion.leap);
+  } else {
+    const turn = yaw * seconds;
+    racer.angle = wrap(racer.angle + turn - follow * seconds + Math.PI, Math.PI * 2) - Math.PI;
+    const grip = airborne ? 0.4 : racer.spin > 0 ? 3 : motion && !racer.drift ? motion.grip : driftGripFor(blend);
+    racer.slip = (racer.slip * Math.cos(turn) - speed * Math.sin(turn)) * Math.exp(-grip * seconds);
+    if (motion?.push) racer.slip += sidePush(motion,speed) * seconds;
+    if (racer.drift && !airborne) racer.slip -= racer.drift * Math.abs(speed) * driftPushFor(s * racer.drift) * seconds * blend;
   }
-  if (motion?.kind === 'glide') speed = leapSpeed(speed,motion.leap);
   racer.lat += (Math.sin(racer.angle) * speed + Math.cos(racer.angle) * racer.slip) * seconds;
   const hullWidth = kartWallReach(Math.sin(racer.angle - racer.bodyYaw));
   const wall = clamp(racer.lat, (bounds?.[0] ?? -left) + hullWidth, (bounds?.[1] ?? right) - hullWidth);
@@ -1596,9 +1611,13 @@ function botLane(racer, course, elapsed, lane, look, nearby, bananas, boxes, coi
   if (!course.ramps) {
     const t = wrap(racer.at, course.length) / course.length;
     if (course.map === 'sky-harbor') {
-      for (const [a, b] of ZONES.glides) for (const [u, x] of ZONES.rings) {
+      gates: for (const [a, b] of ZONES.glides) for (const [u, x] of ZONES.rings) {
         const ahead = (a + u * (b - a) - t) * course.length;
-        if (ahead >= -3 && ahead < range * 1.6) { aim = zoneLane(a,x-128,racer.stage) + lane; choice = 0; }
+        if (ahead >= 0 && ahead < range * 1.6) {
+          aim = zoneLane(a,x-128,racer.stage) + clamp(lane,-2,2);
+          choice = 0;
+          break gates;
+        }
       }
     } else if (course.map === 'coral-reef') {
       for (const [a, b, x] of ZONES.currents) {
@@ -1673,13 +1692,16 @@ export function bot({ racer, map, difficulty = 'normal', clock = RACE_RULES.coun
   const look = street(racer.at + (10 + speed * 0.5) / stretch, course, racer.lat)[0];
   const lane = (seat % 4 - 1.5) * 1.5 + clamp((near * 0.45 + look * 0.55) * 85, -3, 3);
   const aim = botLane(racer, course, clock - RACE_RULES.countdownMs, lane, look, nearby, bananas, boxes, coinReady, drops, seat);
+  if (motion?.kind === 'glide') {
+    return { f: 1, b: 0, s: flightSteer(aim,racer.lat), d: false, p: false, i: botItem(racer, look, nearby) };
+  }
   const follow = mix(curve, near, 0.28) * speed / clamp(1 - curve * racer.lat, 0.6, 1.4);
   const air = !!WORLD_RAMPS[course.map] && racer.airHeight > 0 && motion?.kind !== 'glide';
   const nearWall = Math.abs(racer.lat) > roadHalf(course.map,racer.at/course.length%1)-2;
   const desiredSide = clamp(((nearWall ? lane : aim) - racer.lat) * 1.4, -8, 8);
   const heading = clamp(desiredSide / Math.max(speed, 9) + follow / (motion?.grip ?? 13), -0.53, 0.53);
   const yaw = follow + (heading - racer.angle) * 4.2;
-  const steer = motion?.kind === 'glide' ? clamp(aim/8,-1,1) : clamp(yaw / (rate * (air ? 0.4 : 1)), -1, 1);
+  const steer = clamp(yaw / (rate * (air ? 0.4 : 1)), -1, 1);
 
   let target = cruise * (motion?.speed ?? 1);
   for (let distance = 0; distance <= 48; distance += 6) {

@@ -5,6 +5,7 @@ import { PHYSICS } from './config.js';
 import { bus } from './events.js';
 import { InputController } from './input.js';
 import { differentSection } from './overpass.js';
+import { flightPose } from './flight-pose.js';
 import {
   RACE_RULES, coinSpeedFactor, courseMotion, leapAngle, leapSpeed, eventSpeed, sidePush, forkLimits, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift,
   driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor,
@@ -143,6 +144,8 @@ export class Kart {
     this.groundNormal.set(0, 1, 0);
     this.airborne = false;
     this.airTime = 0;
+    this.flightPose = null;
+    this._flightAngle = null;
     this.drifting = false;
     this.driftDir = 1;
     this.driftLevel = 0;
@@ -633,15 +636,23 @@ export class Kart {
     } else if (this.hopping) yawRate *= 1.15;
     if (freeFall) yawRate *= 0.4;
     if (this.spinTimer > 0) yawRate = 0;
-    if (this.smartSteering && this.track && !this.finished && !disabled && !freeFall && vF > 3) {
+    if (this.smartSteering && this.track && !this.finished && !disabled && !this.airborne && !gliding && vF > 3) {
       yawRate = this._assistSteering(yawRate, vF, vR, turnRate);
       vF -= Math.min(Math.max(0, vF - 13), this.steeringAssist * P.brakeDecel * 0.5 * dt);
     }
     const h0 = this.heading;
     if (gliding) {
       const tangent = this.track.getTangentAt(this.trackT);
-      this.heading = Math.atan2(tangent.x, tangent.z) - leapAngle(this.lateral, steer, motion.leap);
-    } else this.heading = h0 - yawRate * dt;
+      const yaw = Math.atan2(tangent.x, tangent.z);
+      // Smooth only the pilot's offset. Filtering the whole heading makes
+      // the kart drift to the outside on tight, curved flights.
+      const prior = this._flightAngle ?? Math.atan2(Math.sin(yaw-h0), Math.cos(yaw-h0));
+      this._flightAngle = leapAngle(this.lateral, steer, motion.leap, prior, dt);
+      this.heading = yaw - this._flightAngle;
+    } else {
+      this._flightAngle = null;
+      this.heading = h0 - yawRate * dt;
+    }
 
     // --- recompose velocity in the old frame, then decompose in the new frame and apply grip
     let vx = fwd.x * vF + right.x * vR;
@@ -704,7 +715,7 @@ export class Kart {
           this._cancelDrift(false);
           this._driftPending = this.hopY = this.hopVel = this.airTime = 0;
           this.hopping = this._fromRamp = this._trick = false;
-          bus.emit('kart:jump', { kart: this });
+          bus.emit('kart:jump', { kart: this, glide: true });
         }
         this.airborne = true;
         this.airTime += dt;
@@ -756,7 +767,7 @@ export class Kart {
   }
 
   _land(gh) {
-    const impact = -this.velocity.y;
+    const impact = Math.max(0, -this.velocity.y);
     this.position.y = gh;
     this.velocity.y = 0;
     const wasRamp = this._fromRamp;
@@ -765,7 +776,7 @@ export class Kart {
     this.airTime = 0;
     this._fromRamp = false;
     this._landSquashVel = -Math.min(3.5, impact * 0.12);
-    if (airTime > 0.12 || wasRamp) bus.emit('kart:land', { kart: this, impact, airTime });
+    if (airTime > 0.12 || wasRamp) bus.emit('kart:land', { kart: this, impact, airTime, glide: !!this.flightPose });
     if (this._trick) {
       this._trick = false;
       if (this.spinTimer <= 0) this.applyBoost(RACE_RULES.trickBoost, RACE_RULES.trickStrength, 'trick');
@@ -833,7 +844,7 @@ export class Kart {
     bus.emit('kart:wallBump', { kart: this, intensity: Math.min(.85, speed/50), impactSpeed: speed });
   }
 
-  _animate(dt, steer, throttle, onlineBodyYaw) {
+  _animate(dt, steer, throttle, onlineBodyYaw, flightAngle = this._flightAngle) {
     const body = this.bodyGroup;
     const tilt = this.tiltGroup;
     // Online poses arrive directly from the prediction/interpolation pipeline.
@@ -844,18 +855,22 @@ export class Kart {
     const fx = Math.sin(h), fz = Math.cos(h);
     const lx = Math.cos(h), lz = -Math.sin(h); // local +X (driver's left)
     let targetPitch = 0, targetRoll = 0;
-    if (!this.airborne) {
+    const flight = this.flightPose = this.motion?.kind === 'glide'
+      ? flightPose(this, flightAngle ?? 0, dt) : null;
+    if (flight) {
+      targetPitch = flight.pitch;
+      targetRoll = flight.roll;
+    } else if (!this.airborne) {
       const n = this.groundNormal;
       targetPitch = Math.atan2(n.x * fx + n.z * fz, n.y);
       targetRoll = Math.atan2(-(n.x * lx + n.z * lz), n.y);
     } else {
       const hs = Math.max(4, Math.abs(this.speed));
       targetPitch = clamp(-Math.atan2(this.velocity.y, hs) * 0.6, -0.4, 0.4);
-      if (this.motion?.kind === 'glide') targetRoll = -this.steerSmoothed * 0.33;
     }
     this._boostPitch = damp(this._boostPitch, 0, 3, dt);
-    this._pitch = damp(this._pitch, targetPitch - this._boostPitch, this.airborne ? 4 : 12, dt);
-    this._roll = damp(this._roll, targetRoll, 12, dt);
+    this._pitch = damp(this._pitch, targetPitch - this._boostPitch * (flight ? .2 : 1), flight ? 9 : this.airborne ? 4 : 12, dt);
+    this._roll = damp(this._roll, targetRoll, flight ? 9 : 12, dt);
     tilt.rotation.x = this._pitch;
     tilt.rotation.z = this._roll;
 
@@ -917,6 +932,7 @@ export class Kart {
           driftLevel: this.driftLevel,
           boosting: this.boostTimer > 0,
           airborne: this.airborne || this.hopping,
+          gliding: !!flight,
           spin: spinPhase,
           star: this.starTimer > 0,
           shrunk: this.shrinkTimer > 0,

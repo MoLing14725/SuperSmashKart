@@ -99,29 +99,6 @@ function join(parts) {
   return result;
 }
 
-function wingGeometry() {
-  // Tapered, cambered wings, winglets and two high-visibility stripes.
-  return paintedMesh(part => {
-    const bands = [[.37, .65, .44, -.51], [1.35, .86, .20, -.79], [1.61, .91, .10, -.86],
-      [1.85, .94, .01, -.92], [2.10, 1.01, -.09, -.98], [2.62, 1.14, -.39, -1.13], [2.78, 1.57, -.59, -1.08]];
-    const colors = [0xee3b42, 0xfff3d4, 0xffb31a, 0xfff7dc, 0xe83440, 0x144281];
-    for (const side of [-1, 1]) {
-      const profile = ([x, y, front, back]) => [[x*side,y,front],[x*side,y+.12,front*.6+back*.4],[x*side,y,back],[x*side,y-.048,front]];
-      for (let j = 0; j < bands.length - 1; j++) {
-        const a = profile(bands[j]), b = profile(bands[j+1]);
-        const points = [];
-        for (let n = 0; n < 3; n++) points.push(...a[n],...b[n],...a[n+1],...b[n],...b[n+1],...a[n+1]);
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-        g.computeVertexNormals();
-        part(g, colors[j]);
-      }
-      part(new THREE.CapsuleGeometry(.075, 1.14, 3, 8).rotateX(Math.PI/2).translate(side*1.21,.91,-.27), 0x215c90);
-      part(new THREE.SphereGeometry(.092, 8, 6).translate(side*1.21,.91,-.85), 0x86ffff);
-    }
-  });
-}
-
 export function addAdventureFeatures(L, extrude, addMesh, mat, track) {
   const { N, ds, px, py, pz, rx, rz, head, map } = L;
   const sky = map === 'sky-harbor';
@@ -208,34 +185,16 @@ export function addAdventureFeatures(L, extrude, addMesh, mat, track) {
   });
   addMesh(markers, enamel, {name:'navigation-posts'});
 
-  const gliders = [];
   let aqua;
   function attachKarts(karts) {
-    if (!sky) {
-      aqua = createAquaKarts(karts, enamel, paintedMesh);
-      return;
-    }
-    const wing = wingGeometry();
-    for (const kart of karts) {
-      const model = new THREE.Mesh(wing,enamel);
-      model.name = 'glider';
-      model.visible = false;
-      (kart.model?.root ?? kart.bodyGroup).add(model);
-      gliders.push({kart,model});
-    }
+    if (!sky) aqua = createAquaKarts(karts, enamel, paintedMesh);
   }
   function update(dt,time) {
     for (const v of variants) v.mesh.visible = v.stage === track.stage;
     if (flow) flow.map.offset.y = -(time * .67 % 1);
     aqua?.update(dt, time);
-    for (const {kart,model} of gliders) {
-      const lift = kart.motion?.height ?? 0;
-      model.visible = lift > .02;
-      if (model.visible) model.scale.x = .18 + .82 * THREE.MathUtils.smoothstep(lift,0,1.85);
-    }
   }
   return { attachKarts, update, dispose() {
-    gliders[0]?.model.geometry.dispose();
     aqua?.dispose();
   } };
 }

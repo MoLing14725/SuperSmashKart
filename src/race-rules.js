@@ -597,13 +597,26 @@ const LEAPS = {
 };
 function runUp(a,b) { return Math.min(LAUNCH_RUN,(b-a)*.45); }
 function flights(map) { return map === 'sky-harbor' ? ZONES.glides : LEAPS[map]; }
-// A crosswind carries gliders around the floating turns. Steering still
-// controls the lateral line through each ring, even at full boost.
-function leapAngle(lat, steer, leap) { return (steer*8 - lat)*(leap ? .014 : .034); }
+// Steer relative to the air corridor. Release levels the wing and holds
+// the chosen line. Only the outer edges guide the pilot back in.
+function leapAngle(lat, steer, leap, angle, dt) {
+  const room = Math.max(0, Math.min(1, (9 - Math.sign(steer)*lat)/3.5));
+  const edge = Math.sign(lat)*Math.max(0,Math.abs(lat)-8.5);
+  const target = steer*(leap ? .17 : .26)*room - edge*.06;
+  const current = Math.max(-.42,Math.min(.42,angle));
+  const change = (target-current)*(1-Math.exp(-(steer ? 10 : 15)*dt));
+  return current + Math.max(-2.25*dt,Math.min(2.25*dt,change));
+}
+function flightSteer(aim, lat) { return Math.max(-1, Math.min(1, (aim-lat)*.32)); }
 function leapSpeed(speed, leap) { return Math.max(leap ? 43 : 22, speed); }
 function arc(map,t,a,b) {
   const u = (t-a)/(b-a);
-  return map === 'sky-harbor' ? 12*Math.sin(Math.PI*u) : Math.max(8,850*(b-a))*u*(1-u);
+  const lift = map === 'sky-harbor' ? 12*Math.sin(Math.PI*u) : Math.max(8,850*(b-a))*u*(1-u);
+  // Match the ramp incline and flare over the landing deck. Leave the
+  // middle of the arc (all three boost rings) at its original altitude.
+  if (u < .16) return lift*(1-.38*(1-u/.16)**3);
+  if (u > .84) return lift*(1-.82*((u-.84)/.16)**3);
+  return lift;
 }
 function flightHeight(map,t) {
   const spans = flights(map);
@@ -821,4 +834,4 @@ const forkStrips = Object.fromEntries(Object.entries(FORK_PADS).map(([id,pads])=
 const RAMP_LAYOUT = WORLD_RAMPS['palm-cove'].filter(r=>!r[3]);
 const SNOW_RAMP = WORLD_RAMPS['alpine-rail'];
 const nextRailStage = (stage,racers,length) => nextCourseStage('alpine-rail',stage,racers,length);
-export { courseLaps, ROAD_WIDTHS, ROAD_ISLANDS, islandAvoid, PISTE, QUAY, GIZA_GATES, tombGate, RAMP_LAYOUT, zoneLane, SNOW_RAMP, forkRoutes as FORKS, extraRoutes as EXTRA_FORKS, forkStrips as FORK_PADS, forkLimits, forkLane, separated, closedCoin, nextRailStage, nextCourseStage, litForkPad, eventCenters, WORLD_EVENTS, SECTORS, eventState, bankEdge, bridgeRise, eventLane, eventSpeed, RACE_RULES, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount };
+export { courseLaps, ROAD_WIDTHS, ROAD_ISLANDS, islandAvoid, PISTE, QUAY, GIZA_GATES, tombGate, RAMP_LAYOUT, zoneLane, SNOW_RAMP, forkRoutes as FORKS, extraRoutes as EXTRA_FORKS, forkStrips as FORK_PADS, forkLimits, forkLane, separated, closedCoin, nextRailStage, nextCourseStage, litForkPad, eventCenters, WORLD_EVENTS, SECTORS, eventState, bankEdge, bridgeRise, eventLane, eventSpeed, RACE_RULES, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, flightSteer, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount };

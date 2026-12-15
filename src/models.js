@@ -1111,7 +1111,7 @@ export function createKartModel(character) {
         if (Math.abs(S.rev - launchRev) < 0.001) S.rev = launchRev;
       }
       const rearSpeed = drifting ? 0 : launchRev > 0 ? 11 * S.rev : speed;
-      const steerAng = -S.steer * 0.42 * (drifting ? 0.6 : 1);
+      const steerAng = -S.steer * 0.42 * (o.gliding ? 0.15 : drifting ? 0.6 : 1);
       for (const w of wheels) {
         const roll = (w.front ? speed : rearSpeed) * dt / w.R;
         w.spin.rotation.x = (w.spin.rotation.x + roll * w.dirSign) % TAU;
@@ -1128,6 +1128,8 @@ export function createKartModel(character) {
       if (airborne) tPitch -= 0.04;
       let tRoll = -S.steer * sf * 0.05;
       if (drifting) tRoll = -driftDir * 0.06 * Math.min(1, sf + 0.3);
+      // Air attitude is shared with the wing on the outer kart pivot.
+      if (o.gliding) tPitch = tRoll = 0;
 
       // springs (slightly underdamped for a bouncy, toy-like feel)
       const k = 140, c = 13;

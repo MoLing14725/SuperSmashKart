@@ -2,7 +2,7 @@
 // lane personalities, hazard/kart avoidance, tactical item use, rubber-banding and stuck recovery.
 import * as THREE from 'three';
 import { DIFFICULTY, PHYSICS } from './config.js';
-import { RACE_RULES, coinLane, eventLane, forkLane, COURSE_ZONES, zoneLane } from './race-rules.js';
+import { RACE_RULES, coinLane, eventLane, forkLane, COURSE_ZONES, zoneLane, flightSteer } from './race-rules.js';
 import { bus } from './events.js';
 import { differentSection } from './overpass.js';
 
@@ -265,8 +265,7 @@ export class AIDriver {
     }
 
     if (kart.motion?.kind === 'glide') {
-      // In flight the steering axis selects a lateral line. Following the
-      // ground heading here causes a left/right oscillation at every bend.
+      // Aim for the remaining lateral distance. Neutral holds a line in flight.
       if (!kart.motion.leap) {
         const flight = COURSE_ZONES.glides.find(([a,b])=>t>=a && t<b);
         if (flight) {
@@ -275,7 +274,7 @@ export class AIDriver {
           totalLat = (ring ? zoneLane(a,ring[1],track.stage) : 0) + clamp(lane,-2,2);
         }
       }
-      steer = totalLat/8;
+      steer = flightSteer(totalLat, kart.lateral);
       throttle = 1;
       brake = 0;
       drift = false;

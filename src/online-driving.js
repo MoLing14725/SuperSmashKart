@@ -1,5 +1,5 @@
 // Generated from the shared driving sections in room.server.js.
-import { eventSpeed, forkLimits, islandAvoid, RACE_RULES, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount } from './race-rules.js';
+import { eventSpeed, forkLimits, islandAvoid, RACE_RULES, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, flightSteer, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount } from './race-rules.js';
 
 const COURSE = {"length":2116.341041,"road":"YTBdteDYcSdud9Ybwdud2YbTdudxYa6duduYajdtdtYaOdtduYZ6dsdvYZndsdwYZUdsdxYZAdsdzYYsdsd0YYXdsd1YYAdud2YXmdxd1YXKd3d0YWqd/dyYnseGdwYoIeKduYkOeKduYgeeFdwYc0d+d0YZLd2d8YVhdxeIYRxdueWYN2dsenYJtdse6YFQdsfPYAZdsfkX7Adsf0X0/dsf5XuLdsfzXmYdsfjYZ9dtfOYeKdtfCYSndtfIYGsdsfhX57dsgQXrydshQXbtdsiZXJDdsjkWzKdskrWZjdsloV8YdsmSVdCdsmoV+4dsmuWXPdsmmWgtdsmYWmWdsmMWoudsmFWoDdsmHWkUdsmQWdNdsmeWSLdsmtWCTdsm2Vk2dsm2VxKdsmrWNtdsmUWjSdslwWzgdslGW/pdskaXIodsjzXPEdsjUXTXdsjAXVpdsi2XV5dsi0XRXdsi2XJOdsi5XOVdsi6XRJdsi7XSFdsi9XRXdsjDXPCdsjPXLBdsjiXFHdsj8W89dskWWx9dsksWjXdsk5WlWdsk5W50dskvW/2dskjXB7dskbXAtdskgW8UdskyW0cdslOWoVdslvWWmdsmPV9GdsmoVYmdsm2R2VdsmwSpldvmLU9geDlIWjDexjqXt8f6h6YxRhdgQZ/SjQe/bxsk0eIexGl9dsi4ymqdkjl0mudkeb1mKdmblVlIdwaFfjreOZJwh9fGYa4gVgYXq8e8iAWqydvjvU9Qc8lLRbLcbmMK9rYJmuL+XZWmmSAMcll1VU/dakoXDVepjBYLOgQhPZKfiBfvaWPjxeqcK3lNd/fXPmOduixRmxdsfxnmtdsdJwmEdtbPfk/d1Z+pjgeOZFWhyfAYW7gMgNXq6e8htW6aeAjCV+jdOjoUwzcUi8Vghajf9XHSX9bBXOBVzW0XTSU1U/XXVUoUpXaTUoUoXcSUoUoXdXUoUoXdgUoUoXcrUoUoXaxUoUoXlvUoUoXroUoUoXlcUoUoXeeUoUoXWeUoUoXNLUoUoXCTUoUoW1kUoUoWmsUoUoWVmUoUoWDEUoUoWNUUoUoWfbUoUoWuQUoUoW6OUoUoXDzUyU4XLXVrWQXROXyZiXVkaadsXYicPgwXaKdFiYXFjdfjXWfcdpjzWyFdsjuXEbdsjPXV4dsidXmQdtheX1mdwgdYEHd1fjYSDd7e3YfueAedYtaeDeUYp1eAeYX8hd7ekYBjd2euYGadwewYLFdteqYPodueeYUEdxeOYYbd3eBYcueBd3Yg/eOdxYlRecduYpkepdsYwSewdsYxiewdsYq9enduYkteadyYereLd5YYud9eGYSwd0eYYMpdvevYGRdtfGX/gdtfWX4OdxfbXwQd2fTXzRd7fBY6Ld/ewYnOd/euYWwd7fAYG0d3fvX1odyg4XhPduiPXG2dsjpWiAdsk8VrKdsl6UWDdsmjTgydsm6VAvdsnDVXVdpnEVL+dgnEUW4dXnESJ/dOnEMTDbznENYPc2nESsjdQnEUyKdZnEVohdinEV4KdqnDVU0dsm1R3fdumOUofd+lMWdAenjwXssfqiAYtHhIgWZtIiwfFa5ckHeOcd4k9dzao7lTdsZkilPdsZtulKdsZ6QlSdsaLFlpdsahrmHdsa/8mkdsbn/m2dsckBm2dscPvmedsbUGlrdtaaMkcdxZnji5d3Y8PhWd9YWegIeDX0RfYeGYlDfHeCZGYfLd8Y9NfQd2Y0yfMdwYtGe+dtYmIepdwYf0eSd1YaHeBd8YU+d2eCYQVdweHYMKdueI","boxes":"\"yC\"yC\"yC\"yC\"yC(ks(kq(kp(kp(kp+IH+IL+IP+IP+IP.`X.`W.`V.`V.`V2ja2ja2ja2ja2ja6rU6rU6rU6rW6rX","pads":",Zz8G,ko>k,|dE16&!:!6&!CW6Gj>k&=b:5&NW9p","map":"palm-cove","ramps":true,"padLength":7.41};
 
@@ -242,7 +242,8 @@ function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpee
   const bounds = forkLimits(course.map, wrap(racer.at, course.length)/course.length, racer.lat, racer.stage);
   const centre = bounds ? (bounds[0]+bounds[1])/2 : 0;
   const edge = bounds ? (bounds[1]-bounds[0])/2 : half;
-  const steerable = !airborne && !disabled && smart && speed > 3;
+  const gliding = motion?.kind === 'glide';
+  const steerable = !airborne && !gliding && !disabled && smart && speed > 3;
   const avoid = steerable ? islandAvoid(course.map,wrap(racer.at,course.length)/course.length,racer.lat,future,speed*1.25/course.length) : 0;
   const danger = steerable ? assistStrength(racer.lat-centre, future-centre, edge - RACE_RULES.kartRadius) : 0;
   if (avoid) yaw=mix(yaw,clamp((Math.sign(avoid)*.46-racer.angle)*3.5+follow,-turnRate,turnRate),Math.abs(avoid));
@@ -253,17 +254,18 @@ function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpee
     speed -= Math.min(Math.max(0, speed - 13), danger * RACE_RULES.brake * 0.5 * seconds);
   }
   racer.assist = danger;
-  const turn = yaw * seconds;
-  racer.angle = wrap(racer.angle + turn - follow * seconds + Math.PI, Math.PI * 2) - Math.PI;
-  const grip = airborne ? 0.4 : racer.spin > 0 ? 3 : motion && !racer.drift ? motion.grip : driftGripFor(blend);
-  racer.slip = (racer.slip * Math.cos(turn) - speed * Math.sin(turn)) * Math.exp(-grip * seconds);
-  if (motion?.push) racer.slip += sidePush(motion,speed) * seconds;
-  if (racer.drift && !airborne) racer.slip -= racer.drift * Math.abs(speed) * driftPushFor(s * racer.drift) * seconds * blend;
-  if (motion?.kind === 'glide') {
-    racer.angle = leapAngle(racer.lat,s,motion.leap);
+  if (gliding) {
+    racer.angle = leapAngle(racer.lat,s,motion.leap,racer.angle,seconds);
     racer.slip = 0;
+    speed = leapSpeed(speed,motion.leap);
+  } else {
+    const turn = yaw * seconds;
+    racer.angle = wrap(racer.angle + turn - follow * seconds + Math.PI, Math.PI * 2) - Math.PI;
+    const grip = airborne ? 0.4 : racer.spin > 0 ? 3 : motion && !racer.drift ? motion.grip : driftGripFor(blend);
+    racer.slip = (racer.slip * Math.cos(turn) - speed * Math.sin(turn)) * Math.exp(-grip * seconds);
+    if (motion?.push) racer.slip += sidePush(motion,speed) * seconds;
+    if (racer.drift && !airborne) racer.slip -= racer.drift * Math.abs(speed) * driftPushFor(s * racer.drift) * seconds * blend;
   }
-  if (motion?.kind === 'glide') speed = leapSpeed(speed,motion.leap);
   racer.lat += (Math.sin(racer.angle) * speed + Math.cos(racer.angle) * racer.slip) * seconds;
   const hullWidth = kartWallReach(Math.sin(racer.angle - racer.bodyYaw));
   const wall = clamp(racer.lat, (bounds?.[0] ?? -left) + hullWidth, (bounds?.[1] ?? right) - hullWidth);

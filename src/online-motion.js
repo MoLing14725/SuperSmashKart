@@ -30,6 +30,17 @@ function interpolate(a, delta, incoming, outgoing, before, span, after, t) {
   return a + t * (start + t * (3 * delta - 2 * start - end + t * (start + end - 2 * delta)));
 }
 
+// Re-sample the same arc after interpolation or reconciliation changes the
+// station. Interpolating heights across a lip would lift a kart on the road.
+function alignFlight(state, pose, previousAt) {
+  const height = flightHeight(state.map, pose.at % state.length / state.length);
+  if (height === null && !(pose.airHeight > 0 &&
+      flightHeight(state.map, previousAt % state.length / state.length) !== null)) return false;
+  pose.airHeight = height ?? 0;
+  if (height === null) pose.airVy = 0;
+  return true;
+}
+
 function extrapolatePose(state, previous, seat, clock, output) {
   const racer = state.racers[seat];
   const old = previous?.racers[seat];
@@ -43,10 +54,9 @@ function extrapolatePose(state, previous, seat, clock, output) {
   output.angle = racer.angle + yaw * age;
   // Only use the distance profile inside the gap. Red Rock also has
   // ballistic jump ramps elsewhere on the same lap.
-  const height = flightHeight(state.map, output.at % state.length / state.length);
-  if (height !== null || (racer.airHeight > 0 && flightHeight(state.map, racer.at % state.length / state.length) !== null)) {
-    output.airHeight = height ?? 0;
-    output.airVy = age > 0 ? (output.airHeight - racer.airHeight) / age : racer.airVy;
+  output.airHeight = racer.airHeight;
+  if (alignFlight(state,output,racer.at)) {
+    output.airVy = output.airHeight ? (age > 0 ? (output.airHeight - racer.airHeight) / age : racer.airVy) : 0;
     return output;
   }
   output.airHeight = racer.airHeight > 0 ? Math.max(0, racer.airHeight + (racer.airVy ?? 0) * age - RACE_RULES.gravity * age ** 2 * 0.5) : 0;
@@ -202,7 +212,9 @@ export class OnlineMotion {
     }
     if (racer.respawn || racer.abandoned) correction.at = correction.lat = correction.angle = 0;
     const remaining = Math.exp(-dt / (bump ? 0.045 : 0.11));
+    const beforeCorrection = pose.at;
     pose.at += correction.at *= remaining;
+    if (correction.at) alignFlight(latest,pose,beforeCorrection);
     pose.lat += correction.lat *= remaining;
     pose.angle += correction.angle *= remaining;
     view.clock = clock;
@@ -223,6 +235,7 @@ export class OnlineMotion {
       angleDelta(b.angle, next.angle), beforeTime, span, afterTime, alpha);
     pose.airHeight = mix(a.airHeight ?? 0, b.airHeight ?? 0, alpha);
     pose.airVy = mix(a.airVy ?? 0, b.airVy ?? 0, alpha);
+    if (pose.airHeight > 0) alignFlight(to,pose,a.airHeight > 0 ? a.at : b.at);
     return pose;
   }
 
@@ -258,7 +271,9 @@ export class OnlineMotion {
     error.at *= remaining;
     error.lat *= remaining;
     error.angle *= remaining;
+    const beforeCorrection = pose.at;
     pose.at += error.at;
+    if (error.at) alignFlight(latest.data,pose,beforeCorrection);
     pose.lat += error.lat;
     pose.angle += error.angle;
     return pose;

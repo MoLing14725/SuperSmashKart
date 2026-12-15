@@ -881,15 +881,15 @@ export class OnlineRace {
       world.boostCounts[seat] = presented.boostCount;
       const priorFlight = world.flightSnapshots[seat];
       if (priorFlight && presented !== priorFlight) {
-        if (presented.jumpCount > priorFlight.jumpCount) bus.emit('kart:jump', { kart });
+        if (presented.jumpCount > priorFlight.jumpCount) bus.emit('kart:jump', { kart, glide: !!world.track.itemLift?.(t) });
         if (presented.landCount > priorFlight.landCount) {
           const impact = presented.landImpact;
           kart._landSquashVel = -Math.min(3.5, impact * 0.12);
-          bus.emit('kart:land', { kart, impact, airTime: previousAirTime });
+          bus.emit('kart:land', { kart, impact, airTime: previousAirTime, glide: !!kart.flightPose || !!world.track.itemLift?.(priorFlight.at % data.length / data.length) });
         }
       }
       world.flightSnapshots[seat] = presented;
-      kart._animate(dt, steer, mix(from.throttle, to.throttle, poseAlpha), mix(from.bodyYaw ?? 0, to.bodyYaw ?? 0, poseAlpha));
+      kart._animate(dt, steer, mix(from.throttle, to.throttle, poseAlpha), mix(from.bodyYaw ?? 0, to.bodyYaw ?? 0, poseAlpha), angle);
       const held = TRAILABLE_ITEMS.includes(presented.trailingItem) ? presented.trailingItem : null;
       if (held) {
         const trail = trackItemPosition(world.track, data.length, distance - Math.cos(angle) * ITEM_TRAIL_DISTANCE,
