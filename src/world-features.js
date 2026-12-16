@@ -7,6 +7,7 @@ import { slalomFlags } from './alpine-deck.js';
 import { chicaneArt, passArt, jumpArch } from './chicane-art.js';
 import { bankKinds, bankGeometry, bankDetail } from './bank-features.js';
 import { crosswind } from './wind-effects.js';
+import { geyserWater } from './water-jets.js';
 import { bridgeLights, carnivalBeat, landmark, crossingModel, signalHead } from './world-props.js';
 
 export const ROAD_COLORS = {
@@ -117,6 +118,39 @@ function marking(kind) {
       for (const x of [32,475]) {
         c.fillStyle = '#fff4ac'; c.fillRect(x,0,6,512);
       }
+    } else if (kind === 'geyser') {
+      // Broken ice along the edges of the actual impact zone. Leave the
+      // middle translucent so the lane markings remain visible.
+      const wash=c.createLinearGradient(0,0,512,0);
+      for (const [t,col] of [[0,'#adfaff88'],[.15,'#50e5ff32'],[.5,'#45dbff12'],[.85,'#50e5ff32'],[1,'#adfaff88']]) {
+        wash.addColorStop(t,col);
+      }
+      c.fillStyle=wash;
+      c.beginPath();
+      for (const side of [1,-1]) for (let i=0;i<=64;i++) {
+        const u=side===1 ? i/64 : 1-i/64;
+        const w=Math.min(1,Math.sqrt(36*u),Math.sqrt(36*(1-u)));
+        c.lineTo(256+side*w*(234+10*Math.sin(u*58)+11*Math.sin(u*36+side)),512*u);
+      }
+      c.closePath();
+      c.fill();
+      c.lineWidth=4;
+      c.strokeStyle='#caffff77';
+      c.stroke();
+      for (let i=0;i<2;i++) {
+        c.translate(512,512); c.rotate(Math.PI);
+        c.fillStyle='#ffe193';
+        for (let j=0;j<8;j++) {
+          c.beginPath();
+          c.moveTo(j*64,0); c.lineTo(j*64+56,0); c.lineTo(j*64+28,10); c.fill();
+        }
+        c.fillStyle='#dffeffb8';
+        for (let j=1;j<16;j++) {
+          c.beginPath();
+          c.ellipse(25+18*Math.cos(j*7),32*j,5,1.5,0,0,Math.PI*2);
+          c.fill();
+        }
+      }
     } else if (kind === 'ice' || kind === 'tide' || kind === 'sand') {
       const sand = kind === 'sand', water = kind === 'tide';
       c.beginPath();
@@ -190,7 +224,7 @@ export function addWorldFeatures(L, extrude, addMesh, mat, track) {
   const paint = mat(new THREE.MeshLambertMaterial({vertexColors:true, side:THREE.DoubleSide}));
   const lit = mat(new THREE.MeshBasicMaterial({vertexColors:true}));
   const tex = kind => {
-    const key = kind==='danger' ? Symbol() : kind;
+    const key = kind==='geyser' ? Symbol() : kind;
     if (!materials.has(key)) materials.set(key,mat(new THREE.MeshBasicMaterial({
       map:marking(kind), transparent:kind!=='bridge', depthWrite:kind==='bridge',
       side:THREE.DoubleSide, forceSinglePass:true,
@@ -229,7 +263,7 @@ export function addWorldFeatures(L, extrude, addMesh, mat, track) {
   }
   function object(center,build,name,emissive=false) {
     const mesh = addMesh(paintedMesh(build),emissive?lit:paint,{
-      name, receive:false, cast:!emissive && name!=='crossing-geyser',
+      name, receive:false, cast:!emissive,
     });
     parts.push(mesh);
     const i = Math.round(center*L.N);
@@ -247,7 +281,6 @@ export function addWorldFeatures(L, extrude, addMesh, mat, track) {
     assemblies.push(parts);
     const {span,width}=eventState(kind,i,0);
     const arch = type => object(t, part=>landmark(part,type,L.map),type+'-arch');
-    const hazard = moving.includes(kind) || kind==='geyser';
     if (kind==='ski') {
       const blue=i%2===0;
       const flags=object(t,part=>slalomFlags(part,blue,width),'ski-flags');
@@ -324,18 +357,39 @@ export function addWorldFeatures(L, extrude, addMesh, mat, track) {
     } else if (kind==='ice'||kind==='tide'||kind==='sand') {
       const sway = deform(strip(t,span,width,kind),t,span);
       jobs.push(z=>sway(z.x));
-    } else if (hazard) {
-      const deck=strip(t,span,12,kind==='rail'?'rail':'danger');
+    } else if (kind==='geyser') {
+      const zone=strip(t,span,width,kind);
+      const move=deform(zone,t,span);
+      let lane;
+      const water=geyserWater(false,width);
+      const mesh=addMesh(water.geometry,mat(water.material),{name:'crossing-geyser',receive:false});
+      mesh.renderOrder=2;
+      parts.push(mesh);
+      const index=Math.round(t*L.N);
+      const slope=(L.py[index+1]-L.py[index-1])/(2*L.ds);
+      mesh.rotation.set(-Math.atan(slope),L.head[index],0,'YXZ');
+      const {clock,power,warning}=water.uniforms;
+      jobs.push(z=>{
+        if (lane!==z.x) {
+          move(lane=z.x);
+          mesh.position.set(L.px[index]+lane*L.rx[index],L.py[index],L.pz[index]+lane*L.rz[index]);
+        }
+        clock.value=(track.elapsedMs ?? 0)/1000;
+        const warn=THREE.MathUtils.smoothstep(z.phase,.25,.45);
+        warning.value=z.active ? .82 : warn*(.7+.3*Math.sin(clock.value*19));
+        zone.material.opacity=z.active ? 1 : .08+.87*warning.value;
+        power.value=z.active ? .3+.7*THREE.MathUtils.smoothstep(z.phase,.45,.52)
+          *(1-THREE.MathUtils.smoothstep(z.phase,.94,1)) : .025+warn*.14;
+      });
+    } else if (moving.includes(kind)) {
+      strip(t,span,12,kind==='rail'?'rail':'danger');
       if (kind==='rail') arch('crossing');
       const {mesh,place}=object(t,part=>crossingModel(part,kind,L.map),'crossing-'+kind);
       jobs.push(z=>{
         const x=z.x;
         const dir=z.phase<.25||z.phase>.75?1:-1;
         mesh.visible=Math.abs(x)<13.1+width;
-        if (kind==='geyser') {
-          mesh.scale.y=z.active ? 1+.09*Math.cos(z.phase*98) : .035+z.phase*.37;
-          deck.material.opacity=z.active ? 1 : .35+.2*Math.sin(z.phase*58);
-        } else if (kind==='rock') mesh.rotation.z=x/1.6;
+        if (kind==='rock') mesh.rotation.z=x/1.6;
         else mesh.rotation.y=L.head[Math.round(t*L.N)]+(dir>0?Math.PI:0);
         place(x,kind==='herd'?.25*Math.abs(Math.sin(z.phase*82)):kind==='rock'?1.7:0);
       });

@@ -1,6 +1,6 @@
-// Player input: keyboard (KEYS from config, by event.code) + Gamepad API.
+// Player input: keyboard (KEYS from config), touch controls and Gamepad API.
 // getInput() reports held drift and one-frame presses for hop/trick and items.
-// consumePressed(action) returns true exactly once per press (keyboard or gamepad).
+// consumePressed(action) returns true exactly once per press.
 import { KEYS } from './config.js';
 
 // Extra UI actions (menus may use these); gameplay actions come from KEYS.
@@ -33,7 +33,7 @@ const GP_ACTIONS = {
 
 const PREVENT = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
 const STICK_DEADZONE = 0.18;
-const STEER_RAMP_TIME = 0.08;   // seconds from 0 -> full lock on keyboard
+const STEER_RAMP_TIME = 0.08;   // seconds from 0 -> full lock on keyboard or touch
 const STEER_RELEASE_TIME = 0.06;
 
 function isTypingTarget(el) {
@@ -49,6 +49,7 @@ export class InputController {
   constructor({ target = (typeof window !== 'undefined' ? window : null) } = {}) {
     this.target = target;
     this.keys = new Set();
+    this.touch = new Set();
     this.latch = Object.create(null);      // action -> pending press for consumePressed
     this.itemEdge = false;                  // pending press for getInput().item
     this.itemRelease = false;
@@ -80,7 +81,7 @@ export class InputController {
       const actions = this._codeToActions.get(e.code);
       if (actions) {
         for (const a of actions) {
-          if (!this._keyHeld(a)) {
+          if (!this._digitalHeld(a)) {
             this.latch[a] = true;
             if (a === 'item' && !this.gpHeld.item) this.itemEdge = true;
           }
@@ -90,13 +91,9 @@ export class InputController {
     };
     this._onKeyUp = (e) => {
       if (PREVENT.has(e.code)) e.preventDefault();
-      if (this.keys.delete(e.code) && KEYS.item.includes(e.code) && !this._keyHeld('item') && !this.gpHeld.item) this.itemRelease = true;
+      if (this.keys.delete(e.code) && KEYS.item.includes(e.code) && !this._digitalHeld('item') && !this.gpHeld.item) this.itemRelease = true;
     };
-    this._onBlur = () => {
-      this.keys.clear();
-      this.latch.drift = false;
-      this.itemEdge = this.itemRelease = false;
-    };
+    this._onBlur = () => this.reset();
 
     if (target?.addEventListener) {
       target.addEventListener('keydown', this._onKeyDown, { passive: false });
@@ -106,7 +103,31 @@ export class InputController {
     InputController.active = this;
   }
 
-  _keyHeld(action) {
+  // Touch buttons use the same steering ramp and press/release edges as keys.
+  // Losing a pointer must not throw a defensive item or queue a hop.
+  setTouch(action, down, cancelled = false) {
+    if (down === this.touch.has(action)) return;
+    if (down) {
+      this.lastDevice = 'touch';
+      if (!this._digitalHeld(action) && !this.gpHeld[action]) {
+        this.latch[action] = true;
+        if (action === 'item') this.itemEdge = true;
+      }
+      this.touch.add(action);
+    } else {
+      this.touch.delete(action);
+      if (this._digitalHeld(action) || this.gpHeld[action]) return;
+      if (cancelled) this.latch[action] = false;
+      if (action === 'item') {
+        this.itemRelease = !cancelled;
+        if (cancelled) this.itemEdge = false;
+      }
+      if (cancelled && (action === 'left' || action === 'right')) this.steer = 0;
+    }
+  }
+
+  _digitalHeld(action) {
+    if (this.touch.has(action)) return true;
     const codes = ACTION_KEYS[action];
     if (!codes) return false;
     for (const c of codes) if (this.keys.has(c)) return true;
@@ -152,11 +173,11 @@ export class InputController {
       for (const a in GP_ACTIONS) {
         if (held[a] && !this.gpPrev[a]) {
           this.latch[a] = true;
-          if (a === 'item' && !this._keyHeld('item')) this.itemEdge = true;
+          if (a === 'item' && !this._digitalHeld('item')) this.itemEdge = true;
           any = true;
         }
       }
-      if (!held.item && this.gpPrev.item && !this._keyHeld('item')) this.itemRelease = true;
+      if (!held.item && this.gpPrev.item && !this._digitalHeld('item')) this.itemRelease = true;
       if (any || this.gpSteer !== 0 || this.gpThrottle > 0) this.lastDevice = 'gamepad';
     }
     for (const a in GP_ACTIONS) this.gpPrev[a] = held[a];
@@ -164,7 +185,7 @@ export class InputController {
 
   isPressed(action) {
     this._pollGamepad();
-    return this._keyHeld(action) || !!this.gpHeld[action];
+    return this._digitalHeld(action) || !!this.gpHeld[action];
   }
 
   consumePressed(action) {
@@ -176,7 +197,7 @@ export class InputController {
   /** Raw throttle value (0..1) without consuming anything. */
   peekThrottle() {
     this._pollGamepad();
-    return Math.max(this._keyHeld('accelerate') ? 1 : 0, this.gpThrottle);
+    return Math.max(this._digitalHeld('accelerate') ? 1 : 0, this.gpThrottle);
   }
 
   getInput() {
@@ -185,34 +206,34 @@ export class InputController {
     const dt = Math.min(0.05, Math.max(0, (t - this._lastTime) / 1000));
     this._lastTime = t;
 
-    const kbTarget = (this._keyHeld('right') ? 1 : 0) - (this._keyHeld('left') ? 1 : 0);
+    const target = (this._digitalHeld('right') ? 1 : 0) - (this._digitalHeld('left') ? 1 : 0);
     if (this.gpSteer !== 0) {
       this.steer = this.gpSteer;
     } else {
       let s = this.steer;
-      if (kbTarget === 0) {
+      if (target === 0) {
         const step = dt / STEER_RELEASE_TIME;
         s = Math.abs(s) <= step ? 0 : s - Math.sign(s) * step;
       } else {
-        if (Math.sign(s) === -kbTarget) s = 0; // snap through centre on reversal
+        if (Math.sign(s) === -target) s = 0; // snap through centre on reversal
         const step = dt / STEER_RAMP_TIME;
-        s = Math.abs(kbTarget - s) <= step ? kbTarget : s + Math.sign(kbTarget - s) * step;
+        s = Math.abs(target - s) <= step ? target : s + Math.sign(target - s) * step;
       }
       this.steer = s;
     }
 
     const st = this._state;
-    st.throttle = Math.max(this._keyHeld('accelerate') ? 1 : 0, this.gpThrottle);
-    st.brake = Math.max(this._keyHeld('brake') ? 1 : 0, this.gpBrake);
+    st.throttle = Math.max(this._digitalHeld('accelerate') ? 1 : 0, this.gpThrottle);
+    st.brake = Math.max(this._digitalHeld('brake') ? 1 : 0, this.gpBrake);
     st.steer = Math.max(-1, Math.min(1, this.steer));
-    st.drift = this._keyHeld('drift') || !!this.gpHeld.drift;
+    st.drift = this._digitalHeld('drift') || !!this.gpHeld.drift;
     st.driftPressed = !!this.latch.drift;
     this.latch.drift = false;
     st.item = this.itemEdge;
-    st.itemHeld = this._keyHeld('item') || !!this.gpHeld.item;
+    st.itemHeld = this._digitalHeld('item') || !!this.gpHeld.item;
     st.itemReleased = this.itemRelease && !st.itemHeld;
     this.itemEdge = this.itemRelease = false;
-    st.lookBack = this._keyHeld('lookBack') || !!this.gpHeld.lookBack;
+    st.lookBack = this._digitalHeld('lookBack') || !!this.gpHeld.lookBack;
     // Return a fresh copy so callers can store/mutate it safely.
     return { ...st };
   }
@@ -220,6 +241,7 @@ export class InputController {
   /** Clear all held/latched state (e.g. when pausing or switching screens). */
   reset() {
     this.keys.clear();
+    this.touch.clear();
     for (const k in this.latch) this.latch[k] = false;
     this.itemEdge = this.itemRelease = false;
     this.steer = 0;
@@ -233,7 +255,7 @@ export class InputController {
       target.removeEventListener('blur', this._onBlur);
     }
     if (InputController.active === this) InputController.active = null;
-    this.keys.clear();
+    this.reset();
   }
 }
 

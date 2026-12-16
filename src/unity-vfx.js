@@ -316,6 +316,16 @@ export class UnityVfx {
     this.#loadingFinished = true;
   }
 
+  warmup() {
+    // Submit one zero-area, zero-alpha instance to upload the atlas and buffers.
+    const batches = [this.light, this.smoke, this.aura];
+    for (const batch of batches) {
+      batch.count = 1;
+      batch.flush();
+    }
+    return () => { for (const batch of batches) batch.flush(); };
+  }
+
   createEmitter(name) {
     return {
       name, position: new THREE.Vector3(), previousPosition: new THREE.Vector3(),
@@ -412,16 +422,27 @@ export class UnityVfx {
     p.rotationSeed = random();
     p.frameSeed = random();
     p.frameStart = layer.sheet ? evaluate(layer.sheet[1], t, random()) : 0;
-    p.gravity = -9.81 * evaluate(layer.gravity, t, random());
+    const exhaust = emitter.name === 'flame' || emitter.name === 'burst';
+    p.gravity = exhaust ? 0 : -9.81 * evaluate(layer.gravity, t, random());
     p.scale = emitter.scale;
-    p.local = !layer.world && emitter.name !== 'smoke';
+    p.local = exhaust || (!layer.world && emitter.name !== 'smoke');
     p.tint = emitter.tint;
     p.opacity = emitter.opacity;
 
     placeParticle(p, layer, random);
     p.velocity.copy(spawnDirection).multiplyScalar(evaluate(layer.speed, t, random()));
     p.animatedVelocity.set(0, 0, 0);
-    if (layer.velocity) {
+    if (exhaust) {
+      // Keep both the ignition flash and the sustained jet in nozzle space.
+      // Preserve the mouth radius, with no lift, sideways force or kart inertia.
+      p.position.x = clamp(p.position.x, -0.12, 0.12);
+      p.position.y = clamp(p.position.y, -0.12, 0.12);
+      p.position.z = Math.max(0, p.position.z);
+      p.velocity.set(0, 0, p.velocity.length());
+      // The imported world-space speed cap bunches sprites at the tip
+      // when attached to a nozzle. Spread them along the full jet instead.
+      if (emitter.name === 'flame') p.velocity.z = Math.min(p.velocity.z, 4.4 / p.life);
+    } else if (layer.velocity) {
       p.animatedVelocity.set(...layer.velocity.map(curve => evaluate(curve, t, random())))
         .applyQuaternion(layer.quaternion);
     }
@@ -433,9 +454,7 @@ export class UnityVfx {
       p.velocity.applyQuaternion(spawnOrientation);
       p.animatedVelocity.applyQuaternion(spawnOrientation);
       p.orientation.copy(spawnOrientation).multiply(layer.quaternion);
-      if (motion && emitter.name === 'flame') {
-        p.carry.copy(motion).multiplyScalar(layer.additive ? 0.88 : 0.64);
-      } else if (motion && emitter.name === 'smoke') {
+      if (motion && emitter.name === 'smoke') {
         // Fresh tire smoke inherits a little speed along the road surface.
         p.carry.copy(motion).multiplyScalar(0.24);
         if (normal) p.carry.addScaledVector(normal, -p.carry.dot(normal));
@@ -467,7 +486,7 @@ export class UnityVfx {
       const step = dt * p.stepFraction;
       p.stepFraction = 1;
       p.age += step;
-      if (p.age >= p.life) {
+      if (p.age >= p.life || (p.local && !p.emitter.initialized)) {
         p.state.count--;
         this.spare.push(p);
         continue;
@@ -494,10 +513,11 @@ export class UnityVfx {
     const t = p.age / p.life;
     p.velocity.y += p.gravity * dt;
     p.angle += evaluate(layer.angleSpeed, t, p.rotationSeed) * dt;
-    const distanceFactor = dt * p.scale;
+    // Local particles already get their emitter scale during projection.
+    const distanceFactor = p.local ? dt : dt * p.scale;
     p.position.addScaledVector(p.velocity, distanceFactor).addScaledVector(p.animatedVelocity, distanceFactor)
       .addScaledVector(p.carry, dt);
-    if (layer.limit) {
+    if (layer.limit && p.emitter.name !== 'flame') {
       const cap = evaluate(layer.limit[0], t, p.sizeSeed);
       const speed = p.velocity.length();
       if (speed > cap) {
@@ -529,7 +549,8 @@ export class UnityVfx {
     const t = clamp(p.age / p.life, 0, 1);
     colorAt(layer, t, p.tint, p.opacity, color);
     if (color.w < 0.002) return;
-    const size = Math.max(0, evaluate(layer.sizeOverLife, t, p.sizeSeed)) * p.scale;
+    const taper = p.emitter.name === 'flame' ? 1.46 - 1.27 * t : 1;
+    const size = Math.max(0, evaluate(layer.sizeOverLife, t, p.sizeSeed)) * p.scale * taper;
     if (!size) return;
     let width = p.sizeX * size;
     let height = p.sizeY * size;

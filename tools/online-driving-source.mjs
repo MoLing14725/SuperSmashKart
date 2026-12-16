@@ -9,7 +9,7 @@ function sharedSection(roomSource, name) {
   return roomSource.slice(start + startMarker.length, end).trim();
 }
 
-const ruleExports = 'RACE_RULES, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, flightSteer, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount';
+const ruleExports = 'RACE_RULES, ROAD_BANKS, bankDriving, bankYaw, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, flightSteer, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount';
 
 export function raceRulesSource(roomSource) {
   return `// Generated from room.server.js by tools/online-driving-source.mjs.

@@ -34,7 +34,6 @@ const _right = new THREE.Vector3();
 const _leftExhaust = new THREE.Vector3();
 const _rightExhaust = new THREE.Vector3();
 const _jet = new THREE.Vector3();
-const _jetSide = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
 const _s = new THREE.Vector3();
@@ -794,8 +793,17 @@ export class Effects {
     this._anchor(kart, name, left ? 0.22 : -0.22, 0.65, -1.33, out);
     if (!direction) return;
     const anchor = kart.model?.anchors?.[name];
-    if (anchor?.isObject3D) direction.setFromMatrixColumn(anchor.matrixWorld, 2).normalize();
-    else this._kartForward(kart, direction).negate();
+    // The chrome tips tilt upwards. Use their centers, but aim along the
+    // body's rear heading (including drift yaw), independent of pitch/roll.
+    if (anchor?.parent) {
+      direction.setFromMatrixColumn(anchor.parent.matrixWorld, 2).negate();
+      direction.y = 0;
+      if (direction.lengthSq() > 1e-6) {
+        direction.normalize();
+        return;
+      }
+    }
+    this._kartForward(kart, direction).negate();
   }
 
   _driftSparkContact(kart, side, scale, out) {
@@ -826,6 +834,38 @@ export class Effects {
     this.add.spawn(p.x, p.y, p.z, 0, 0, 0, 0.12, size, size * 0.42, hot, color, alpha, 0, 0);
   }
 
+  // Draw zero-size particles and a transparent ring behind the loader.
+  // A coin pouch can trigger the race's first boost immediately after a draw.
+  warmupPickup() {
+    const chunks = this.chunks.mesh, ring = this.rings[0].mesh;
+    const count = chunks.count;
+    chunks.count = 1; // the initial instance matrix has zero scale
+    chunks.visible = true;
+    for (const pool of [this.add, this.smoke]) {
+      pool.geometry.setDrawRange(0, 1);
+      pool.points.visible = true;
+    }
+    ring.frustumCulled = false;
+    ring.visible = true;
+    this.streakMesh.visible = true;
+    const restoreJets = this.unityVfx.available ? this.unityVfx.warmup() : null;
+    this.boostTrails.geometry.setDrawRange(0, 12);
+    this.boostTrails.mesh.visible = true;
+    return () => {
+      chunks.visible = false;
+      chunks.count = count;
+      for (const pool of [this.add, this.smoke]) {
+        pool.points.visible = false;
+        pool.geometry.setDrawRange(0, 0);
+      }
+      ring.visible = false;
+      ring.frustumCulled = true;
+      this.streakMesh.visible = false;
+      if (restoreJets) restoreJets();
+      this.boostTrails.clear();
+    };
+  }
+
   // ------------------------------------------------------------------ frame update
   update(dt, karts) {
     if (!(dt > 0)) return;
@@ -839,12 +879,8 @@ export class Effects {
     } catch (err) { console.error('[effects] emit', err); }
     try {
       this.tireMarks.update(dt, karts);
-      if (this.unityVfx.available) {
-        if (this.boostTrails.count) this.boostTrails.clear();
-        this.unityVfx.update(dt);
-      } else {
-        this._updateBoostTrails(dt, karts?.find(kart => kart?.isPlayer));
-      }
+      if (this.unityVfx.available) this.unityVfx.update(dt);
+      this._updateBoostTrails(dt, karts?.find(kart => kart?.isPlayer));
       this.add.update(dt);
       this.smoke.update(dt);
       this.chunks.update(dt, this.time);
@@ -863,11 +899,11 @@ export class Effects {
     if (kart?.position && kart.boostTimer > 0 && kart.speed > 9 && !(kart.respawnTimer > 0)) {
       const boost = this._state(kart);
       const color = boost.boostLevel ? this.driftCols[boost.boostLevel] : boost.bigBoost ? this.C.boostBlue : this.C.flameCore;
-      this._exhaust(kart, true, _leftExhaust);
+      this._exhaust(kart, true, _leftExhaust, _jet);
       this._exhaust(kart, false, _rightExhaust);
-      this.boostTrails.update(dt, this.camera, _leftExhaust, _rightExhaust, color);
+      this.boostTrails.update(dt, this.camera, _leftExhaust, _rightExhaust, color, _jet);
     } else {
-      this.boostTrails.update(dt, this.camera);
+      this.boostTrails.clear();
     }
   }
 
@@ -883,8 +919,9 @@ export class Effects {
     if (distance > 72 ** 2 || kart.respawnTimer > 0) {
       for (const port of state.unityPorts ?? []) {
         fx.emit(port.smoke, dt, { active: false });
-        fx.emit(port.flame, dt, { active: false });
-        port.burst.emitting = false;
+        // Retire nozzle-bound particles before a respawn can teleport them.
+        port.flame.emitting = port.burst.emitting = false;
+        port.flame.initialized = port.burst.initialized = false;
       }
       return;
     }
@@ -917,11 +954,12 @@ export class Effects {
       } else {
         fx.emit(smoke, dt, { active: false });
       }
-      if (boost > 0 || trigger || burst.emitting || burst.layers.some(layer => layer.count > 0)) {
+      if (boost > 0 || trigger || burst.emitting || burst.layers.some(layer => layer.count > 0)
+          || flame.layers.some(layer => layer.count > 0)) {
         this._exhaust(kart, i === 0, _v, _jet);
         fx.emit(burst, dt, { position: _v, axis: _jet, scale: 0.62 * scale, trigger, hue, opacity });
         fx.emit(flame, dt, { position: _v, axis: _jet, scale: 0.51 * scale, active: boost > 0,
-          hue, density, opacity, motion: kart.velocity, ground: _particleGround, normal });
+          hue, density, opacity });
       } else {
         fx.emit(flame, dt, { active: false });
       }
@@ -1085,7 +1123,7 @@ export class Effects {
         for (let e = 0; e < 2; e++) {
           this._exhaust(k, e === 0, _v, _jet);
           const back = rand(4, big ? 9 : 7);
-          this._streak(_v, vx + _jet.x * back, vy + _jet.y * back + rand(0.15, 0.8), vz + _jet.z * back,
+          this._streak(_v, vx + _jet.x * back, 0, vz + _jet.z * back,
             rand(0.12, 0.21), sz * rand(0.88, 1.32), hot, color, 0.86, 0, 0.45);
         }
       }
@@ -1098,9 +1136,9 @@ export class Effects {
         st.puff += dt * 7;
         while (st.puff >= 1) {
           st.puff -= 1;
-          this._exhaust(k, Math.random() < 0.5, _v);
-          smoke.spawn(_v.x, _v.y, _v.z, vx * 0.5 - fwd.x * 2, rand(0.6, 1.4), vz * 0.5 - fwd.z * 2,
-            0.6, 0.25 * scale, 0.9 * scale, C.smokeGrey, C.smokeLight, 0.35, -0.8, 2, 0, rand(-1, 1));
+          this._exhaust(k, Math.random() < 0.5, _v, _jet);
+          smoke.spawn(_v.x, _v.y, _v.z, vx * 0.5 + _jet.x * 2, 0, vz * 0.5 + _jet.z * 2,
+            0.6, 0.25 * scale, 0.9 * scale, C.smokeGrey, C.smokeLight, 0.35, 0, 2, 0, rand(-1, 1));
         }
       }
     }
@@ -1374,11 +1412,10 @@ export class Effects {
       if (k) this._exhaust(k, e === 0, _v, _jet);
       else { _v.copy(p); _v.y += 0.6; _jet.set(0, 0, -1); }
       this._flash(_v, 0.85 + lvl * 0.22, hot, col);
-      _jetSide.set(_jet.z, 0, -_jet.x).normalize();
       for (let i = e; i < 8 + lvl * 5; i += ports) {
-        const back = rand(8, 15), side = rand(-3.2, 3.2);
-        this._streak(_v, vx * 0.38 + _jet.x * back + _jetSide.x * side, _jet.y * back + rand(0.4, 2),
-          vz * 0.38 + _jet.z * back + _jetSide.z * side, rand(0.19, 0.34), rand(0.89, 1.59), hot, col, 0.91, 9, 1.6);
+        const back = rand(8, 15);
+        this._streak(_v, vx + _jet.x * back, 0, vz + _jet.z * back,
+          rand(0.19, 0.34), rand(0.89, 1.59), hot, col, 0.91, 0, 1.6);
       }
     }
   }

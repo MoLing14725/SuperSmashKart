@@ -16,7 +16,7 @@ SuperSmashKart 使用 Three.js 0.170.0 和原生 ES 模块。独立入口 [index
 | `src/branch-paths.js`、`src/course-map.js` | 分路的几何、坐标投影、选关图和比赛地图 |
 | `src/launch-deck.js`、`src/gap-scenery.js` | 飞跃加速板、落地点和断口布景 |
 | `src/aqua-kart.js` | 珊瑚潮汐与水城运河的浮筒、潜水侧鳍、螺旋桨和水花、气泡发射点。根据路面和车身高度切换形态，沿用原有碰撞体 |
-| `src/kart.js`、`src/input.js`、`src/ai.js` | 本地驾驶、键盘和手柄输入、电脑车手 |
+| `src/kart.js`、`src/input.js`、`src/touch-controls.js`、`src/ai.js` | 本地驾驶、键盘、手柄和多点触控输入、电脑车手 |
 | `src/models.js`、`src/camera.js` | 车手与赛车模型、特效挂点、追踪相机 |
 | `src/items.js`、`src/effects.js`、`src/unity-vfx.js` | 双道具栏、道具表现、漂移与喷射粒子 |
 | `src/coins.js`、`src/coin-visuals.js`、`src/track-position.js` | 赛道金币拾取、道具特效合批、赛道坐标转换 |

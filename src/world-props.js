@@ -115,16 +115,6 @@ export function crossingModel(part,kind,map) {
       const a=i*Math.PI/3;
       put(new THREE.DodecahedronGeometry(.46),i%2?0xfbb35c:0x923626,1.25*Math.cos(a),1.25*Math.sin(a),-.81);
     }
-  } else if(kind==='geyser') {
-    for(let n=0;n<7;n++) {
-      const a=n*Math.PI*2/7, h=2.2+(n*3)%4;
-      const x=1.42*Math.cos(a), z=1.42*Math.sin(a);
-      put(new THREE.CylinderGeometry(.56,.35,h,8),n%2?0x3dd9fa:0x3aaceb,x,h*.5,z,-x*.14);
-      ball(x*1.26,h,z,.69,.6,.69,0xc3ffff);
-      ball(x*1.6,h+.87,z,.2,.33,.2,cream);
-    }
-    post(0,2.78,0,.86,5.56,0x5ffaff);
-    ball(0,5.45,0,1.32,1,1.32,0xe4ffff);
   } else if(kind==='herd') {
     for(const s of [-1,1]) {
       const x=1.72*s, z=s*.81;

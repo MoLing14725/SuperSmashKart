@@ -33,7 +33,11 @@ const CONTROLS_HTML = `
   <div class="ctl"><span class="kc">E</span><span class="kc">X</span><span class="kc wide">L-SHIFT</span> ${t('useItem')}</div>
   <div class="ctl"><span class="kc">C</span> ${t('lookBack')}</div>
   <div class="ctl"><span class="kc wide">ESC</span><span class="kc">P</span> ${t('pause')}</div>
-  <div class="ctl"><span class="kc">M</span> ${t('mute')}</div>`;
+  <div class="ctl"><span class="kc">M</span> ${t('mute')}</div>
+  <span class="touch-help">${t('touchSteer')}</span>
+  <span class="touch-help">${t('touchGas')}</span>
+  <span class="touch-help">${t('touchTrail')}</span>`;
+const BACK_LABEL = `<span class="key-back">${t('selectBack')}</span><span class="touch-back">${t('back')}</span>`;
 
 export class Menu {
   constructor(uiRoot, handlers = {}) {
@@ -101,7 +105,7 @@ export class Menu {
       <button type="button" class="btn primary title-start">${t('start')}</button>
       <div class="title-foot">
         <span>© ${GAME_TITLE} · ${t('credit')}</span>
-        <span class="kc">M</span> ${t('mute')}
+        <span class="kc key-mute">M</span><span class="key-mute">${t('mute')}</span>
       </div>`;
     title.addEventListener('click', () => { if (this.screen === 'title') this._startFromTitle(); });
   }
@@ -133,7 +137,7 @@ export class Menu {
   _buildSelect() {
     const s = this.selectEl = el('div', 'screen select-screen', this.uiRoot);
     s.innerHTML = `
-      <div class="sel-header"><div class="sel-title">${t('selectRacer')}</div><div class="sel-back">${t('selectBack')}</div></div>
+      <div class="sel-header"><div class="sel-title">${t('selectRacer')}</div><button type="button" class="sel-back">${BACK_LABEL}</button></div>
       <div class="sel-body">
         <div class="sel-grid"></div>
         <div class="sel-side">
@@ -200,7 +204,7 @@ export class Menu {
       <header class="sel-header">
         <div class="sel-title" id="course-title">${t('selectCircuit')}</div>
         <div class="course-summary"></div>
-        <button type="button" class="sel-back">${t('selectBack')}</button>
+        <button type="button" class="sel-back">${BACK_LABEL}</button>
       </header>
       <div class="course-grid">
         ${COURSES.map((map, i) => `
@@ -241,6 +245,10 @@ export class Menu {
               <use href="#course-bridges" stroke="#08142d" stroke-width="14"/>
               <use href="#course-bridges" stroke="white" stroke-width="8"/>
               <use href="#course-bridges" stroke="#628ac6" stroke-width="4"/>
+              <path id="course-branch-bridges"/>
+              <use href="#course-branch-bridges" stroke="#08142d" stroke-width="7"/>
+              <use href="#course-branch-bridges" stroke="white" stroke-width="4.5"/>
+              <use href="#course-branch-bridges" stroke="#628ac6" stroke-width="2.2"/>
             </g>
             <path id="course-islands" fill="#09152e" stroke="white" stroke-width=".45"/>
             <circle r="5" fill="#ffd23f" stroke="#101937" stroke-width="2"/>
@@ -283,6 +291,7 @@ export class Menu {
       panel.querySelector('#course-branches').setAttribute('d', plan.lanes);
       panel.querySelector('#course-air').setAttribute('d', plan.air);
       panel.querySelector('#course-bridges').setAttribute('d', plan.bridges);
+      panel.querySelector('#course-branch-bridges').setAttribute('d', plan.branchBridges);
       const marker = panel.querySelector('.course-plan circle');
       marker.setAttribute('cx', plan.start[0]);
       marker.setAttribute('cy', plan.start[1]);
@@ -608,6 +617,7 @@ function coursePlan(map, palm) {
     (h/2 + (z - (minZ + maxZ) / 2) * scale).toFixed(1),
   ];
   const trace = lines => lines.map(line => 'M' + line.map(project).join('L')).join('');
+  const bridges = route?.overpass && bridgeSpans(courseOutline(curve,true), scale, 8, split);
   return {
     viewBox: `0 0 ${w} ${h}`,
     path: split ? trace(split.road) : trace([points]) + 'Z',
@@ -618,7 +628,8 @@ function coursePlan(map, palm) {
     }).join('') ?? '',
     lanes: split ? trace(split.lanes) : '',
     air: split?.air ? trace(split.air) : '',
-    bridges: route?.overpass ? trace(bridgeSpans(courseOutline(curve,true), scale, 8, split?.cuts)) : '',
+    bridges: bridges ? trace(bridges.road) : '',
+    branchBridges: bridges ? trace(bridges.lanes) : '',
     start: project(points[0]),
     length: (curve.getLength() / 1000).toFixed(2) + ' km',
   };

@@ -36,7 +36,7 @@ const APEX_ROWS = {
   'kyoto-bloom': [[.075,123],[.132,125],[.174,123],[.249,133],[.339,125],[.396,123],[.495,133],[.570,133],[.618,123],[.660,123],[.843,125],[.921,123]],
   'dutch-windmills': [[.090,133],[.264,128],[.357,128],[.411,133],[.453,133],[.516,133],[.597,123],[.657,123],[.711,133],[.753,133],[.855,128],[.903,133],[.945,131]],
   'rio-carnival': [[.069,133],[.174,123],[.216,123],[.261,125],[.303,133],[.381,133],[.546,128],[.591,125],[.633,125],[.675,123],[.723,133],[.771,133],[.816,133],[.858,133],[.924,123]],
-  'iceland-lights': [[.075,123],[.120,123],[.195,123],[.273,123],[.345,123],[.405,133],[.540,123],[.609,123],[.663,123],[.717,123],[.801,123],[.861,123],[.942,133]],
+  'iceland-lights': [[.075,123],[.120,123],[.195,123],[.273,123],[.345,123],[.405,133],[.424,133],[.469,123],[.496,133],[.540,123],[.609,123],[.663,123],[.717,123],[.801,123],[.861,123],[.942,133]],
   'mexico-fiesta': [[.087,123],[.141,133],[.222,131],[.264,123],[.324,123],[.390,133],[.441,123],[.510,123],[.576,123],[.648,133],[.798,128],[.852,133],[.909,123]],
   'paris-glow': [[.078,125],[.132,123],[.183,125],[.225,123],[.276,131],[.318,133],[.366,131],[.432,123],[.570,128],[.618,123],[.702,128],[.765,125],[.807,123],[.855,131],[.897,123],[.945,128]],
   'kenya-safari': [[.084,133],[.144,133],[.204,123],[.246,133],[.408,125],[.510,123],[.561,133],[.606,133],[.657,133],[.723,123],[.786,133],[.852,133],[.897,133],[.942,123]],
@@ -699,6 +699,22 @@ function drivingSpeed(speed, top, accel, throttle, brake, boostAccel, spinDrag, 
   if (speed > top) speed = Math.max(top, speed - (offroad && !boostAccel ? RACE_RULES.offroadOverspeed : RACE_RULES.overspeed) * dt);
   return speed;
 }
+// On a wall or roll the steering input changes the angle relative to
+// the road. Releasing it straightens the nose, never the lateral position.
+const ROAD_BANKS = {
+  'iceland-lights': [.616,.699],
+  'marrakesh-market': [.627,.755],
+  'rio-carnival': [.226,.330],
+  'outback-rush': [.618,.682],
+  'mexico-fiesta': [.601,.693],
+};
+function bankDriving(map,t,speed,drift) {
+  const range = ROAD_BANKS[map];
+  return range && t >= range[0] && t < range[1] && speed > 1 && !drift;
+}
+function bankYaw(yaw,angle) {
+  return Math.max(-2.6,Math.min(2.6,yaw - angle*(yaw ? 5 : 9)));
+}
 function steeringRate(speed, tuning) {
   return tuning.turnRate * Math.min(1, Math.abs(speed) / 9) * (1 - 0.16 * Math.min(1, Math.abs(speed) / tuning.maxSpeed));
 }
@@ -834,4 +850,4 @@ const forkStrips = Object.fromEntries(Object.entries(FORK_PADS).map(([id,pads])=
 const RAMP_LAYOUT = WORLD_RAMPS['palm-cove'].filter(r=>!r[3]);
 const SNOW_RAMP = WORLD_RAMPS['alpine-rail'];
 const nextRailStage = (stage,racers,length) => nextCourseStage('alpine-rail',stage,racers,length);
-export { courseLaps, ROAD_WIDTHS, ROAD_ISLANDS, islandAvoid, PISTE, QUAY, GIZA_GATES, tombGate, RAMP_LAYOUT, zoneLane, SNOW_RAMP, forkRoutes as FORKS, extraRoutes as EXTRA_FORKS, forkStrips as FORK_PADS, forkLimits, forkLane, separated, closedCoin, nextRailStage, nextCourseStage, litForkPad, eventCenters, WORLD_EVENTS, SECTORS, eventState, bankEdge, bridgeRise, eventLane, eventSpeed, RACE_RULES, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, flightSteer, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount };
+export { courseLaps, ROAD_WIDTHS, ROAD_ISLANDS, islandAvoid, PISTE, QUAY, GIZA_GATES, tombGate, RAMP_LAYOUT, zoneLane, SNOW_RAMP, forkRoutes as FORKS, extraRoutes as EXTRA_FORKS, forkStrips as FORK_PADS, forkLimits, forkLane, separated, closedCoin, nextRailStage, nextCourseStage, litForkPad, eventCenters, WORLD_EVENTS, SECTORS, eventState, bankEdge, bridgeRise, eventLane, eventSpeed, RACE_RULES, ROAD_BANKS, bankDriving, bankYaw, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, flightSteer, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount };

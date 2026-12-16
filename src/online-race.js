@@ -99,6 +99,7 @@ export class OnlineRace {
         ${this.platform && this.sdk.player.login ? `<button class="btn primary" type="button" data-sign-in hidden>${t('platformSignIn')}</button>` : ''}
         <div class="online-footer-actions">
           <button class="btn primary" type="button" data-start-race hidden>${t('startRoomRace')}</button>
+          <button class="btn primary" type="button" data-resume-race hidden>${t('resume')}</button>
           <button class="btn online-back" type="button">${t('back')}</button>
         </div>
       </footer>
@@ -148,6 +149,8 @@ export class OnlineRace {
     this.roomField = this.roomCode.querySelector('input');
     this.copyStatus = this.roomCode.querySelector('.online-copy-status');
     this.back = overlay.querySelector('.online-back');
+    this.resumeButton = overlay.querySelector('[data-resume-race]');
+    this.resumeButton.addEventListener('click', () => this.hide());
     this.startButton = overlay.querySelector('[data-start-race]');
     this.startButton.addEventListener('click', () => void this.startHostedRace());
     const create = overlay.querySelector('[data-create]');
@@ -261,6 +264,7 @@ export class OnlineRace {
     }
     this.back.textContent = t(waitingForMatch ? 'cancelMatch' : this.roomId ? 'leave' : 'back');
     this.back.hidden = !!this.lineupTimer;
+    this.resumeButton.hidden = !this.raceId || !!this.lineupTimer;
     this.back.disabled = !!this.pending;
     this.startButton.hidden = !waitingInRoom || (this.platform ? !this.canStartRoom : !this.current?.canConfigure);
     this.startButton.disabled = !!this.pending || !this.canStartRoom;
@@ -342,10 +346,11 @@ export class OnlineRace {
     if (settings) this.settings = onlineSettings(settings);
     if (this.lineupTimer) this.hide();
     this.overlay.hidden = false;
+    this.h.onOverlay?.();
     this.renderLobby();
     this.say(this.raceId ? t('onlineLive') : this.roomId ? this.waitingLabel() : this.matchmaking ? t('finding') :
       this.identity ? t('signedIn', this.identity) : t('checkingAccount'));
-    (this.roomId || !this.identity ? this.back : this.buttons[0]).focus();
+    (this.raceId ? this.resumeButton : this.roomId || !this.identity ? this.back : this.buttons[0]).focus();
     if (!this.identity) void this.checkAccount();
   }
 
@@ -382,6 +387,7 @@ export class OnlineRace {
     this.overlay.inert = false;
     if (this.overlay.contains(document.activeElement)) document.activeElement.blur();
     this.overlay.hidden = true;
+    this.h.onOverlay?.();
   }
 
   async enter(operation, code) {

@@ -7,7 +7,7 @@ import { InputController } from './input.js';
 import { differentSection } from './overpass.js';
 import { flightPose } from './flight-pose.js';
 import {
-  RACE_RULES, coinSpeedFactor, courseMotion, leapAngle, leapSpeed, eventSpeed, sidePush, forkLimits, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift,
+  RACE_RULES, bankDriving, bankYaw, coinSpeedFactor, courseMotion, leapAngle, leapSpeed, eventSpeed, sidePush, forkLimits, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift,
   driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor,
   assistStrength, islandAvoid, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartDriftYaw, jumpVelocity,
 } from './race-rules.js';
@@ -437,9 +437,17 @@ export class Kart {
     bus.emit('kart:driftStart', { kart: this, dir: this.driftDir });
   }
 
-  _assistSteering(yawRate, forwardSpeed, lateralSpeed, turnRate) {
+  _assistSteering(yawRate, forwardSpeed, lateralSpeed, turnRate, bankAngle) {
     const track = this.track;
     const preview = this.drifting ? 0.6 : 0.5;
+    if (bankAngle != null) {
+      // A straight world-space probe would cut across the banked turn.
+      const side = Math.sin(bankAngle)*forwardSpeed + Math.cos(bankAngle)*lateralSpeed;
+      const future = this.lateral + side*preview + yawRate*forwardSpeed*preview*preview*.5;
+      this.steeringAssist = assistStrength(this.lateral,future,track.halfWidthAt(this.trackT)-this.radius);
+      const correction = clamp((-Math.sign(future)*.32-bankAngle)*3.5,-turnRate,turnRate);
+      return THREE.MathUtils.lerp(yawRate,correction,this.steeringAssist);
+    }
     const projectedHeading = this.heading - yawRate * preview * 0.5;
     const right = this.right;
     _steeringProbe.copy(this.position);
@@ -636,8 +644,17 @@ export class Kart {
     } else if (this.hopping) yawRate *= 1.15;
     if (freeFall) yawRate *= 0.4;
     if (this.spinTimer > 0) yawRate = 0;
+    const banked = this.isPlayer && !this.finished && !disabled && !this.airborne && !gliding
+      && this.track?.frame && bankDriving(this.track.map,this.trackT,vF,this.drifting);
+    const lane = banked ? this.track.frame.readLane(this.position,this.trackT) : null;
+    let bankAngle;
+    if (lane) {
+      const error = lane.heading - this.heading;
+      bankAngle = Math.atan2(Math.sin(error),Math.cos(error));
+      yawRate = bankYaw(yawRate,bankAngle);
+    }
     if (this.smartSteering && this.track && !this.finished && !disabled && !this.airborne && !gliding && vF > 3) {
-      yawRate = this._assistSteering(yawRate, vF, vR, turnRate);
+      yawRate = this._assistSteering(yawRate, vF, vR, turnRate, bankAngle);
       vF -= Math.min(Math.max(0, vF - 13), this.steeringAssist * P.brakeDecel * 0.5 * dt);
     }
     const h0 = this.heading;
@@ -691,8 +708,11 @@ export class Kart {
 
     // --- integrate
     const pos = this.position;
-    pos.x += vx * dt;
-    pos.z += vz * dt;
+    if (lane) this.track.frame.advance(this,dt,lane);
+    else {
+      pos.x += vx * dt;
+      pos.z += vz * dt;
+    }
     if (freeFall) {
       this.velocity.y -= P.gravity * dt;
       pos.y += this.velocity.y * dt;

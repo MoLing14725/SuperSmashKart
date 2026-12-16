@@ -154,9 +154,7 @@ export function createCoinVisuals(scene, positions, roadFrame) {
       mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
     }
     mesh.count = 0;
-    // Allow one zero-instance render behind the loading screen. Three sets
-    // up the shader and vertex buffers there without issuing a draw call.
-    mesh.onAfterRender = () => { mesh.userData.warmed = true; };
+    mesh.visible = false;
     batches.push(mesh);
     scene.add(mesh);
     return mesh;
@@ -210,6 +208,24 @@ export function createCoinVisuals(scene, positions, roadFrame) {
       if (item === 'magnet') burst(kart, 0xff4362);
     }),
   ];
+
+  // Instanced draws with count=0 never reach the driver. Submit one clipped
+  // instance of each material during loading, without emitting gameplay events.
+  function warmup() {
+    const clipped = new THREE.Matrix4().makeTranslation(0, -100000, 0);
+    for (const mesh of batches) {
+      mesh.setMatrixAt(0, clipped);
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.count = 1;
+      mesh.visible = true;
+    }
+    return () => {
+      for (const mesh of batches) {
+        mesh.count = 0;
+        mesh.visible = false;
+      }
+    };
+  }
 
   function update(dt, time, karts, ready, elapsedMs, camera, landings, closed, stage) {
     for (const mesh of batches) mesh.count = 0;
@@ -293,7 +309,7 @@ export function createCoinVisuals(scene, positions, roadFrame) {
       add(glints, s.color);
     }
     for (const mesh of batches) {
-      mesh.visible = mesh.count > 0 || !mesh.userData.warmed;
+      mesh.visible = mesh.count > 0;
       if (mesh.count === 0) continue;
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -308,5 +324,5 @@ export function createCoinVisuals(scene, positions, roadFrame) {
       mesh.material.dispose();
     }
   }
-  return { update, dispose };
+  return { warmup, update, dispose };
 }

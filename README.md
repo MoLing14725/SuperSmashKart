@@ -19,7 +19,7 @@ SuperSmashKart is a 3D browser kart racer built with Three.js. Drift around coas
 - Race against seven CPU drivers in single-player mode. Sign in to ShortGame to create a private room, join a friend with a room code, or use Quick Match to find racers in the same engine class and steering mode. **Online races support up to eight racers.** Once a private room fills, the host starts the race.
 - The first racer to finish starts a **10-second finish countdown**. Anyone who misses the deadline is marked DNF.
 
-The game runs in a 16:9 landscape layout in desktop browsers and supports keyboards and standard gamepads. The interface selects Simplified Chinese or English based on your browser language.
+The game runs in a 16:9 landscape layout and supports touchscreens, keyboards and standard gamepads. The interface selects Simplified Chinese or English based on your browser language.
 
 ## Courses
 
@@ -47,6 +47,10 @@ Choose from **16 courses** after picking your racer. The 4×4 grid lets you prev
 | Marrakesh Market · Morocco | 4.98 km × 1 | Take the optional left ramp, hop across the rooftops and ride the 78° bank. Take the brick alley or the elevated stone road around the courtyard. |
 
 ## Controls
+
+**Touch** · Turn your device sideways. Use the left arrows to steer and hold the yellow accelerator with your right thumb. Slide from the accelerator to **DRIFT** or the item slot without lifting to keep accelerating. Slide back to end the drift or release a held item. Hold a banana or a red or green shell behind the kart to block incoming items.
+
+Hold the red button to brake or reverse. Tap **DRIFT** in the air to perform a trick. Hold the mirror to look back. The pause button opens the race menu. Online races keep running while the menu is open.
 
 | Action | Keyboard | Standard gamepad |
 | --- | --- | --- |

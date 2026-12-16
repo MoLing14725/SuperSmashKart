@@ -1,0 +1,94 @@
+/* Inherit the game's 1280 x 720 coordinate system, including its letterboxing. */
+.touch-controls[hidden], .touch-rotate, .touch-help, .touch-back { display: none; }
+.select-screen .sel-back { border: none; }
+.touch-mode .screen, .touch-mode .results, .touch-mode .online-overlay { touch-action: manipulation; }
+.touch-mode .key-back, .touch-mode .key-mute, .touch-mode .ctl,
+.touch-mode .item-hint { display: none; }
+.touch-mode .touch-back, .touch-mode .touch-help { display: block; }
+.touch-mode .sel-back { min-width: 132px; padding: 14px 24px; font-size: 24px; }
+.touch-mode .controls-help { font-size: 20px; gap: 4px 26px; }
+.touch-mode .touch-help::before { content: '›'; color: var(--gold); margin-right: 9px; }
+.touch-mode .controls-help.compact { max-width: 540px; flex-direction: column; align-items: flex-start; }
+.touch-mode .pause-panel .btn { width: 380px; min-height: 74px; }
+.touch-mode .pause-screen { z-index: 6; }
+.touch-mode [data-resume-race], .touch-mode [data-resume-race]:not([hidden]) + .online-back {
+  min-height: 76px; min-width: 170px; font-size: 24px;
+}
+.touch-mode .opt { grid-template-columns: 65px 56px 1fr 56px; padding: 0 6px; }
+.touch-mode .opt-arrow { line-height: 64px; font-size: 25px; }
+.touch-mode .opt-val { line-height: 64px; }
+.touch-mode .title-foot span:first-child { margin: 0; }
+@media (orientation: portrait) {
+  .touch-mode .touch-rotate {
+    display: block; position: fixed; top: 13%; left: 0; right: 0; text-align: center;
+    color: #ffe185; font: 800 clamp(15px, 4vw, 24px) var(--body); pointer-events: none;
+  }
+}
+
+/* Keep the road clear between the thumb zones. */
+.touch-driving #game-canvas, .touch-driving [data-drive] { touch-action: none; -webkit-touch-callout: none; }
+.touch-driving .hud-tl { top: 21px; left: 30px; }
+.touch-driving .hud-splits { position: absolute; left: 103%; top: 38px; white-space: nowrap; }
+.touch-driving .hud-standings { margin-top: 8px; width: 184px; }
+.touch-driving .st-row { height: 29px; font-size: 17px; }
+.touch-driving .st-row:nth-child(n+4):not(.me) { display: none; }
+.touch-driving .hud-minimap { left: 26px; bottom: 215px; width: 192px; height: 192px; }
+.touch-driving .hud-br { right: 50%; bottom: 15px; transform: translateX(50%); gap: 16px; align-items: center; }
+.touch-driving .hud-coins, .touch-driving .hud-speedo { margin: 0; }
+.touch-driving .hud-speedo { width: 143px; height: 143px; }
+.touch-driving .hud-place .num { font-size: 90px; }
+.touch-driving .hud-place .suf { font-size: 38px; }
+.touch-driving .hud-item { top: auto; bottom: 239px; right: 32px; flex-direction: column-reverse; }
+.touch-driving .hud-powers { margin: 0 4px 12px 0; }
+.touch-driving .item-rack {
+  pointer-events: auto; width: 173px; height: 154px; -webkit-tap-highlight-color: transparent;
+}
+.touch-driving .item-slot:not(.reserve) { width: 114px; height: 114px; right: 40px; border-radius: 38px; }
+.touch-driving .item-slot.reserve { width: 74px; height: 74px; border-radius: 26px; }
+.touch-driving .item-slot:not(.reserve):not(.filled):not(.spinning)::before {
+  content: '?'; position: absolute; font: 68px/1 var(--display); color: #ffffffa8; transform: skew(-7deg);
+}
+.touch-driving .item-rack.is-held .item-slot:not(.reserve) { transform: translateY(4px) scale(.95); border-color: var(--gold); }
+
+/* Each button owns its pointer until release, including when another finger is down. */
+.touch-controls {
+  position: absolute; inset: 0; pointer-events: none; color: white;
+  --rim: 0 0 0 4px #101535be, 0 7px 0 3px #101535ad;
+}
+.touch-controls button {
+  position: absolute; padding: 0; appearance: none; pointer-events: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  border: 4px solid #f4faffed; border-radius: 50%; background: linear-gradient(#2b4164c9, #101633cc);
+  box-shadow: var(--rim), inset 0 -7px 0 #0c14314d, inset 0 5px 0 #ffffff29;
+  -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
+}
+.touch-controls button > * { pointer-events: none; }
+.touch-controls svg { width: 50%; height: 50%; }
+.touch-controls button.is-held, .touch-tools button:active {
+  transform: translateY(5px); outline: 5px solid #ffe98d;
+  box-shadow: 0 0 0 9px #14122b80, inset 0 5px 0 #080f3640; border-color: white;
+}
+.touch-steering { position: absolute; left: 46px; bottom: 53px; display: flex; gap: 12px; }
+.touch-steering button { position: relative; width: 137px; height: 124px; border-radius: 54px 21px 21px 54px; }
+.touch-steering [data-drive="right"] { border-radius: 21px 54px 54px 21px; }
+.touch-steering button.is-held, .touch-controls [data-drive="lookBack"].is-held { background: #327debe6; }
+.touch-controls [data-drive="lookBack"] { width: 94px; height: 94px; left: 235px; bottom: 211px; }
+.touch-controls [data-drive="lookBack"] svg { width: 62%; height: 62%; }
+.touch-controls [data-drive="accelerate"] {
+  right: 48px; bottom: 58px; width: 152px; height: 152px;
+  background: linear-gradient(#ffdc51f5, #ff8818f5); border-width: 5px;
+}
+.touch-controls [data-drive="accelerate"].is-held { background: #ffb020; }
+.touch-controls [data-drive="accelerate"] svg { width: 58%; height: 58%; }
+.touch-controls [data-drive="brake"] {
+  right: 233px; bottom: 44px; width: 112px; height: 112px; background: linear-gradient(#fc6a68e6, #b92146ec);
+}
+.touch-controls [data-drive="drift"] {
+  right: 217px; bottom: 190px; width: 126px; height: 126px; background: linear-gradient(#43c9fcf2, #2056d4f2);
+}
+.touch-controls [data-drive="drift"] span { font: 26px/1 var(--display); text-shadow: 0 3px #172967; }
+.touch-tools { position: absolute; right: 32px; top: 25px; display: flex; gap: 20px; }
+.touch-tools button { position: relative; width: 88px; height: 88px; border-width: 3px; touch-action: none; }
+@media (max-height: 360px) {
+  .touch-tools button, .touch-controls [data-drive="lookBack"] { width: 100px; height: 100px; }
+}

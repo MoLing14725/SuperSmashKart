@@ -7,35 +7,55 @@ export function courseOutline(curve, overpass) {
   return Array.from({ length: n }, (_, i) => curve.getPointAt(i / n));
 }
 
-// Find non-adjacent segments that cross in plan view. Repaint the higher
-// road for just long enough to cover the lower road, even at a shallow angle.
-// This runs once per cached map, never during the race frame loop.
-export function bridgeSpans(points, scale, width, cuts) {
-  const spans = [], n = points.length;
-  for (let i = 0; i < n; i++) {
-    const a = points[i], b = points[(i+1) % n];
-    const ax = b.x - a.x, az = b.z - a.z;
-    for (let j = i+2; j < n; j++) {
-      if (i === 0 && j === n-1) continue;
-      const c = points[j], d = points[(j+1) % n];
-      const cx = d.x - c.x, cz = d.z - c.z;
-      const det = ax * cz - az * cx;
-      if (Math.abs(det) < 1e-8) continue;
-      const dx = c.x - a.x, dz = c.z - a.z;
-      const u = (dx * cz - dz * cx) / det;
-      const v = (dx * az - dz * ax) / det;
-      if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
-      const deltaY = a.y + u * (b.y - a.y) - c.y - v * (d.y - c.y);
-      if (Math.abs(deltaY) < 1) continue;
-      const top = deltaY > 0 ? i : j;
-      if (cuts?.some(([a,b]) => top/n >= a && top/n <= b)) continue;
-      const lowerLength = deltaY > 0 ? Math.hypot(cx, cz) : Math.hypot(ax, az);
-      const step = Math.abs(det) / lowerLength;
-      const reach = Math.min(Math.floor(n/12), Math.ceil(.9 * width / (scale * step)));
-      spans.push(Array.from({ length: 2*reach+2 }, (_, k) => points[(top-reach+k+n) % n]));
+// A jump has no deck and a fork has two real lanes, never a third road
+// through the middle. Retain ordinary width changes in the main path.
+export function bridgeSpans(points, scale, width, split) {
+  const road = [], lanes = [];
+  const main = points.map((p,i) =>
+    split?.cuts.some(([a,b])=>i/points.length>a && i/points.length<b) ? null : p);
+  const segments = [];
+  for (const line of [main, ...(split?.lanes ?? [])]) {
+    const closed = line === main;
+    for (let i=0; i<line.length-(closed?0:1); i++) {
+      const a = line[i], b = line[(i+1)%line.length];
+      if (!a || !b) continue;
+      segments.push({line,i,a,b,x:b.x-a.x,z:b.z-a.z});
     }
   }
-  return spans;
+  // Cover the lower stroke at the crossing angle, stopping at either
+  // end of the upper deck. This runs only when building a map.
+  function overlay(top,lower,det) {
+    const {line,i} = top, n = line.length, closed = line === main;
+    const step = Math.abs(det)/Math.hypot(lower.x,lower.z);
+    const reach = Math.min(Math.floor(n/3),Math.ceil(.9*width/(scale*step)));
+    const span = [top.a,top.b];
+    for (const dir of [-1,1]) {
+      for (let j=1; j<=reach; j++) {
+        const k = i+(dir>0?1:0)+j*dir;
+        const point = line[closed ? (k+n)%n : k];
+        if (!point) break;
+        if (dir<0) span.unshift(point);
+        else span.push(point);
+      }
+    }
+    (closed ? road : lanes).push(span);
+  }
+  for (let i=0; i<segments.length; i++) {
+    const a = segments[i];
+    for (let j=i+1; j<segments.length; j++) {
+      const b = segments[j];
+      if (a.b===b.a || b.b===a.a) continue;
+      const det = a.x*b.z-a.z*b.x;
+      if (Math.abs(det)<1e-8) continue;
+      const dx = b.a.x-a.a.x, dz = b.a.z-a.a.z;
+      const u = (dx*b.z-dz*b.x)/det, v = (dx*a.z-dz*a.x)/det;
+      if (u<0 || u>=1 || v<0 || v>=1) continue;
+      const height = a.a.y+u*(a.b.y-a.a.y) - b.a.y-v*(b.b.y-b.a.y);
+      if (height>1) overlay(a,b,det);
+      if (height<-1) overlay(b,a,det);
+    }
+  }
+  return {road,lanes};
 }
 
 // Menu and HUD both draw in world XZ. Replace the split section entirely,
@@ -103,11 +123,11 @@ export function splitCourseMap(map, curve, branches) {
         // Join the two strokes at the median ends, including the quay.
         const lat = center * Math.min(1, (i - a) / 12, (b - i) / 12);
         if (path && t >= path.lo && t <= path.hi) {
-          line.push({ x: path.px[i] + lat * path.rx[i], z: path.pz[i] + lat * path.rz[i] });
+          line.push({ x: path.px[i] + lat * path.rx[i], y: point(i).y, z: path.pz[i] + lat * path.rz[i] });
         } else {
           const p = point(i), d = curve.getTangentAt(t);
           const offset = lat / Math.hypot(d.x, d.z);
-          line.push({ x: p.x - d.z * offset, z: p.z + d.x * offset });
+          line.push({ x: p.x - d.z * offset, y: p.y, z: p.z + d.x * offset });
         }
       }
       line.push(point(b));
@@ -116,5 +136,5 @@ export function splitCourseMap(map, curve, branches) {
   }
   trunk(from, RAMP_SAMPLES);
   return { road, lanes, air, ribbons, islands, points: [...road,...lanes,...air,...ribbons].flat(),
-    cuts: sections.map(([a,b])=>[a/RAMP_SAMPLES,b/RAMP_SAMPLES]) };
+    cuts: sections.filter(s=>s[2]!=='variable').map(([a,b])=>[a/RAMP_SAMPLES,b/RAMP_SAMPLES]) };
 }

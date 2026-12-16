@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fountainWater } from './water-jets.js';
 import { paintedMesh } from './adventure-features.js';
 
 const tau = 2 * Math.PI;
@@ -83,7 +84,7 @@ function obelisk(put) {
 }
 
 function fountain(put,r) {
-  const water = 0x32d7f5, spray = 0xadfbff, stone = 0xd1b7ac;
+  const water = 0x2089bd, stone = 0xd1b7ac;
   const tier = (a,b,h,y,c) => put(drum(a,b,h,24).translate(0,y,0),c);
   tier(r-.75,r-.95,1.04,.65,stone);
   tier(r-.64,r-.64,.16,1.19,gold);
@@ -94,19 +95,6 @@ function fountain(put,r) {
   tier(1.52,1.52,.08,3.65,water);
   tier(.18,.49,1.27,4.27,ivory);
   put(orb(.34,.34).translate(0,4.93,0),gold);
-  put(orb(.2,.75).translate(0,5.71,0),water);
-  put(orb(.16,.25).translate(0,6.68,0),spray);
-  for (let i=0;i<6;i++) {
-    const a = i*tau/6;
-    for (const top of [true,false]) {
-      const x = top ? 1.24 : r-1.12, y = top ? 3.67 : 1.26;
-      const stream = new THREE.QuadraticBezierCurve3(
-        new THREE.Vector3(top ? 0 : 1.39,top ? 5.01 : 3.67,0),
-        new THREE.Vector3(x,top ? 6.87 : 4.32,0),new THREE.Vector3(x,y,0));
-      put(new THREE.TubeGeometry(stream,7,top ? .082 : .115,5).rotateY(a),i%2 ? water : spray);
-      put(orb(.28,.2).translate(x,y,0).rotateY(a),spray);
-    }
-  }
 }
 
 const themes = {
@@ -118,6 +106,7 @@ const themes = {
 export function createMedianArt(L,addMesh,mat,medians) {
   if (!medians?.length) return;
   const [stripe,bed,landmark] = themes[L.map] ?? themes['kyoto-bloom'];
+  const clocks = [];
   const geometry = paintedMesh(part => {
     for (const {t,r} of medians) {
       const s=t*L.N, i=Math.floor(s), next=(i+1)%L.N, prev=(i+L.N-1)%L.N;
@@ -133,8 +122,17 @@ export function createMedianArt(L,addMesh,mat,medians) {
       bumper(place(ground),r,stripe,bed);
       signs(place(ground),r);
       landmark(place(pose),r);
+      if (landmark === fountain) {
+        const water = fountainWater(r);
+        const mesh = addMesh(water.geometry,mat(water.material),{name:'fountain-water',receive:false});
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(pose);
+        mesh.matrixWorldNeedsUpdate = true;
+        clocks.push(water.uniforms.clock);
+      }
     }
   });
   const paint = mat(new THREE.MeshLambertMaterial({vertexColors:true}));
   addMesh(geometry,paint,{name:'median-islands'});
+  if (clocks.length) return { update(dt,time) { for (const clock of clocks) clock.value = time; } };
 }

@@ -7,6 +7,7 @@ import { CHARACTERS, ITEM_TRAIL_DISTANCE, ITEM_TRAIL_HEIGHT, RACE, PHYSICS } fro
 import { RaceManager } from './race.js';
 import { RaceCoins } from './coins.js';
 import { HUD } from './hud.js';
+import { TouchControls } from './touch-controls.js';
 import { Menu } from './menu.js';
 import { AudioEngine } from './audio.js';
 import { OnlineRace } from './online-race.js';
@@ -132,6 +133,7 @@ class FallbackCamera {
 // ---------------------------------------------------------------------------------------------
 const audio = new AudioEngine();
 const hud = new HUD(uiRoot);
+let touch = null;
 const sdk = window.ShortGame;
 const menu = new Menu(uiRoot, {
   palmTrack: () => world?.track,
@@ -150,6 +152,7 @@ const menu = new Menu(uiRoot, {
   },
 });
 const online = sdk?.player?.get ? new OnlineRace(uiRoot, sdk, {
+  onOverlay: updateTouchControls,
   portrait: character => menu.portrait(character),
   start: snapshot => startOnlineRace(snapshot),
   leave: configure => goToTitle(configure),
@@ -182,7 +185,12 @@ function setState(s) {
   if (state === s) return;
   state = s;
   document.body.dataset.state = s;
+  updateTouchControls();
   bus.emit('game:state', { state: s });
+}
+
+function updateTouchControls() {
+  touch?.setActive((state === 'countdown' || state === 'racing') && (!online || online.overlay.hidden));
 }
 
 function finishGameplay() {
@@ -338,6 +346,25 @@ function goToTitle(configure = false) {
   }, 30);
 }
 
+async function warmupItemEffects(w, deadline) {
+  const vfx = w.effects?.unityVfx;
+  if (vfx) {
+    await Promise.race([vfx.ready.catch(error => report('effects.load', error)), deadline]);
+    if (world !== w) return;
+    vfx.finishLoading();
+  }
+  // The regular render loop has already queued its next frame. Reuse that
+  // pass so the shader variants match the actual race render target.
+  const restorePickups = w.effects?.warmupPickup();
+  const restoreCoins = w.coins.visuals.warmup();
+  try {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+  } finally {
+    restorePickups?.();
+    restoreCoins();
+  }
+}
+
 async function prepareRace(load, label, settings, stillCurrent) {
   hud.hide(); hud.hideResults();
   hideIntroCard();
@@ -353,14 +380,16 @@ async function prepareRace(load, label, settings, stillCurrent) {
   try {
     const assetDeadline = new Promise(resolve => { assetTimeout = setTimeout(resolve, RACE_ASSET_WAIT_MS); });
     const raceMaterials = loadRaceMaterials();
+    hud.prepareItems();
     disposeWorld();
     const raceWorld = buildWorld({ mode: 'race', ...settings });
     world = raceWorld;
-    const raceVfx = raceWorld.effects?.unityVfx;
-    const vfxReady = raceVfx?.ready.catch(error => report('effects.load', error));
-    const primaryAssets = Promise.all([groundLoading, raceMaterials, vfxReady]);
-    await Promise.all([minimum, Promise.race([primaryAssets, assetDeadline])]);
-    raceVfx?.finishLoading();
+    const primaryAssets = Promise.all([groundLoading, raceMaterials]);
+    await Promise.all([
+      minimum,
+      warmupItemEffects(raceWorld, assetDeadline),
+      Promise.race([primaryAssets, assetDeadline]),
+    ]);
     raceWorld.materialsLocked = true;
   } finally { clearTimeout(assetTimeout); }
   return load === raceLoad && stillCurrent();
@@ -426,7 +455,7 @@ function showIntroCard() {
   const name = world.track?.name || t('grandCircuit');
   const d = ENGINE_CLASSES[world.difficulty];
   const assistLabel = world.driveMode === 'assist' ? ` · ${driveLabel(world.driveMode).toUpperCase()}` : '';
-  introCard.innerHTML = `<div class="ic-sub">${d} · ${lapCount(world.laps).toUpperCase()}${assistLabel}</div><div class="ic-name">${name}</div><div class="ic-skip">${t('skipIntro')}</div>`;
+  introCard.innerHTML = `<div class="ic-sub">${d} · ${lapCount(world.laps).toUpperCase()}${assistLabel}</div><div class="ic-name">${name}</div><div class="ic-skip">${t(touch?.enabled ? 'touchSkip' : 'skipIntro')}</div>`;
   introCard.classList.remove('show'); void introCard.offsetWidth; introCard.classList.add('show');
 }
 function hideIntroCard() { if (introCard) introCard.classList.remove('show'); }
@@ -489,12 +518,17 @@ bus.on('race:end', (d) => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// Keyboard (global)
+// Global controls
 // ---------------------------------------------------------------------------------------------
+function toggleMute() {
+  const muted = audio.toggleMute();
+  touch?.setMuted(muted);
+  hud.toast(t(muted ? 'soundOff' : 'soundOn'));
+}
+
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && !e.repeat) {
-    const muted = audio.toggleMute();
-    hud.toast(t(muted ? 'soundOff' : 'soundOn'));
+    toggleMute();
     return;
   }
   if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
@@ -742,6 +776,7 @@ async function boot() {
   await Promise.all([loadModules(), Promise.race([ground, groundBudget])]);
   clearTimeout(groundTimeout);
   if (mods.input && mods.input.InputController) input = safe('input.ctor', () => new mods.input.InputController());
+  if (input) touch = new TouchControls(uiRoot, input, hud.itemWrap.querySelector('.item-rack'), { pause, mute: toggleMute });
   if (mods.models && mods.models.createCharacterPortrait) {
     const fn = (c) => mods.models.createCharacterPortrait(c);
     safe('portraits', () => menu.setPortraitProvider(fn));

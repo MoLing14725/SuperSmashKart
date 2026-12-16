@@ -1,20 +1,21 @@
 import * as THREE from 'three';
-import { roadHalf } from './race-rules.js';
+import { ROAD_BANKS, roadHalf } from './race-rules.js';
 
 // Physics uses distance, lateral travel and clearance in the local road plane.
 // Each ring of the rendered deck and all objects on it share this moving frame.
 const BANKS = {
-  'iceland-lights':  { from:.616, to:.699, degrees:360, roll:true, colors:[0x4de4e2,0xaa8dff] },
-  'marrakesh-market':{ from:.627, to:.755, degrees:-78, colors:[0x39d3c7,0xffbc48] },
-  'rio-carnival':   { from:.226, to:.330, degrees:-86, hold:.22, colors:[0x55ffe1,0xffba45] },
-  'outback-rush':   { from:.618, to:.682, degrees:78, hold:.10, colors:[0xffcf62,0x5bdeff] },
-  'mexico-fiesta':  { from:.601, to:.693, degrees:75, hold:.12, colors:[0xff7aae,0xffe15b] },
+  'iceland-lights':  { degrees:360, roll:true, colors:[0x4de4e2,0xaa8dff] },
+  'marrakesh-market':{ degrees:-78, colors:[0x39d3c7,0xffbc48] },
+  'rio-carnival':   { degrees:-86, hold:.22, colors:[0x55ffe1,0xffba45] },
+  'outback-rush':   { degrees:78, hold:.10, colors:[0xffcf62,0x5bdeff] },
+  'mexico-fiesta':  { degrees:75, hold:.12, colors:[0xff7aae,0xffe15b] },
 };
 
 export function createRoadFrame(map, length, N, bend, project, tangentY) {
   const spec = BANKS[map];
   if (!spec) return null;
-  const {from,to,degrees,roll,colors,hold=0} = spec;
+  const [from,to] = ROAD_BANKS[map];
+  const {degrees,roll,colors,hold=0} = spec;
   const span = to-from, radians = THREE.MathUtils.degToRad(degrees);
   // Ease on and off the near-vertical wall, holding the bank through
   // the apex. The derivative vanishes at both ends of each transition.
@@ -61,6 +62,30 @@ export function createRoadFrame(map, length, N, bend, project, tangentY) {
     pivot.set(cx+rx*lat,y,cz+rz*lat).applyQuaternion(q);
     shift.set(cx+rx*lat*c, y-lat*Math.sin(r), cz+rz*lat*c).sub(pivot);
     return matrix.makeRotationFromQuaternion(q).setPosition(shift);
+  }
+
+  // Capture the actual lane after any contact displacement. project() reuses
+  // a scratch object, so save the basis before the next road query.
+  const lane = {};
+  function readLane(p,hint) {
+    const {rx,rz,lat} = project(p.x,p.z,hint,p.y);
+    lane.rx = rx;
+    lane.rz = rz;
+    lane.lat = lat;
+    lane.heading = Math.atan2(rz,-rx);
+    return lane;
+  }
+  function advance(kart,dt,start) {
+    const {position:p,velocity:v} = kart;
+    const lateral = start.lat + (start.rx*v.x + start.rz*v.z)*dt;
+    const next = project(p.x+v.x*dt,p.z+v.z*dt,kart.trackT,p.y);
+    p.x = next.cx + next.rx*lateral;
+    p.z = next.cz + next.rz*lateral;
+    // Rotate momentum with the road, without creating tire slip or changing speed.
+    const c = next.rx*start.rx + next.rz*start.rz;
+    const s = next.rx*start.rz - next.rz*start.rx;
+    kart.heading += Math.atan2(s,c);
+    v.set(c*v.x+s*v.z, v.y, c*v.z-s*v.x);
   }
 
   const changed = [], savedCamera = new THREE.Matrix4(), savedUp = new THREE.Vector3();
@@ -122,5 +147,5 @@ export function createRoadFrame(map, length, N, bend, project, tangentY) {
         {name:'bank-guide',receive:false});
     }
   }
-  return { first, last, sin, cos, at, render, trim };
+  return { first, last, sin, cos, at, render, trim, readLane, advance };
 }

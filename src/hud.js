@@ -40,16 +40,24 @@ function restartAnim(e, cls) {
 // Item icon art (canvas, no emoji)
 // ---------------------------------------------------------------------------------------------
 const iconCache = new Map();
-export function itemIcon(type) {
+function itemArt(type) {
   if (iconCache.has(type)) return iconCache.get(type);
   const c = document.createElement('canvas');
   c.width = c.height = 128;
-  const g = c.getContext('2d');
+  // Small, immutable CPU-side sprites. Readback from a GPU canvas can block
+  // behind the entire 3D frame when the roulette shows an icon for the first time.
+  const g = c.getContext('2d', { willReadFrequently: true });
   g.lineJoin = 'round'; g.lineCap = 'round';
   try { drawItem(g, type); } catch (e) { /* leave blank */ }
-  const url = c.toDataURL();
-  iconCache.set(type, url);
-  return url;
+  iconCache.set(type, c);
+  return c;
+}
+
+function badgeIcon(parent, type) {
+  const icon = el('canvas', '', parent);
+  icon.width = icon.height = 128;
+  icon.setAttribute('aria-hidden', 'true');
+  icon.getContext('2d').drawImage(itemArt(type), 0, 0);
 }
 
 function mushroom(g, x, y, s) {
@@ -290,11 +298,12 @@ export class HUD {
       const slot = el('div', i === 0 ? 'item-slot' : 'item-slot reserve', rack);
       slot.setAttribute('role', 'group');
       slot.setAttribute('aria-label', t(label));
-      const image = el('img', 'item-img', slot);
-      image.alt = '';
+      const image = el('canvas', 'item-img', slot);
+      image.width = image.height = 128;
+      image.setAttribute('role', 'img');
       image.style.visibility = 'hidden';
       const count = el('span', 'item-count', slot);
-      return { slot, image, count };
+      return { slot, image, ctx: image.getContext('2d'), count };
     });
     this.itemHint = el('div', 'item-hint', this.itemWrap, t('itemHint'));
     const effects = el('div', 'hud-powers', this.itemWrap);
@@ -305,10 +314,14 @@ export class HUD {
       dial.setAttribute('aria-label', t(name));
       dial.setAttribute('aria-valuemin', '0');
       dial.setAttribute('aria-valuemax', '100');
-      const icon = el('img', '', dial);
-      icon.alt = '';
-      icon.src = itemIcon(name);
-      return { dial, duration, percent: 0 };
+      // A single arc avoids rasterizing a new conic gradient at every tick.
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 42 42');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.innerHTML = '<circle cx="21" cy="21" r="19" pathLength="100" transform="rotate(-90 21 21)"/>';
+      dial.appendChild(svg);
+      badgeIcon(dial, name);
+      return { dial, ring: svg.firstElementChild, duration, percent: 0 };
     };
     this.shieldDial = powerTimer('shield', RACE_RULES.shieldTime);
     this.magnetDial = powerTimer('magnet', RACE_RULES.magnetTime);
@@ -335,9 +348,7 @@ export class HUD {
     this.coinMeter.setAttribute('aria-label', t('coins'));
     this.coinMeter.setAttribute('aria-valuemin', '0');
     this.coinMeter.setAttribute('aria-valuemax', String(RACE_RULES.coinCap));
-    const coin = el('img', '', this.coinMeter);
-    coin.alt = '';
-    coin.src = itemIcon('coin');
+    badgeIcon(this.coinMeter, 'coin');
     this.coinValue = el('span', '', this.coinMeter);
     el('small', '', this.coinMeter, '/' + RACE_RULES.coinCap);
     this.reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -420,7 +431,12 @@ export class HUD {
       }
     });
     on('item:got', ({ kart, slot }) => {
-      if (kart === this.player) restartAnim(this.itemSlots[slot === 1 ? 1 : 0].slot, 'got');
+      if (kart !== this.player || this.reduceMotion.matches) return;
+      const view = this.itemSlots[slot === 1 ? 1 : 0];
+      view.pop?.cancel();
+      view.pop = view.image.animate([
+        { transform: 'scale(.7)' }, { transform: 'scale(1.18)', offset: .6 }, { transform: 'scale(1)' },
+      ], { duration: 400, easing: 'cubic-bezier(.3,1.8,.5,1)' });
     });
     on('kart:hit', (d) => { if (d.kart && d.kart.isPlayer) restartAnim(this.root, 'shake'); });
     on('kart:driftStart', ({ kart }) => {
@@ -478,6 +494,13 @@ export class HUD {
     this.resetFrameSample();
   }
 
+  prepareItems() {
+    for (const type of ITEMS) itemArt(type);
+    // Warm the gradient stroke while hidden. A coin pouch can be the first
+    // boost, even before a normal speed arc has been painted.
+    this._drawSpeedo(35, true, null);
+  }
+
   reset({ player, track, laps }) {
     this.player = player;
     this.track = track;
@@ -491,7 +514,8 @@ export class HUD {
     this._standKey = '';
     this._rouletteTimer = 0;
     for (const item of this.itemSlots) {
-      item.slot.classList.remove('got', 'trailing');
+      item.pop?.cancel();
+      item.slot.classList.remove('trailing');
       this._drawItemSlot(item, null, 0, false);
     }
     this.itemHint.style.opacity = 0;
@@ -541,6 +565,7 @@ export class HUD {
   // ------------------------------------------------------------------ minimap
   _buildMinimap(track) {
     this.mapBg = null;
+    this.mapGuide = null;
     const mm = track && track.minimap;
     if (!mm || !mm.points || mm.points.length < 2) { this.mapWrap.style.display = 'none'; return; }
     this.mapWrap.style.display = '';
@@ -598,13 +623,24 @@ export class HUD {
       }
     }
     if (track.overpass) {
-      const decks = trace(bridgeSpans(points, scale, rw + 6, split?.cuts));
+      const spans = bridgeSpans(points, scale, rw + 6, split);
+      const decks = trace(spans.road), forks = trace(spans.lanes);
       g.lineCap = 'butt';
       for (const [color, edge] of [['#0c1830', 16], ['#fff', 6], ['#7994bc', 0]]) {
         g.strokeStyle = color;
         g.lineWidth = rw + edge;
         g.stroke(decks);
+        g.lineWidth = Math.max(6, rw / 2) + edge * .6;
+        g.stroke(forks);
       }
+      // Cache the actual lap order. A nearest-XZ lookup here would lead
+      // drivers onto a different deck at exactly the ambiguous junctions.
+      this.mapGuide = points.map((p,i) => {
+        const t = i/points.length;
+        if (split?.cuts.some(([a,b])=>t>=a && t<=b)) return null;
+        if (split?.islands.some(island=>Math.hypot(p.x-island.x,p.z-island.z)<island.radius+12)) return null;
+        return this._mp(p.x,p.z);
+      });
     }
     for (const p of split?.islands ?? []) {
       const [x,y] = this._mp(p.x,p.z);
@@ -638,11 +674,46 @@ export class HUD {
     return [m.ox + (x - m.minX) * m.scale, m.oz + (z - m.minZ) * m.scale];
   }
 
+  _drawMapGuide(g, t) {
+    const path = this.mapGuide;
+    if (!path || !Number.isFinite(t)) return;
+    const n = path.length, s = (t%1+1)%1*n, first = Math.floor(s);
+    const a = path[first], b = path[(first+1)%n];
+    if (!a || !b) return;
+    let x = a[0]+(b[0]-a[0])*(s-first), y = a[1]+(b[1]-a[1])*(s-first);
+    let left = 73, angle = 0;
+    g.beginPath();
+    g.moveTo(x,y);
+    for (let j=1; j<n && left>0; j++) {
+      const next = path[(first+j)%n];
+      if (!next) break;
+      const dx = next[0]-x, dy = next[1]-y, d = Math.hypot(dx,dy);
+      if (d<.001) continue;
+      const k = Math.min(1,left/d);
+      x += dx*k; y += dy*k;
+      angle = Math.atan2(dy,dx);
+      g.lineTo(x,y);
+      left -= d;
+    }
+    // Stop at the lip or split. Never draw a shortcut across open air.
+    if (left>37) return;
+    g.save();
+    g.lineCap = g.lineJoin = 'round';
+    g.globalAlpha = Math.min(1,(37-left)/18);
+    g.translate(x,y);
+    g.rotate(angle);
+    g.moveTo(-8,-6); g.lineTo(0,0); g.lineTo(-8,6);
+    g.lineWidth = 9; g.strokeStyle = '#16213c'; g.stroke();
+    g.lineWidth = 5; g.strokeStyle = '#ffdc63'; g.stroke();
+    g.restore();
+  }
+
   _drawMinimap(karts, player, time, itemSystem) {
     if (!this.mapBg) return;
     const g = this.mapCtx, W = this.mapCanvas.width;
     g.clearRect(0, 0, W, W);
     g.drawImage(this.mapBg, 0, 0);
+    this._drawMapGuide(g,player?.trackT);
     if (itemSystem && typeof itemSystem.getHazards === 'function') {
       let hz = null;
       try { hz = itemSystem.getHazards(); } catch (e) { hz = null; }
@@ -747,7 +818,7 @@ export class HUD {
     if (previous === undefined || this.reduceMotion.matches) return;
     this.coinAnim?.cancel();
     const lost = coins < previous;
-    this.coinAnim = this.coinMeter.animate([
+    this.coinAnim = this.coinValue.animate([
       { transform: 'none' },
       { transform: lost ? 'translate(-5px,4px) rotate(-5deg)' : 'translateY(-6px) scale(1.14)',
         color: lost ? '#ff6675' : '#fff186', offset: 0.28 },
@@ -761,17 +832,23 @@ export class HUD {
     if (percent === view.percent) return;
     if (!percent || !view.percent) view.dial.hidden = !percent;
     view.percent = percent;
-    view.dial.style.setProperty('--remaining', percent + '%');
+    view.ring.setAttribute('stroke-dasharray', percent + ' 100');
     view.dial.setAttribute('aria-valuenow', String(percent));
   }
 
   _drawItemSlot(view, item, count, spinning) {
     if (view.item === item && view.countValue === count && view.spinning === spinning) return;
+    if (item && view.item !== item) {
+      view.ctx.clearRect(0, 0, 128, 128);
+      view.ctx.drawImage(itemArt(item), 0, 0);
+    }
+    const rolling = view.spinning && spinning && !!view.item && !!item;
     view.item = item;
     view.countValue = count;
     view.spinning = spinning;
-    if (item) view.image.src = itemIcon(item);
-    view.image.alt = item && !spinning ? t(item) ?? '' : '';
+    if (rolling) return;
+    if (!item || spinning) view.pop?.cancel();
+    view.image.setAttribute('aria-label', item && !spinning ? t(item) ?? '' : '');
     view.image.style.visibility = item ? 'visible' : 'hidden';
     view.count.textContent = item && !spinning && count > 1 ? '×' + count : '';
     view.slot.classList.toggle('spinning', spinning);

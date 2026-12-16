@@ -85,21 +85,23 @@ function makeWorkshop(root, keep) {
   const cloud = keep(new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
   const frustum = new THREE.Frustum(), matrix = new THREE.Matrix4();
   const sphere = new THREE.Sphere();
-  function model(name, build, { shadow = false, flat = false, animate, vapor = false } = {}) {
+  function model(name, build, { shadow = false, flat = false, animate, vapor = false, water } = {}) {
     const copies = [];
     jobs.push(() => {
       if (!copies.length) return;
-      const geometry = keep(assemble(build));
-      const mesh = new THREE.InstancedMesh(geometry, vapor ? cloud : flat ? unlit : paint, copies.length);
+      const geometry = keep(water?.geometry ?? assemble(build));
+      const material = water ? keep(water.material) : vapor ? cloud : flat ? unlit : paint;
+      const mesh = new THREE.InstancedMesh(geometry, material, copies.length);
       mesh.name = name;
       mesh.castShadow = shadow;
       mesh.receiveShadow = shadow;
       // Compact each batch to the current view. This also keeps the complete
       // bank of windmills and distant sea stacks out of the shadow pass.
-      geometry.computeBoundingSphere();
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
       const bounds = geometry.boundingSphere;
       const radius = bounds.radius + bounds.center.length();
       const sync = (time, eye) => {
+        if (water) water.uniforms.clock.value = time;
         let count = 0;
         for (let i = 0; i < copies.length; i++) {
           const item = copies[i];

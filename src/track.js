@@ -303,6 +303,7 @@ export function createTrack(scene, renderer, circuit) {
   const through = fork && {px,pz,rx,rz,lo:fork[0],hi:fork[1]};
   const secondThrough = extra && {px,pz,rx,rz,lo:extra[0],hi:extra[1]};
   const proj = { a: 0, b: 1, f: 0, s: 0, lat: 0, y: 0, cx: 0, cz: 0, rx: 0, rz: 0, step: ds };
+  const frame = createRoadFrame(map,length,N,kS,project,ty);
   function project(x, z, hintT, y) {
     const i = nearest(x, z, hintT, y);
     const n = (i + 1) % N, p = (i - 1 + N) % N;
@@ -310,9 +311,10 @@ export function createTrack(scene, renderer, circuit) {
     const a = along >= 0 ? i : p, b = along >= 0 ? n : i;
     const sx = px[b] - px[a], sz = pz[b] - pz[a];
     let f;
-    if (route?.overpass) {
+    if (route?.overpass || (frame && i>=frame.first-1 && i<=frame.last+1)) {
       // Recover progress between the two horizontal cross sections. The
       // outer edge of a tight turn travels farther than its centreline.
+      // On banks this also makes a lane step and its projection inverses.
       const da = (x - px[a]) * rz[a] - (z - pz[a]) * rx[a];
       const db = (x - px[b]) * rz[b] - (z - pz[b]) * rx[b];
       f = clamp(da / (da - db || 1), 0, 1);
@@ -506,7 +508,6 @@ export function createTrack(scene, renderer, circuit) {
   }
 
   // ------------------------------------------------------------------ geometry helpers
-  const frame = createRoadFrame(map,length,N,kS,project,ty);
   // Extrude a cross-section polyline along samples [i0, i1] (i1 may exceed N; wraps).
   // profile(i) -> [[lat, dy], ...]; uv: across from `across` array or lateral/acrossScale;
   // along = (i - i0) * ds / alongScale * alongSign.
@@ -953,8 +954,8 @@ export function createTrack(scene, renderer, circuit) {
   const features = country ? addWorldFeatures(layout, extrude, addMesh, mat, track)
     : route && addAdventureFeatures(layout, extrude, addMesh, mat, track);
   let gliders;
-  const flowers = map === 'dutch-windmills' ? addFlowerIslands(layout, addMesh, mat, islands) : null;
-  if (islands && map !== 'dutch-windmills') createMedianArt(layout, addMesh, mat, islands);
+  const medianArt = map === 'dutch-windmills' ? addFlowerIslands(layout, addMesh, mat, islands)
+    : createMedianArt(layout, addMesh, mat, islands);
   const islandFork = !country && fork && createFork(layout, extrude, addMesh, mat, track);
   const secondFork = extra && createFork({ ...layout, fork:extra, branches:branches.extra, secondary:true }, extrude, addMesh, mat, track);
 
@@ -1021,7 +1022,7 @@ export function createTrack(scene, renderer, circuit) {
         for (const r of rampMeshes) r.top.visible = r.side.visible = activeAt(r.pattern, track.stage);
         features?.update(dt || 0, tt, camera);
         gliders?.update();
-        flowers?.update(dt || 0);
+        medianArt?.update(dt || 0, tt);
         islandFork?.update?.(dt || 0);
         secondFork?.update?.(dt || 0);
       } catch (e) {

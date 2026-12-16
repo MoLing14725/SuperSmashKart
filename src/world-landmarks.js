@@ -1,6 +1,7 @@
 // Model recipes use local +Z as the facade. Every solid in a recipe is
 // merged once and placed as one instance at each matching roadside site.
 import * as THREE from 'three';
+import { geyserWater } from './water-jets.js';
 import { ball, rod } from './adventure-scenery.js';
 
 const { sin,cos,PI } = Math;
@@ -437,17 +438,9 @@ districts['iceland-lights']=({model,row,random})=>{
       part(drum(0,1.1,2,5).translate(0,h+1,0).rotateZ(a),0xb8ffff,j,0,0);
     }
   },shadow);
-  const fountain=model('thermal-geysers',part=>{
-    const {post,orb}=tools(part);
-    post(0x86eaff,0,7,0,1.21,1.43,14);
-    for(let i=0;i<13;i++) {
-      const a=i*2.399;
-      orb(i%2?0x6ad4ff:ivory,cos(a)*2.24,7+i*.67,sin(a)*2.24,1.04,2.19,1.1);
-    }
-    orb(white,0,15,0,2.1,2.6,2.1);
-  },{flat:true,animate(o,p,t){o.scale.y*=.02+.96*Math.max(0,sin(t*1.31+p.phase))**2;}});
+  const fountain=model('thermal-geysers',null,{water:geyserWater(true)});
   row(25,37,8.1,basalt,.34,7);
-  row(70,25,4.1,fountain,.24,3);
+  row(70,25,4.1,(x,y,z,yaw,scale)=>fountain(x,y,z,yaw,scale*2.8),.24,3);
   row(16,20,4.35,ice,.18,2);
 };
 
