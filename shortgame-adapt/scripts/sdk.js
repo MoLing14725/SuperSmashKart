@@ -1289,12 +1289,6 @@
     port.addEventListener("close", revoke);
     post({ type: "confirm", key });
   }
-  window.addEventListener("keydown", (event) => {
-    if (!event.isTrusted || event.key !== "Escape" || event.repeat || document.pointerLockElement || document.fullscreenElement) return;
-    window.setTimeout(() => {
-      if (!event.defaultPrevented) post({ type: "escape" });
-    });
-  });
   window.addEventListener("message", connect);
   window.addEventListener("pagehide", revoke, { once: true });
   if (document.readyState === "complete") window.setTimeout(startHandshake);

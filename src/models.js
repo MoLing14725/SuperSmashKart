@@ -2,6 +2,8 @@
 // Everything is built from Three.js primitives + CanvasTextures. Static parts are merged per material
 // into cached templates (one template per character). Each wheel submits tire and alloy separately.
 import * as THREE from 'three';
+import { bikeBank, tireLift } from './bike-motion.js';
+import { unpackKit, livery, wheelFit } from './equipment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CHARACTERS, ITEM_TRAIL_DISTANCE, ITEM_TRAIL_HEIGHT } from './config.js';
@@ -91,11 +93,9 @@ const MAT = {
   get gunmetal() { return stdMat(0x5b626e, 0.32, 0.85, { envMapIntensity: 1.0 }, 'gun'); },
   get gold() { return stdMat(0xffc630, 0.22, 1.0, { envMapIntensity: 1.3 }, 'gold'); },
   get white() { return stdMat(0xffffff, 0.45, 0); },
-  get eyeWhite() { return stdMat(0xffffff, 0.2, 0, null, 'eye'); },
   get pupil() { return stdMat(0x0d0d12, 0.15, 0, null, 'pupil'); },
   get shine() { return basicMat(0xffffff); },
   get mouth() { return stdMat(0x7a1f2b, 0.5, 0); },
-  get blush() { return stdMat(0xff8a9a, 0.7, 0, { transparent: true, opacity: 0.55, depthWrite: false }, 'blush'); },
   get lens() { return stdMat(0xfffbe6, 0.1, 0, { emissive: 0xfff2b0, emissiveIntensity: 0.9 }, 'lens'); },
   get ivory() { return stdMat(0xfff3d6, 0.45, 0); },
   get cream() { return stdMat(0xfff1dc, 0.6, 0); },
@@ -389,8 +389,8 @@ function normChar(character) {
 // Kart dimensions
 // ---------------------------------------------------------------------------------------------
 const K = {
-  rearR: 0.33, rearW: 0.3, rearX: 0.66, rearZ: -0.7,
-  frontR: 0.28, frontW: 0.25, frontX: 0.64, frontZ: 0.74,
+  rearX: 0.66, rearZ: -0.7,
+  frontX: 0.64, frontZ: 0.74,
   wheelC: V3(0, 0.92, 0.28), wheelTilt: 0.75, wheelRad: 0.17,
   hip: V3(0, 0.5, -0.36),
   neck: V3(0, 0.55, 0.02),
@@ -427,32 +427,56 @@ function tireMat() {
 }
 
 const _wheelTpl = new Map();
-function wheelTemplate(R, W, rimColor, spokeColor) {
-  const key = `${R}:${W}:${rimColor}:${spokeColor}`;
+function wheelTemplate(R, W, rimColor, spokeColor, tires, bike) {
+  const key = `${R}:${W}:${rimColor}:${spokeColor}:${tires}:${bike}`;
   let t = _wheelTpl.get(key);
   if (t) return t;
   const b = new Builder();
-  b.add(tireGeometry(R, W), tireMat());
+  // The rubber crown, painted bands and lug tips all fit in the rolling radius.
+  const bands = tires === 1 || tires === 3;
+  const casing = R - (tires === 2 ? .03 : bands ? .012 : .008);
+  b.add(tireGeometry(casing, W), tires === 1 ? MAT.rubber : tireMat());
   const ri = R * 0.6;
+  if (tires === 2) {
+    const lugCenter = Math.sqrt(R*R - (R*.11)**2) - .017;
+    for (let i=0; i<16; i++) {
+      const a=i*TAU/16;
+      b.add(new THREE.BoxGeometry(W*.85,.034,R*.22),tireMat(),M([0,lugCenter*Math.cos(a),lugCenter*Math.sin(a)],[a,0,0]));
+    }
+  }
   // The recess, spoke and hub turn together. Bake their tints into one
   // lacquered mesh shared by both wheels on the same axle.
   const alloy = cached('wheel-enamel', () => new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.25, metalness: 0.16, envMap: envMap(), envMapIntensity: 0.82,
   }));
   const hub = (geo, color, transform) => b.add(geo, alloy, transform, color);
+  if (tires) {
+    rimColor = [0,0xffc623,0x505a79,0xff5546,0xfff2c9][tires];
+    spokeColor = [0,0x30283d,0xfba222,0xfff0a0,0x51b9bf][tires];
+    const face = W*.459;
+    hub(new THREE.TorusGeometry(.751*R, (tires === 4 ? .119 : .044)*R,8,30),rimColor,M([face,0,0],[0,PI/2,0]));
+    if (bands) {
+      for (const side of [-1,1]) hub(new THREE.TorusGeometry(R-.011,.011,6,36),rimColor,M([W*.195*side,0,0],[0,PI/2,0]));
+    }
+  }
+  if (bike) {
+    // Both sides of the center wheels are exposed.
+    hub(new THREE.TorusGeometry(ri*.86,.023,6,24),rimColor,M([-W*.46,0,0],[0,PI/2,0]));
+    hub(sphere(ri*.51,12,8),spokeColor,M([-W*.43,0,0],[0,0,0],[.37,1,1]));
+  }
   // rim barrel
   hub(new THREE.CylinderGeometry(ri * 1.01, ri * 1.01, W * 0.86, 28, 1, false), rimColor, M([0, 0, 0], [0, 0, PI / 2]));
   // dark recess ring on outer face
   hub(new THREE.TorusGeometry(ri * 0.82, ri * 0.1, 6, 24), 0x3c3450, M([W * 0.43, 0, 0], [0, PI / 2, 0]));
-  // 5-spoke star
+  const spokes = [5,8,6,3,4][tires];
   const pts = [];
-  for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU + PI / 2; const r = i % 2 ? ri * 0.36 : ri * 0.86; pts.push([Math.cos(a) * r, Math.sin(a) * r]); }
-  const spoke = new THREE.ExtrudeGeometry(roundedShape(pts, 0.02), { depth: 0.03, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 2, curveSegments: 4 });
+  for (let i = 0; i < spokes*2; i++) { const a = (i / (spokes*2)) * TAU + PI / 2; const r = i % 2 ? ri * 0.36 : ri * 0.86; pts.push([Math.cos(a) * r, Math.sin(a) * r]); }
+  const spoke = new THREE.ExtrudeGeometry(roundedShape(pts, 0.013), { depth: 0.03, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 2, curveSegments: 4 });
   hub(smoothCurvedPart(spoke), spokeColor, M([W * 0.4, 0, 0], [0, PI / 2, 0]));
   // chrome hub + lug nuts
   hub(sphere(ri * 0.32, 12, 8), 0xe2e9ff, M([W * 0.46, 0, 0], [0, 0, 0], [0.55, 1, 1]));
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * TAU;
+  for (let i = 0; i < spokes; i++) {
+    const a = (i / spokes) * TAU;
     hub(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 6), 0xe2e9ff, M([W * 0.45, Math.cos(a) * ri * 0.52, Math.sin(a) * ri * 0.52], [0, 0, PI / 2]));
   }
   // inner hub face
@@ -465,7 +489,146 @@ function wheelTemplate(R, W, rimColor, spokeColor) {
 // ---------------------------------------------------------------------------------------------
 // Kart chassis template (per character)
 // ---------------------------------------------------------------------------------------------
-function buildChassis(ch) {
+function addExhausts(b) {
+  // Twin exhausts
+  const dir = EXHAUST_AXIS;
+  for (const x of [-0.22, 0.22]) {
+    const start = V3(x, 0.52, -0.98);
+    const L = EXHAUST_LENGTH;
+    const mid = start.clone().addScaledVector(dir, L / 2);
+    const q = qFromTo(Y_UP, dir);
+    b.add(new THREE.CylinderGeometry(0.065, 0.065, L, 16, 1, true), MAT.chrome, MQ(mid, q));
+    const tip = start.clone().addScaledVector(dir, L);
+    b.add(new THREE.CylinderGeometry(0.09, 0.07, 0.08, 16, 1, true), MAT.chrome, MQ(tip.clone().addScaledVector(dir, -0.03), q));
+    b.add(new THREE.TorusGeometry(0.08, 0.014, 6, 16), MAT.chrome, MQ(exhaustMouth(x), qFromTo(Z_FWD, dir)));
+    b.add(new THREE.CircleGeometry(0.068, 16), MAT.rubber, MQ(tip.clone().addScaledVector(dir, -0.02), qFromTo(Z_FWD, dir)));
+  }
+}
+
+// New bodies share the same driver attachment points and exhaust geometry.
+// Keep the shells independent of paint so all eight drivers reuse one template.
+const bodyTemplates = new Map();
+function chassisTemplate(type, fit) {
+  // Only bodies with wheel covers need a different shape per tire.
+  const key = type < 3 ? type + ':' + fit.lift : type;
+  if (!bodyTemplates.has(key)) {
+    bodyTemplates.set(key, type ? customChassis(type,fit.lift) : buildChassis(fit));
+  }
+  return bodyTemplates.get(key);
+}
+
+function customChassis(type,lift) {
+  const b = new Builder();
+  const dark = MAT.chassis, alloy = MAT.chrome, gold = MAT.gold;
+  const lamp = basicMat(0xfff5cb), red = basicMat(0xff344e);
+  const box = (m,w,h,d,x,y,z,round=.035,pitch=0,roll=0) =>
+    b.add(new RoundedBoxGeometry(w,h,d,2,round),m,M([x,y,z],[pitch,0,roll]));
+  const oval = (m,x,y,z,w,h,d,pitch=0) => b.add(sphere(1,22,12),m,M([x,y,z],[pitch,0,0],[w,h,d]));
+  const bar = (m,r,a,c) => {
+    const u=V3(...a), v=V3(...c);
+    b.add(new THREE.CylinderGeometry(r,r,u.distanceTo(v),10),m,MQ(u.clone().lerp(v,.5),qFromTo(Y_UP,v.sub(u).normalize())));
+  };
+  const lens = (x,y,z,r,back=false) => {
+    const s=back?-1:1;
+    oval(alloy,x,y,z,r*1.24,r*1.24,r*.71);
+    oval(back?red:lamp,x,y,z+s*r*.45,r,r,r*.55);
+  };
+  const seat = type === 1 ? .38 : .69;
+  box(MAT.seat,seat,.15,.62,0,.48,-.28,.075);
+  if(type!==1) {
+    box(dark,.78,.14,1.96,0,.268,-.02,.058);
+    box(MAT.seat,.64,.48,.17,0,.658,-.614,.08,-.18);
+    for(const z of [-.7,.74]) bar(dark,.066,[-.69,.31,z],[.69,.31,z]);
+    box('paint',.88,.4,.59,0,.51,-.81,.1);
+    for(const s of [-1,1]) lens(s*.332,.59,-1.09,.071,true);
+    bar(dark,.046,[0,.63,.45],[0,.92,.28]);
+  }
+  if(type===1) {
+    // Compact sport bike, with a swept windshield and exposed swingarms.
+    box(dark,.38,.32,.99,0,.41,-.03,.108);
+    oval('paint',0,.66,.08,.288,.228,.482);
+    oval('accent',0,.748,.085,.105,.16,.43);
+    const tail = .058 + lift;
+    box('paint',.39,.16,.78,0,.745+tail,-.795,.079,.235);
+    box('accent',.344,.072,.59,0,.819+tail,-.829,.035,.235);
+    box(red,.236,.075,.068,0,.856+tail,-1.185);
+    const nose = .075 + lift;
+    oval('paint',0,.855+nose,.595,.315,.233,.456,.22);
+    oval(dark,0,1.016+nose,.528,.231,.136,.256,.42);
+    box('accent',.086,.046,.334,0,.986+nose,.821,.02,.48);
+    for(const s of [-1,1]) {
+      bar(gold,.038,[s*.154,.35,.825],[s*.154,.948,.367]);
+      bar(alloy,.048,[s*.154,.356,-.833],[s*.155,.427,-.02]);
+      box('paint',.118,.29,.73,s*.212,.46,.054,.057,-.21);
+      oval(dark,s*.27,.412,-.088,.056,.127,.127);
+      oval(gold,s*.313,.414,-.086,.019,.091,.091);
+      box(lamp,.16,.062,.07,s*.124,.844+nose,.998,.025,0,s*.28);
+      bar(dark,.038,[s*.152,.935,.372],[0,.931,.28]);
+    }
+    bar(dark,.052,[-.32,.36,.06],[.32,.36,.06]);
+  } else if(type===2) {
+    // Trail truck: skid guard, slotted radiator, tubular cage and roof spots.
+    box('paint',.955,.465,1.03,0,.576,.63,.103);
+    box('accent',.32,.043,.82,0,.81,.687,.019);
+    box(dark,.78,.244,.065,0,.559,1.136);
+    for(let i=-2;i<=2;i++) box(alloy,.03,.17,.049,i*.079,.56,1.18,.012);
+    box(dark,1.23,.162,.22,0,.343,1.204,.048);
+    box(alloy,.58,.117,.244,0,.354,1.212);
+    bar(dark,.053,[-.45,1.18,-.764],[.45,1.18,-.764]);
+    for(const s of [-1,1]) {
+      box('paint',.245,.36,.728,s*.427,.458,-.012,.08);
+      bar(gold,.041,[s*.56,.35,-.351],[s*.56,.35,.361]);
+      bar(dark,.054,[s*.444,.62,-.47],[s*.444,1.18,-.764]);
+      bar(dark,.048,[s*.444,1.18,-.764],[s*.444,.639,-1.034]);
+      lens(s*.344,.602,1.153,.103);
+      lens(s*.359,1.247,-.754,.088);
+      for(const z of [-.7,.74]) {
+        const arch = lift + (z < 0 ? .012 : -.045);
+        box('paint',.499,.124,.723,s*.608,.805+arch,z,.059);
+        box(dark,.486,.092,.753,s*.612,.75+arch,z,.042);
+      }
+    }
+  } else if(type===3) {
+    // Open-wheel single seater with a narrow nose and stacked aero planes.
+    oval('paint',0,.55,.654,.336,.222,.736,.185);
+    oval('accent',0,.607,.71,.085,.185,.654,.184);
+    box('paint',1.625,.091,.311,0,.251,1.218,.034,.14);
+    box('accent',1.516,.065,.145,0,.331,1.174,.031,.28);
+    box('paint',1.62,.111,.369,0,1.02,-1.059,.046,.13);
+    box('accent',1.55,.068,.198,0,.916,-1.09,.032);
+    for(const s of [-1,1]) {
+      box('paint',.353,.325,.695,s*.462,.452,-.005,.088);
+      box(dark,.217,.148,.112,s*.464,.472,.314);
+      box('accent',.078,.294,.396,s*.76,.325,1.209);
+      box('accent',.083,.35,.516,s*.776,1,-1.076,.034,0,-s*.128);
+      bar(dark,.047,[s*.25,.662,-.837],[s*.25,1,-1.054]);
+    }
+  } else {
+    // Rounded streamliner with recessed grille, white belt and twin tail fins.
+    oval('paint',0,.527,.661,.493,.255,.614);
+    box('accent',.773,.207,.16,0,.473,1.214,.075);
+    box(dark,.536,.124,.095,0,.482,1.279,.043);
+    for(let i=-3;i<=3;i++) box(alloy,.016,.103,.042,i*.061,.48,1.32,.008);
+    box(alloy,1.363,.1,.13,0,.31,1.229,.048);
+    const glass = stdMat(0x87e0fa,.17,.1,{ transparent:true, opacity:.51, depthWrite:false },'sunliner-glass');
+    box(glass,.774,.214,.021,0,.809,.416,.01,-.43);
+    bar(alloy,.019,[-.386,.904,.372],[.386,.904,.372]);
+    for(const s of [-1,1]) {
+      oval('paint',s*.557,.612,.763,.253,.205,.432,.03);
+      oval('paint',s*.569,.645,-.699,.255,.223,.491,-.04);
+      box('paint',.268,.323,1.07,s*.455,.455,.008,.121);
+      box('accent',.095,.084,1.609,s*.565,.549,0,.039);
+      oval('accent',s*.58,.801,-.848,.073,.185,.365,.434);
+      lens(s*.549,.628,1.131,.125);
+      lens(s*.558,.715,-1.132,.086,true);
+      bar(alloy,.023,[s*.394,.713,.46],[s*.386,.904,.372]);
+    }
+  }
+  addExhausts(b);
+  return b.build();
+}
+
+function buildChassis(fit) {
   const b = new Builder();
   const ext = (shape, depth, bev) => new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 4, curveSegments: 10 });
 
@@ -528,19 +691,7 @@ function buildChassis(ch) {
     b.add(new THREE.CylinderGeometry(0.075, 0.075, 0.02, 16), MAT.chassis, M([x, 0.835, -0.86]));
   }
   b.add(new THREE.TorusGeometry(0.1, 0.03, 8, 20), MAT.chrome, M([0, 0.8, -0.72], [PI / 2 - 0.2, 0, 0]));
-  // Twin exhausts
-  const dir = EXHAUST_AXIS;
-  for (const x of [-0.22, 0.22]) {
-    const start = V3(x, 0.52, -0.98);
-    const L = EXHAUST_LENGTH;
-    const mid = start.clone().addScaledVector(dir, L / 2);
-    const q = qFromTo(Y_UP, dir);
-    b.add(new THREE.CylinderGeometry(0.065, 0.065, L, 16, 1, true), MAT.chrome, MQ(mid, q));
-    const tip = start.clone().addScaledVector(dir, L);
-    b.add(new THREE.CylinderGeometry(0.09, 0.07, 0.08, 16, 1, true), MAT.chrome, MQ(tip.clone().addScaledVector(dir, -0.03), q));
-    b.add(new THREE.TorusGeometry(0.08, 0.014, 6, 16), MAT.chrome, MQ(exhaustMouth(x), qFromTo(Z_FWD, dir)));
-    b.add(new THREE.CircleGeometry(0.068, 16), MAT.rubber, MQ(tip.clone().addScaledVector(dir, -0.02), qFromTo(Z_FWD, dir)));
-  }
+  addExhausts(b);
   // Spoiler
   {
     const wing = roundedShape([[-0.18, -0.02], [0.18, -0.03], [0.2, 0.02], [-0.16, 0.05]], 0.02);
@@ -560,22 +711,25 @@ function buildChassis(ch) {
   const tailLight = stdMat(0xff305d, 0.23, 0.03, { emissive: 0xff1739, emissiveIntensity: 2.45 }, 'rearLens');
   for (const sx of [-1, 1]) {
     // Roll both lips of the mudguard into the wheel arch.
-    const fr = K.rearR + 0.084, half = K.rearW / 2;
+    const axle = fit.rear.radius - fit.lift;
+    const fr = fit.rear.radius + 0.084, half = fit.rear.width / 2;
     const arch = new THREE.LatheGeometry([
       new THREE.Vector2(fr - 0.06, -half - 0.05), new THREE.Vector2(fr - 0.016, -half - 0.032),
       new THREE.Vector2(fr, -half + 0.036), new THREE.Vector2(fr, half - 0.036),
       new THREE.Vector2(fr - 0.016, half + 0.032), new THREE.Vector2(fr - 0.06, half + 0.05),
     ], 18, 0.25, 2.35);
-    b.add(arch, 'paint', M([sx * K.rearX, K.rearR, K.rearZ], [0, 0, PI / 2]));
-    b.add(new THREE.TorusGeometry(fr - 0.049, 0.018, 5, 20, 2.35), 'accent', M([sx * (K.rearX + half + 0.049), K.rearR, K.rearZ], [0, -PI / 2, 0.25, 'YXZ']));
+    b.add(arch, 'paint', M([sx * K.rearX, axle, K.rearZ], [0, 0, PI / 2]));
+    b.add(new THREE.TorusGeometry(fr - 0.049, 0.018, 5, 20, 2.35), 'accent', M([sx * (K.rearX + half + 0.049), axle, K.rearZ], [0, -PI / 2, 0.25, 'YXZ']));
+    // Mount the light cluster on the trailing lip, clear of the rotating tire.
     const pod = sx * K.rearX;
-    b.add(new RoundedBoxGeometry(0.453, 0.321, 0.348, 3, 0.138), 'paint', M([pod, 0.551, -0.943]));
-    b.add(new RoundedBoxGeometry(0.362, 0.184, 0.152, 2, 0.074), MAT.chassis, M([pod, 0.54, -1.054]));
-    for (const dx of [-0.079, 0.079]) {
+    const y = axle + fr * .50, z = K.rearZ - fr;
+    b.add(new RoundedBoxGeometry(.397,.221,.184,3,.076), 'paint', M([pod,y,z]));
+    b.add(new RoundedBoxGeometry(.35,.172,.06,2,.029), MAT.chassis, M([pod,y,z-.078]));
+    for (const dx of [-.079, .079]) {
       const x = pod + dx;
-      b.add(new THREE.TorusGeometry(0.069, 0.009, 5, 16), MAT.chrome, M([x, 0.54, -1.131]));
-      b.add(new THREE.TorusGeometry(0.045, 0.018, 6, 16), tailLight, M([x, 0.54, -1.139]));
-      b.add(new THREE.CircleGeometry(0.018, 12), MAT.lens, M([x, 0.54, -1.138], [0, PI, 0]));
+      b.add(new THREE.TorusGeometry(.069,.009,5,16), MAT.chrome, M([x,y,z-.109]));
+      b.add(new THREE.TorusGeometry(.045,.018,6,16), tailLight, M([x,y,z-.117]));
+      b.add(new THREE.CircleGeometry(.018,12), MAT.lens, M([x,y,z-.116],[0, PI, 0]));
     }
   }
   // Rear bumper
@@ -594,6 +748,19 @@ function buildChassis(ch) {
 }
 
 // Steering wheel (rotating part)
+function bikeBars(ch, st) {
+  const b = new Builder();
+  const glove = st.gloves ? MAT.white : stdMat(ch.skin,.6);
+  b.add(new THREE.CylinderGeometry(.033,.033,.596,12), MAT.chrome, M([0,0,0],[0,0,PI/2]));
+  for(const s of [-1,1]) {
+    b.add(new THREE.CylinderGeometry(.044,.044,.148,10),MAT.rubber,M([s*.256,0,0],[0,0,PI/2]));
+    for(let i=-1;i<=1;i++) b.add(sphere(.025,10,6),glove,M([s*.22+i*.034,.033,.033]));
+    b.add(sphere(.071,14,10),glove,M([s*.223,.014,-.012]));
+    b.add(sphere(.034,10,6),glove,M([s*.184,.062,-.032]));
+  }
+  return b.build();
+}
+
 function buildSteeringWheel(ch, st) {
   const b = new Builder();
   b.add(new THREE.TorusGeometry(K.wheelRad, 0.028, 10, 28), MAT.rubber);
@@ -606,6 +773,7 @@ function buildSteeringWheel(ch, st) {
   const handMat = st.gloves ? MAT.white : stdMat(ch.skin, 0.6);
   for (const ph of [0.35, PI - 0.35]) {
     const p = V3(Math.cos(ph) * K.wheelRad, Math.sin(ph) * K.wheelRad, -0.03);
+    for (let i=-1;i<=1;i++) b.add(sphere(.025,10,6),handMat,M([p.x*1.22,p.y+i*.032,p.z+.014]));
     b.add(sphere(0.064, 16, 12), handMat, M([p.x, p.y, p.z], [0, 0, 0], [1, 1, 0.85]));
     b.add(sphere(0.03, 10, 8), handMat, M([p.x * 0.8, p.y + 0.045, p.z - 0.035]));
   }
@@ -613,7 +781,7 @@ function buildSteeringWheel(ch, st) {
 }
 
 // Driver torso (lean group, pivot at hips)
-function buildTorso(ch, st) {
+function buildTorso(ch, st, bike = false) {
   const b = new Builder();
   const wide = st.wide || 1;
   const pants = stdMat(hexShift(ch.color, 0.55, 0.9), 0.65);
@@ -630,15 +798,31 @@ function buildTorso(ch, st) {
     b.add(sphere(0.25, 24, 16, 0, TAU, PI * 0.45, PI * 0.55), pants, M([0, 0.3, 0], [0, 0, 0], [1.08 * wide, 1.14, 0.95]));
   }
   if (st.vest) b.add(sphere(0.275, 24, 16, PI * 0.15, PI * 0.7, 0.3, PI * 0.45), MAT.white, M([0, 0.3, 0], [0, 0, 0], [1.08, 1.13, 0.95]));
-  // shoulders
-  for (const sx of [-1, 1]) b.add(sphere(0.1, 14, 10), 'paint', M([sx * 0.25 * wide, 0.44, 0.02]));
+  // Racing harness, collar piping and centre zip.
+  b.add(new THREE.TorusGeometry(.166,.024,8,24),'accent',M([0,.516,0],[PI/2,0,0]));
+  for (const sx of [-1,1]) {
+    b.add(sphere(.098,16,10),'paint',M([sx*.25*wide,.437,.022]));
+    b.add(sphere(.105,16,7,0,TAU,0,1.49),'accent',M([sx*.25*wide,.44,.022],[0,0,-sx*.33],[1,.985,1]));
+    for (const back of [1,-1]) {
+      b.add(detailArc([[.178*sx*wide,.513,back*.078],[.119*sx*wide,.427,back*.199],
+        [.078*sx*wide,.323,back*.234],[.071*sx*wide,.225,back*.225]],.025),pants);
+      b.add(detailArc([[.175*sx*wide,.513,back*.093],[.115*sx*wide,.427,back*.218],
+        [.081*sx*wide,.323,back*.253],[.068*sx*wide,.225,back*.244]],.011),'accent');
+    }
+  }
+  b.add(detailArc([[0,.535,.158],[0,.421,.23],[0,.311,.25]],.009),pants);
+  b.add(new RoundedBoxGeometry(.033,.057,.02,1,.008),MAT.gold,M([0,.469,.22]));
   // legs toward pedals
   for (const sx of [-1, 1]) {
-    const hipP = V3(sx * 0.13, 0.08, 0.05), knee = V3(sx * 0.16, 0.2, 0.45), foot = V3(sx * 0.14, 0.02, 0.8);
+    const hipP = V3(sx * 0.13, 0.08, 0.05);
+    const knee = bike ? V3(sx*.322,.154,.453) : V3(sx*.16,.2,.45);
+    const foot = bike ? V3(sx*.304,-.157,.274) : V3(sx*.14,.02,.8);
     const seg = (a0, a1, r) => { const d = a1.clone().sub(a0); b.add(new THREE.CapsuleGeometry(r, d.length(), 4, 10), pants, MQ(a0.clone().add(a1).multiplyScalar(0.5), qFromTo(Y_UP, d))); };
     seg(hipP, knee, 0.095);
     seg(knee, foot, 0.08);
-    b.add(sphere(0.09, 12, 8), stdMat(0x5a3a22, 0.6), M([foot.x, foot.y + 0.02, foot.z + 0.04], [0, 0, 0], [1, 0.8, 1.3]));
+    b.add(sphere(.099,16,10),'paint',M([foot.x,foot.y+.017,foot.z+.033],[0,0,0],[1,.86,1.51]));
+    b.add(sphere(.096,14,8),'accent',M([foot.x,foot.y-.028,foot.z+.038],[0,0,0],[1,.46,1.53]));
+    b.add(sphere(.096,14,8),pants,M([foot.x,foot.y-.05,foot.z+.038],[0,0,0],[1,.34,1.47]));
   }
   // turtle shell on back
   if (ch.hat === 'shell') {
@@ -675,23 +859,82 @@ function buildTorso(ch, st) {
   return b.build();
 }
 
-function addEye(b, dir, R, st, opts = {}) {
-  const pos = dir.clone().multiplyScalar(R * 0.93);
-  const s = opts.scale || 1;
-  b.push(MQ(pos, faceDir(dir, opts.roll || 0), s));
-  b.add(sphere(1, 20, 14), MAT.eyeWhite, M([0, 0, 0], [0, 0, 0], [0.078, 0.1, 0.045]));
-  b.add(sphere(1, 16, 12), stdMat(st.eye, 0.25, 0, null, 'iris'), M([0, -0.008, 0.024], [0, 0, 0], [0.056, 0.07, 0.03]));
-  b.add(sphere(1, 12, 10), MAT.pupil, M([0, -0.01, 0.037], [0, 0, 0], [0.03, 0.042, 0.02]));
-  b.add(sphere(0.016, 8, 6), MAT.shine, M([0.018, 0.022, 0.05]));
-  b.add(sphere(0.008, 6, 4), MAT.shine, M([-0.016, -0.03, 0.05]));
-  if (st.lashes) {
-    const side = opts.side || 1;
-    for (let i = 0; i < 2; i++) {
-      const a = PI / 2 - side * (0.55 + i * 0.4);
-      b.add(new THREE.CapsuleGeometry(0.008, 0.028, 2, 6), MAT.pupil, M([Math.cos(a) * 0.088, Math.sin(a) * 0.108, 0.012], [0, 0, a - PI / 2]));
+// Paint iris depth, highlights and lashes directly on the curved eye surface.
+// One batch for both eyes replaces the separate sclera, iris and pupil meshes.
+function addEyes(b, st, R, pitch) {
+  const key = 'eyes:' + st.eye + ':' + !!st.lashes;
+  const mat = cached(key, () => {
+    const map = cachedTex(key, (g,w,h) => {
+      const oval = (x,y,rx,ry,fill) => {
+        g.fillStyle = fill;
+        g.beginPath(); g.ellipse(x,y,rx,ry,0,0,TAU); g.fill();
+      };
+      // Offset each iris inwards and keep both catchlights on the same side.
+      for (const side of [-1,1]) {
+        g.save(); g.translate(side===1 ? 384 : 128,128);
+        const sclera=g.createLinearGradient(0,-128,0,120);
+        sclera.addColorStop(0,'#9787ad'); sclera.addColorStop(.4,'#fffaff'); sclera.addColorStop(1,'#f1f8ff');
+        g.fillStyle=sclera; g.fillRect(-128,-128,256,256);
+        g.save(); g.translate(-side*11,3); g.scale(.91,.918);
+        const iris = g.createLinearGradient(0,-92,0,95);
+        iris.addColorStop(0,'#19132d'); iris.addColorStop(.52,css(st.eye));
+        iris.addColorStop(1,cssShift(st.eye,1.15,1,.19));
+        oval(0,0,89,104,'#241934'); oval(0,1,79,96,iris);
+        oval(0,-10,52,73,'#17112b');
+        oval(30,-53,26,23,'#fff'); oval(-39,33,11,12,'#f5fcff'); oval(49,54,9,8,'#fff8');
+        g.restore();
+        g.fillStyle='#28192c'; g.beginPath();
+        g.moveTo(-128,3); g.bezierCurveTo(-98,-142,98,-142,128,3);
+        g.lineTo(128,-128); g.lineTo(-128,-128); g.fill(); g.restore();
+      }
+    },512,256);
+    return new THREE.MeshStandardMaterial({map,roughness:.41,emissive:0xffffff,emissiveMap:map,emissiveIntensity:.19});
+  });
+  for (const side of [-1,1]) {
+    const d=dirYP(side*.345,pitch);
+    b.push(MQ(d.clone().multiplyScalar(R*.955),faceDir(d,side*.048)));
+    const lens=sphere(1,24,9,0,TAU,0,PI/2).rotateX(PI/2);
+    const {uv,position}=lens.attributes;
+    for(let i=0;i<uv.count;i++) uv.setXY(i,(side > 0 ? .75 : .25)+position.getX(i)*.247,.5+position.getY(i)*.496);
+    const h=st.snout ? .09 : .091;
+    b.add(lens,mat,M([0,0,0],[0,0,0],[.08,h,.039]));
+    if (st.lashes) {
+      for (let i=0;i<2;i++) {
+        b.add(new THREE.CapsuleGeometry(.008,.026,2,6),MAT.pupil,
+          M([side*(.056+i*.017),.075-i*.017,.012],[0,0,-side*(.6+.35*i)]));
+      }
     }
+    b.pop();
   }
-  b.pop();
+}
+
+function cheeks(ch,st) {
+  // Canvas UVs match the head sphere. Soft blush, freckles and the hat shadow
+  // stay flush with the surface from every camera angle.
+  return cached('cheeks:'+ch.id,()=>{
+    const map=cachedTex('face:'+ch.id,(g,w,h)=>{
+      g.fillStyle=css(ch.skin); g.fillRect(0,0,w,h);
+      const rim=g.createLinearGradient(0,0,0,h);
+      rim.addColorStop(.21,'#591f4766'); rim.addColorStop(.4,'#99163c16');
+      rim.addColorStop(.53,'#ffa36200'); rim.addColorStop(.83,'#bc4b342c');
+      g.fillStyle=rim; g.fillRect(0,0,w,h);
+      for (const side of [-1,1]) {
+        g.save(); g.translate(w/4,h/2); g.scale(side,1);
+        const blush=g.createRadialGradient(117,37,3,117,37,51);
+        blush.addColorStop(0,st.snout?'#fa986f77':'#fc716d95'); blush.addColorStop(1,'#ff7e6800');
+        g.fillStyle=blush; g.fillRect(54,-24,132,121);
+        if (st.freckles || st.pigtails) for (const [x,y] of [[99,29],[118,20],[123,39],[142,32]]) {
+          g.fillStyle='#a44237a9';g.beginPath();g.arc(x,y,st.freckles?5:3,0,TAU);g.fill();
+        }
+        g.restore();
+      }
+    },1024,512);
+    return new THREE.MeshStandardMaterial({map,roughness:.67,emissiveMap:map,emissive:0xffffff,emissiveIntensity:.24});
+  });
+}
+
+function detailArc(points,r,n=10) {
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p=>V3(...p))),n,r,6,false);
 }
 
 // Head (pivot at neck); head centre at (0, 0.28, 0)
@@ -700,55 +943,71 @@ function buildHead(ch, st) {
   const R = K.headR;
   const skin = stdMat(ch.skin, 0.6, 0, { envMapIntensity: 0.35, emissive: hexShift(ch.skin, 0.5, 1.1), emissiveIntensity: 0.18 }, 'skin');
   b.push(M([0, 0.28, 0]));
-  b.add(sphere(R, 36, 26), skin);
+  b.add(sphere(R, 40, 28), cheeks(ch,st));
   // neck
   b.add(new THREE.CylinderGeometry(0.1, 0.12, 0.14, 12), skin, M([0, -0.27, 0]));
 
-  const eyeYaw = 0.34, eyePitch = st.snout === 'dino' ? 0.34 : st.snout ? 0.2 : 0.06;
-  addEye(b, dirYP(eyeYaw, eyePitch), R, st, { side: 1, roll: 0.06 });
-  addEye(b, dirYP(-eyeYaw, eyePitch), R, st, { side: -1, roll: -0.06 });
-
-  // brows
-  if (st.brows === 'grumpy' || st.brows === 'dino') {
-    const bm = st.brows === 'dino' ? stdMat(hexShift(ch.skin, 0.6), 0.6) : stdMat(st.hair || 0x222222, 0.7);
-    for (const sx of [-1, 1]) {
-      const d = dirYP(sx * 0.33, eyePitch + 0.24);
-      b.add(new THREE.CapsuleGeometry(0.034, 0.11, 4, 8), bm, MQ(d.clone().multiplyScalar(R * 1.0), faceDir(d, sx * (PI / 2 - 0.35))));
+  const eyePitch = st.snout === 'dino' ? .354 : st.snout ? .226 : ch.hat === 'mushroom' ? -.057 : .021;
+  addEyes(b, st, R, eyePitch);
+  if (ch.hat !== 'mushroom' && ch.hat !== 'shell') {
+    const bold = !!st.brows;
+    const ink = st.brows === 'dino' ? hexShift(ch.skin,.36) : st.longHair ? 0xac5c2a : st.hair;
+    for (const s of [-1,1]) {
+      const height=st.snout ? .179 : .103;
+      b.add(detailArc([[.041*s,height,.287],[s*.104,height+(bold ? .028 : .022),.261],
+        [s*.167,height+(bold ? .029 : .004),.226]].map(([x,y,z])=>[x,y,z-(st.snout ? .05 : 0)]),bold ? .017 : .009),stdMat(ink,.67));
     }
   }
 
-  if (st.snout === 'dino') {
-    b.add(sphere(1, 28, 18), skin, M([0, -0.07, 0.2], [0.1, 0, 0], [0.24, 0.17, 0.2]));
-    for (const sx of [-1, 1]) b.add(sphere(0.022, 8, 6), MAT.pupil, M([sx * 0.07, -0.02, 0.385]));
-    // grin
-    b.add(new THREE.TorusGeometry(0.11, 0.016, 6, 20, PI * 0.8), MAT.mouth, M([0, -0.06, 0.345], [0.35, 0, PI + PI * 0.1], [1, 0.55, 1]));
-    b.add(new THREE.ConeGeometry(0.018, 0.04, 6), MAT.white, M([0.055, -0.115, 0.37], [PI - 0.3, 0, 0]));
-    b.add(new THREE.ConeGeometry(0.018, 0.04, 6), MAT.white, M([-0.055, -0.115, 0.37], [PI - 0.3, 0, 0]));
-  } else if (st.snout === 'beak') {
-    b.add(sphere(1, 24, 16), skin, M([0, -0.08, 0.2], [0.15, 0, 0], [0.19, 0.13, 0.17]));
-    b.add(new THREE.TorusGeometry(0.1, 0.014, 6, 18, PI * 0.8), MAT.mouth, M([0, -0.07, 0.3], [0.45, 0, PI + PI * 0.1], [1, 0.6, 1]));
-    for (const sx of [-1, 1]) b.add(sphere(0.016, 8, 6), MAT.pupil, M([sx * 0.05, -0.02, 0.365]));
+  if (st.snout) {
+    const rex = st.snout === 'dino';
+    const jaw = rex ? skin : stdMat(0xffc260,.57);
+    const h=rex ? .153 : .122;
+    const rx=rex ? .23 : .185;
+    const rz=rex ? .192 : .163;
+    b.add(sphere(1,28,18),jaw,M([0,-.076,.201],[0,0,0],[rx,h,rz]));
+    // Follow the muzzle surface, including the corners of the smile.
+    const lip = [];
+    for (let i=-5; i<=5; i++) {
+      const t = i/5;
+      const x=rx*t*.79, y=h*(t*t*.27-.27);
+      lip.push([x,y-.076,.204+rz*Math.sqrt(1-(x/rx)**2-(y/h)**2)]);
+    }
+    b.add(detailArc(lip,.009,22),MAT.mouth);
+    for(const side of [-1,1]) {
+      b.add(sphere(.017,10,8),MAT.pupil,M([side*rx*.293,-.019,.2+rz*(rex ? .881 : .836)]));
+      if (rex) {
+        b.add(new THREE.ConeGeometry(.018,.041,10),MAT.ivory,M([side*.105,-.126,.366],[PI-.13,0,side*.16]));
+        for (const [x,y,r] of [[.193,-.042,.019],[.201,-.015,.01],[.211,-.072,.011]]) {
+          const z=.201+rz*Math.sqrt(1-(x/rx)**2-((y+.076)/h)**2);
+          const n=V3(side*x/rx**2,(y+.076)/h**2,(z-.201)/rz**2).normalize();
+          b.add(sphere(1,10,6),stdMat(0x72b44c,.54),MQ([side*x,y,z],faceDir(n),[r,r,.004]));
+        }
+      }
+    }
   } else {
     // nose
     const nr = st.bigNose ? 0.085 : 0.05;
     const nd = dirYP(0, -0.12);
     b.add(sphere(nr, 16, 12), stdMat(hexShift(ch.skin, 0.94, 1.2), 0.55), MQ(nd.clone().multiplyScalar(R * 0.98), faceDir(nd), [1, 0.9, 1]));
-    // smile
-    const md = dirYP(0, -0.4);
-    b.add(new THREE.TorusGeometry(0.065, 0.014, 6, 16, PI), st.lips ? stdMat(0xd81b60, 0.4) : MAT.mouth, MQ(md.clone().multiplyScalar(R * 0.96), faceDir(md, PI), [1, 0.8, 1]));
-    // ears
-    for (const sx of [-1, 1]) b.add(sphere(0.07, 12, 10), skin, M([sx * R * 0.95, -0.02, 0.0], [0, 0, 0], [0.55, 1, 0.8]));
-  }
-  // blush
-  for (const sx of [-1, 1]) {
-    const d = dirYP(sx * 0.62, -0.18);
-    b.add(new THREE.CircleGeometry(0.05, 16), MAT.blush, MQ(d.clone().multiplyScalar(R * 1.004), faceDir(d)));
-  }
-  if (st.freckles) {
-    const fm = stdMat(hexShift(ch.skin, 0.72, 1.3), 0.7);
-    for (const [yw, pt] of [[0.5, -0.1], [0.58, -0.05], [0.63, -0.14], [-0.5, -0.1], [-0.58, -0.05], [-0.63, -0.14]]) {
-      const d = dirYP(yw, pt);
-      b.add(new THREE.CircleGeometry(0.012, 8), fm, MQ(d.clone().multiplyScalar(R * 1.004), faceDir(d)));
+    const large=st.mustache==='big';
+    const md = dirYP(0, large ? -.545 : st.mustache ? -.473 : -.395);
+    b.push(MQ(md.clone().multiplyScalar(R*.979),faceDir(md)));
+    const lips=st.lips ? stdMat(0xc63160,.5) : MAT.mouth;
+    if (st.freckles || st.pigtails || st.vest) {
+      const smile = new THREE.Shape();
+      smile.moveTo(-.061,.016);
+      smile.quadraticCurveTo(0,-.003,.061,.016);
+      smile.bezierCurveTo(.038,-.052,-.042,-.052,-.061,.016);
+      b.add(new THREE.ShapeGeometry(smile,10),lips,M([0,0,.011]));
+      b.add(sphere(1,12,6),stdMat(0xf56877,.6),M([0,-.022,.012],[0,0,0],[.029,.008,.003]));
+    } else {
+      b.add(detailArc([[-.059,.017,0],[-.023,-.007,.009],[.026,-.004,.009],[.058,.021,0]],.008),lips);
+    }
+    b.pop();
+    for (const s of [-1,1]) {
+      b.add(sphere(.072,16,10),skin,M([s*.291,-.028,.014],[0,s*.15,0],[.74,1,.73]));
+      b.add(sphere(.041,12,8),stdMat(hexShift(ch.skin,.74,1.28),.66),M([s*.329,-.026,.029],[0,s*.35,0],[.33,1,.7]));
     }
   }
   // mustache
@@ -756,71 +1015,116 @@ function buildHead(ch, st) {
     const big = st.mustache === 'big';
     const mm = stdMat(st.hair || 0x3b2a1a, 0.8);
     for (const sx of [-1, 1]) {
-      const d = dirYP(sx * (big ? 0.2 : 0.15), -0.25);
+      const d = dirYP(sx * (big ? .237 : .16), big ? -.335 : -.265);
       const p = d.clone().multiplyScalar(R * (big ? 1.0 : 0.99));
-      b.add(sphere(1, 14, 10), mm, MQ(p, faceDir(d, sx * (big ? -0.5 : -0.3)), big ? [0.12, 0.05, 0.05] : [0.075, 0.035, 0.035]));
-      if (big) b.add(sphere(1, 10, 8), mm, MQ(p.clone().add(V3(sx * 0.1, 0.03, -0.02)), faceDir(d, sx * 0.6), [0.06, 0.035, 0.035]));
+      b.add(sphere(1, 14, 10), mm, MQ(p, faceDir(d, sx * (big ? -0.5 : -0.3)), big ? [.095,.04,.045] : [.071,.027,.033]));
+      if (big) b.add(sphere(1, 10, 8), mm, MQ(p.clone().add(V3(sx*.095,.026,-.043)), faceDir(d, sx * 0.6), [0.06, 0.035, 0.035]));
     }
   }
 
   // hair
   if (st.hair !== undefined && ch.hat !== 'mushroom') {
     const hm = stdMat(st.hair, 0.37, 0, { envMapIntensity: 0.73 }, 'hair');
-    // back of head
-    b.add(sphere(R * 1.045, 28, 18, PI * 0.95, PI * 1.1, 0, PI * 0.68), hm);
-    if (ch.hat === 'crown' || ch.hat === 'bow') {
-      // top & fringe
-      b.add(sphere(R * 1.05, 28, 14, 0, TAU, 0, PI * 0.28), hm);
-      for (let i = -2; i <= 2; i++) {
-        const d = dirYP(i * 0.28, 0.62);
-        b.add(sphere(1, 10, 8), hm, MQ(d.clone().multiplyScalar(R * 0.96), faceDir(d, i * 0.2), [0.09, 0.07, 0.06]));
+    const highlight = stdMat(hexShift(st.hair,1.34,1,.014), .44);
+    const lock=(x,y,z,rx,ry,rz,roll=0,mat=hm,yaw=0)=>
+      b.add(sphere(1,16,10),mat,M([x,y,z],[0,yaw,roll],[rx,ry,rz]));
+    const styled = st.longHair || st.pigtails;
+    lock(0,styled ? .066 : .024,-.11,.309,styled ? .291 : .242,.236);
+    if (styled) {
+      lock(0,.14,-.031,.323,.233,.33);
+      for(const s of [-1,1]){
+        lock(.265*s,.112,.092,.072,.175,.113,s*.51);
+        lock(s*.246,.042,.153,.044,.124,.065,s*.22,highlight);
+        lock(.289*s,-.011,.1,.045,.075,.037,-.23*s);
+        lock(s*.194,.191,.156,.142,.156,.066,s*.6,hm,s*.76);
+      }
+      // Swept bangs with a parting, rather than a horizontal row of beads.
+      for (const [x,y,rx,ry,a] of [[-.175,.191,.106,.077,-.58],[-.067,.211,.121,.075,.41],[.082,.208,.125,.086,.53],[.19,.17,.106,.064,-.7]]) {
+        lock(x,y,.263-x*x*1.44,rx,ry,.062,a,hm,x*3.3);
       }
     }
     if (st.longHair) {
-      b.add(sphere(1, 24, 18), hm, M([0, -0.2, -0.16], [0.25, 0, 0], [0.31, 0.36, 0.17]));
-      for (const sx of [-1, 1]) b.add(sphere(1, 16, 12), hm, M([sx * 0.25, -0.18, -0.02], [0, 0, sx * 0.15], [0.09, 0.24, 0.12]));
-      // curled tips
-      b.add(new THREE.TorusGeometry(0.2, 0.06, 10, 24), hm, M([0, -0.48, -0.13], [PI / 2 - 0.3, 0, 0], [1.2, 1, 1]));
+      for(const s of [-1,1]) {
+        lock(s*.131,-.197,-.196,.207,.39,.181,s*.2);
+        lock(s*.28,-.162,-.053,.081,.291,.105,s*.16,hm);
+        lock(s*.177,-.164,-.284,.094,.311,.101,s*.16,highlight);
+        lock(s*.297,-.335,-.119,.104,.18,.098,-s*.4);
+        lock(s*.275,-.455,-.149,.138,.071,.101,s*.32);
+        b.add(sphere(.04,12,8),MAT.gold,M([s*.31,-.09,.07]));
+        b.add(sphere(.029,12,8),glossMat(0x23a9ff,'sapphire'),M([s*.324,-.091,.092]));
+      }
     }
     if (st.pigtails) {
-      for (const sx of [-1, 1]) {
-        b.add(sphere(0.12, 16, 12), hm, M([sx * 0.33, 0.02, -0.08], [0, 0, 0], [0.9, 1.25, 0.9]));
-        b.add(sphere(0.05, 10, 8), stdMat(st.bowColor || ch.accent, 0.4), M([sx * 0.28, 0.13, -0.06]));
+      for (const s of [-1,1]) {
+        lock(s*.382,.028,-.112,.14,.157,.146,s*.36);
+        lock(s*.354,-.078,-.076,.125,.095,.125,s*.38);
+        lock(s*.449,-.008,-.03,.058,.108,.056,s*.17,highlight);
+        b.add(new THREE.TorusGeometry(.086,.026,6,20),glossMat(st.bowColor,'bow'),M([s*.301,.099,-.075],[.22,PI/2,s*.48]));
+        b.add(new THREE.TorusGeometry(.096,.009,7,32),MAT.chassis,M([s*.107,0,.319],[0,s*.18,0],[1,.935,1]));
+        b.add(detailArc([[s*.198,.014,.3],[s*.261,.029,.184],[s*.306,.01,.04]],.009),MAT.chassis);
       }
+      b.add(detailArc([[-.016,.015,.337],[0,.024,.34],[.016,.015,.337]],.009),MAT.chassis);
     }
     if (st.tuft) {
-      for (let i = 0; i < 3; i++) b.add(new THREE.ConeGeometry(0.05, 0.14, 8), hm, M([(i - 1) * 0.08, 0.02 - Math.abs(i - 1) * 0.02, -0.3], [-1.9, 0, (i - 1) * 0.4]));
+      for(let i=-1;i<=1;i++) {
+        lock(i*.071,-.026,-.314,.052,.099,.047,-i*.38,highlight);
+      }
     }
     if (ch.hat === 'cap') {
-      for (let i = -2; i <= 2; i++) {
-        const angle = i * 0.48;
-        b.add(sphere(1, 10, 7), hm, M([0.23 * Math.sin(angle), -0.106, -0.23 * Math.cos(angle)],
-          [0, -angle, 0.33], [0.091, 0.09, 0.07]));
+      for (let i=-3;i<=3;i++){
+        const a=i*.431, x=Math.sin(a), z=-Math.cos(a);
+        lock(.238*x,-.089,.233*z,.106,.121,.084,i*.12,hm,-a);
       }
-      // sideburns
-      for (const sx of [-1, 1]) b.add(sphere(1, 10, 8), hm, M([sx * 0.27, 0.02, 0.06], [0, 0, 0], [0.05, 0.1, 0.07]));
+      for (const s of [-1,1]) {
+        lock(s*.275,.052,.055,.05,.096,.079,s*.18);
+        lock(s*.25,.026,.127,.047,.09,.048,s*.15);
+        lock(s*.209,.075,.151,.064,.044,.051,s*.34);
+      }
     }
   }
 
   // ------------------------------------------------ hats
   const hat = ch.hat;
   if (hat === 'cap') {
-    b.add(sphere(R * 1.07, 32, 16, 0, TAU, 0, PI * 0.5), 'paint', M([0, 0.035, -0.01], [-0.12, 0, 0], [1, 0.9, 1.02]));
-    // Twin racing stripes follow the dome from the back seam to the badge.
-    for (const side of [-1, 1]) {
-      const stripe = sphere(R * 1.082, 26, 2, -PI / 2, PI - 0.62, PI / 2 + side * 0.103 - 0.061, 0.122);
-      b.add(stripe.rotateZ(-PI / 2), 'accent', M([0, 0.035, -0.01], [-0.12, 0, 0], [1, 0.9, 1.02]));
+    b.push(M([0,.115,-.017],[-.115,0,0]));
+    b.add(sphere(.331,36,18,0,TAU,0,PI*.5),'paint',M([0,0,0],[0,0,0],[1,.83,1.03]));
+    // Piping, inset racing stripes, snap band and vents on the back of the cap.
+    for (const side of [-1,1]) {
+      const stripe = sphere(.333,28,2,-PI/2,PI-.55,PI/2+side*.113-.055,.11);
+      b.add(stripe.rotateZ(-PI/2),'accent',M([0,0,0],[0,0,0],[1,.83,1.03]));
+      for (const az of [side*.92,side*2.28]) {
+        const seam=new THREE.TorusGeometry(.331,.004,4,16,PI/2);
+        b.add(seam.rotateY(-PI/2).rotateY(az),stdMat(hexShift(ch.color,.63),.55),M([0,0,0],[0,0,0],[1,.83,1.03]));
+      }
+      for (const az of [1.59,2.72]) {
+        const n=dirYP(az*side,.495);
+        b.add(new THREE.TorusGeometry(.015,.005,5,12),'accent',MQ(V3(n.x*.33,n.y*.275,n.z*.341),faceDir(n)));
+      }
     }
-    b.add(new THREE.TorusGeometry(R * 1.05, 0.02, 6, 32), 'paint', M([0, 0.035, -0.01], [PI / 2 - 0.12, 0, 0]));
-    // brim
-    const brim = new THREE.CylinderGeometry(0.22, 0.22, 0.03, 28, 1, false, -PI / 2, PI);
-    b.add(brim, 'paint', M([0, 0.07, 0.22], [0.14, 0, 0], [1.08, 1, 1.3]));
-    b.add(sphere(0.035, 10, 8), 'paint', M([0, R * 0.99, -0.03]));
+    b.add(new THREE.TorusGeometry(.328,.013,8,40),'paint',M([0,0,0],[PI/2,0,0],[1,1.03,1]));
+    b.add(new THREE.TorusGeometry(.33,.006,6,40),'accent',M([0,.022,0],[PI/2,0,0],[1,1.03,1]));
+    b.add(new RoundedBoxGeometry(.189,.053,.025,2,.012),MAT.chassis,M([0,.018,-.34]));
+    for (let i=-2;i<=2;i++) b.add(sphere(.009,8,6),'accent',M([i*.029,.018,-.354]));
+    b.add(sphere(.034,14,8),'accent',M([0,.279,0],[0,0,0],[1,.64,1]));
+    // A rolled visor with contrasting piping, tilted clear of the eyebrows.
+    for(const [y,material,width,depth] of [[-.007,'accent',.257,.224],[.003,'paint',.261,.221]]) {
+      const brim=sphere(1,32,10);
+      const p=brim.attributes.position;
+      for(let i=0;i<p.count;i++){
+        const x=p.getX(i), z=p.getZ(i);
+        p.setXYZ(i,x*width,p.getY(i)*.018-.039*x*x-z*.024,z*depth);
+      }
+      brim.computeVertexNormals();
+      b.add(brim,material,M([0,y,.227]));
+    }
+    b.pop();
   } else if (hat === 'crown') {
     const gold = MAT.gold;
-    b.add(new THREE.CylinderGeometry(0.17, 0.15, 0.1, 24, 1, true), gold, M([0, 0.32, -0.02], [-0.12, 0, 0]));
-    b.add(new THREE.CylinderGeometry(0.15, 0.15, 0.02, 24), gold, M([0, 0.28, -0.02], [-0.12, 0, 0]));
-    b.push(M([0, 0.32, -0.02], [-0.12, 0, 0]));
+    b.add(new THREE.CylinderGeometry(0.17, 0.15, 0.1, 24, 1, true), gold, M([0, .376, -0.02], [-0.12, 0, 0]));
+    b.add(new THREE.CylinderGeometry(0.15, 0.15, 0.02, 24), gold, M([0, .336, -0.02], [-0.12, 0, 0]));
+    b.push(M([0,.376,-.02],[-.12,0,0]));
+    b.add(new THREE.TorusGeometry(.166,.014,8,26),gold,M([0,-.037,0],[PI/2,0,0]));
+    b.add(new THREE.TorusGeometry(.17,.012,8,26),gold,M([0,.042,0],[PI/2,0,0]));
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * TAU;
       b.add(new THREE.ConeGeometry(0.035, 0.1, 8), gold, M([Math.sin(a) * 0.16, 0.1, Math.cos(a) * 0.16]));
@@ -832,15 +1136,20 @@ function buildHead(ch, st) {
     b.pop();
   } else if (hat === 'mushroom') {
     const capM = glossMat(0xffffff, 'mushcap');
-    const cy = 0.15, cr = 0.5, sy = 0.74;
+    const cy = .208, cr = .489, sy = .689;
     b.add(sphere(cr, 40, 20, 0, TAU, 0, PI * 0.56), capM, M([0, cy, 0], [0, 0, 0], [1, sy, 1]));
     b.add(new THREE.CircleGeometry(cr * Math.sin(PI * 0.56) * 0.99, 32), MAT.cream, M([0, cy + cr * sy * Math.cos(PI * 0.56) + 0.004, 0], [PI / 2, 0, 0]));
+    b.add(new THREE.TorusGeometry(.463,.022,8,44),'paint',M([0,.141,0],[PI/2,0,0]));
     const spot = glossMat(ch.color, 'spot');
-    const spots = [[0, 0], [0.9, 0.3], [0.9, 0.3 + TAU / 5], [0.9, 0.3 + 2 * TAU / 5], [0.9, 0.3 + 3 * TAU / 5], [0.9, 0.3 + 4 * TAU / 5], [1.45, 0.3 + TAU / 10], [1.45, 0.3 + TAU / 10 + PI]];
+    const spots = [[0,0]];
+    for (let i=0; i<5; i++) {
+      const a = PI/2 + i*TAU/5;
+      spots.push([.89,a],[1.418,a+PI/5]);
+    }
     for (const [th, ph] of spots) {
       const x = cr * Math.sin(th) * Math.cos(ph), y = cr * sy * Math.cos(th), z = cr * Math.sin(th) * Math.sin(ph);
       const n = V3(x / (cr * cr), y / (cr * sy * cr * sy), z / (cr * cr)).normalize();
-      const size = th === 0 ? 0.15 : th > 1.2 ? 0.1 : 0.13;
+      const size = th === 0 ? .15 : th > 1.2 ? .067 : .126;
       b.add(sphere(1, 16, 10), spot, MQ(V3(x, y + cy, z), faceDir(n), [size, size, 0.03]));
     }
   } else if (hat === 'horns') {
@@ -852,29 +1161,50 @@ function buildHead(ch, st) {
     for (let i = 0; i < 4; i++) {
       const th = 0.25 + i * 0.42;
       const d = V3(0, Math.cos(th), -Math.sin(th));
-      b.add(new THREE.ConeGeometry(0.075 - i * 0.006, 0.2, 10), spikeMat, MQ(d.clone().multiplyScalar(R * 0.95), qFromTo(Y_UP, d)));
+      b.add(new THREE.ConeGeometry(.076-i*.005,.176,12),spikeMat,MQ(d.clone().multiplyScalar(R+.059),qFromTo(Y_UP,d)));
+      for (const side of [-1,1]) {
+        const n=V3(side*.38,d.y,d.z).normalize();
+        b.add(sphere(1,12,7),stdMat(0x72b44c,.54),MQ(n.clone().multiplyScalar(R),faceDir(n),[.031,.04,.006]));
+      }
     }
   } else if (hat === 'shell') {
     const helm = cached(`helm:${ch.color}`, () => new THREE.MeshPhysicalMaterial({ color: ch.color, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08, envMap: envMap(), envMapIntensity: 0.9 }));
     b.add(sphere(R * 1.09, 32, 16, 0, TAU, 0, PI * 0.46), helm, M([0, 0.03, -0.02], [-0.18, 0, 0]));
     b.add(new THREE.TorusGeometry(R * 1.07, 0.03, 8, 32), stdMat(ch.accent, 0.5), M([0, 0.07, -0.01], [PI / 2 - 0.18, 0, 0]));
-    // goggles on helmet
+    b.add(new THREE.TorusGeometry(.322,.025,8,38),MAT.chassis,M([0,.142,-.018],[PI/2-.16,0,0],[.966,1,.64]));
     for (const sx of [-1, 1]) {
-      const d = dirYP(sx * 0.3, 0.7);
-      b.add(new THREE.TorusGeometry(0.055, 0.018, 8, 16), MAT.chrome, MQ(d.clone().multiplyScalar(R * 1.1), faceDir(d)));
-      b.add(new THREE.CircleGeometry(0.05, 16), stdMat(0x80deea, 0.05, 0.3, { emissive: 0x114455, emissiveIntensity: 0.4 }, 'goggle'), MQ(d.clone().multiplyScalar(R * 1.11), faceDir(d)));
+      const d = dirYP(sx*.322,.554);
+      b.push(MQ(d.clone().multiplyScalar(.355),faceDir(d)));
+      b.add(new THREE.TorusGeometry(.076,.019,8,24),MAT.chrome,M([0,0,0],[0,0,0],[1.13,.91,1]));
+      b.add(sphere(1,16,10),glossMat(0x135f93,'goggle'),M([0,0,0],[0,0,0],[.082,.071,.029]));
+      b.add(detailArc([[-.049,.021,.018],[-.021,.04,.024],[.017,.044,.021]],.008),MAT.white);
+      b.pop();
     }
-    b.add(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 6), MAT.chassis, M([0, R * 1.02, -0.05], [0, 0, PI / 2]));
   } else if (hat === 'bow') {
     const bowM = glossMat(st.bowColor || ch.accent, 'bow');
-    b.push(M([0, 0.26, -0.1], [-0.5, 0, 0]));
+    b.push(M([0,.384,-.056],[-.23,0,-.075],1.18));
     for (const sx of [-1, 1]) {
+      b.add(sphere(.024,10,6),MAT.white,M([sx*.166,.035,-.053]));
+      b.add(sphere(.017,10,6),MAT.white,M([sx*.094,-.03,-.05]));
       b.add(sphere(1, 20, 14), bowM, M([sx * 0.13, 0.02, 0], [0, 0, sx * 0.4], [0.14, 0.1, 0.06]));
       b.add(sphere(0.022, 8, 6), MAT.white, M([sx * 0.15, 0.04, 0.055]));
       b.add(sphere(0.018, 8, 6), MAT.white, M([sx * 0.09, -0.01, 0.055]));
     }
     b.add(sphere(0.055, 14, 10), bowM, M([0, 0, 0.01]));
     b.pop();
+  }
+  if (hat==='mushroom' || hat==='shell') {
+    for (const side of [-1,1]) {
+      const x=hat==='mushroom' ? .343 : .301;
+      b.push(M([x*side,.004,-.012],[0,side*PI/2,0]));
+      b.add(sphere(1,18,12),MAT.chassis,M([0,0,0],[0,0,0],[.107,.11,.054]));
+      b.add(sphere(1,16,10),'paint',M([0,0,.033],[0,0,0],[.096,.101,.05]));
+      b.add(new THREE.TorusGeometry(.067,.01,6,24),'accent',M([0,0,.068]));
+      for(let i=-1;i<=1;i++) b.add(new THREE.CapsuleGeometry(.007,.05-Math.abs(i)*.021,3,6),MAT.chassis,M([i*.024,0,.081]));
+      b.pop();
+    }
+    b.add(detailArc([[.329,-.035,.01],[.283,-.131,.179],[.159,-.151,.281]],.01),MAT.chassis);
+    b.add(sphere(.03,10,8),MAT.chassis,M([.143,-.151,.289],[0,.36,0],[1.53,.88,.94]));
   }
   b.pop();
   return b.build();
@@ -887,7 +1217,6 @@ function kartTemplate(ch) {
   if (t) return t;
   const st = styleFor(ch);
   t = {
-    chassis: buildChassis(ch),
     steer: buildSteeringWheel(ch, st),
     torso: buildTorso(ch, st),
     head: buildHead(ch, st),
@@ -897,12 +1226,37 @@ function kartTemplate(ch) {
   return t;
 }
 
-let _armGeo = null;
-function armGeo() {
-  if (!_armGeo) { _armGeo = new THREE.CapsuleGeometry(0.068, 0.46, 4, 12); _armGeo.userData.shared = true; }
-  return _armGeo;
+// A tapered sleeve bends at the elbow and follows the rotating handle bars.
+// Bands, seam, glove cuff and sleeve use one vertex-coloured mesh per arm.
+const ARM_LEN = .60;
+function sleeve(ch,st) {
+  const rings = [[.005,-.306],[.069,-.27],[.083,-.22],[.085,-.198],[.086,-.17],
+    [.081,-.151],[.082,-.14],[.076,-.07],[.079,-.021],[.075,.009],[.077,.03],
+    [.071,.097],[.075,.14],[.074,.17],[.065,.184],[.076,.192],[.077,.23],[.055,.264],[.003,.283]];
+  const geo = new THREE.LatheGeometry(rings.map(([x,y])=>new THREE.Vector2(x,y)),14);
+  const p = geo.attributes.position;
+  for (let i=0;i<p.count;i++) {
+    const t = p.getY(i)/ARM_LEN+.5;
+    p.setZ(i,p.getZ(i)+.095*Math.sin(PI*t)**2);
+  }
+  geo.computeVertexNormals();
+  const cloth=geo.toNonIndexed();
+  geo.dispose();
+  const pos=cloth.attributes.position;
+  const attr=new THREE.BufferAttribute(new Uint8Array(pos.count*3),3,true);
+  const color=new THREE.Color();
+  for (let i=0;i<pos.count;i+=3) {
+    const y=(pos.getY(i)+pos.getY(i+1)+pos.getY(i+2))/3;
+    const band=(y>-.198 && y<-.17)||(y>-.151 && y<-.14)||(y>.14 && y<.17);
+    const shadow=(y>-.021 && y<.03)||(y>.17 && y<.192);
+    color.setHex(y>.192 ? (st.gloves ? 0xfff9ed : ch.skin) : band ? ch.accent : ch.color);
+    if (shadow) color.multiplyScalar(.38);
+    for(let j=0;j<3;j++) attr.setXYZ(i+j,color.r,color.g,color.b);
+  }
+  cloth.setAttribute('color',attr);
+  cloth.userData.shared=true;
+  return cloth;
 }
-const ARM_LEN = 0.46 + 0.068 * 2;
 
 function charIndex(ch) {
   const i = CHARACTERS.findIndex((c) => c.id === ch.id);
@@ -912,18 +1266,21 @@ function charIndex(ch) {
 // ---------------------------------------------------------------------------------------------
 // createKartModel
 // ---------------------------------------------------------------------------------------------
-export function createKartModel(character) {
+export function createKartModel(character, kit = 0, color) {
+  const finish = livery(color);
+  const [type, tires, wing, dive, float] = unpackKit(kit);
+  const bike = type === 1;
   const ch = normChar(character);
   const tpl = kartTemplate(ch);
   const st = tpl.st;
 
   // per-kart materials (so star mode emissive does not leak to other karts)
   const paint = new THREE.MeshPhysicalMaterial({
-    color: ch.color, roughness: 0.31, metalness: 0.014, clearcoat: 0.79, clearcoatRoughness: 0.19,
+    color: finish.color, roughness: 0.31, metalness: 0.014, clearcoat: 0.79, clearcoatRoughness: 0.19,
     envMap: envMap(), envMapIntensity: 0.52, emissive: 0x000000, side: THREE.DoubleSide,
   });
   const accent = new THREE.MeshPhysicalMaterial({
-    color: ch.accent, roughness: 0.32, metalness: 0.04, clearcoat: 0.75, clearcoatRoughness: 0.14,
+    color: finish.accent, roughness: 0.32, metalness: 0.04, clearcoat: 0.75, clearcoatRoughness: 0.14,
     envMap: envMap(), envMapIntensity: 0.68, emissive: 0x000000,
   });
   // A broad studio highlight and soft fill keep the colour legible against
@@ -944,7 +1301,17 @@ export function createKartModel(character) {
       #include <opaque_fragment>`);
   };
   const slots = { paint, accent };
+  // Uniforms, headgear and trim belong to the racer. They never use body paint.
+  const uniform = {
+    paint: stdMat(ch.color, .55, 0, {envMapIntensity:.36}, 'suit'),
+    accent: stdMat(ch.accent, .49, 0, null, 'piping'),
+  };
   const ownMats = [paint, accent];
+  function setPaint(value) {
+    Object.assign(finish,livery(value));
+    paint.color.setHex(finish.color);
+    accent.color.setHex(finish.accent);
+  }
 
   const root = new THREE.Group();
   root.name = `kartModel-${ch.id}`;
@@ -953,33 +1320,39 @@ export function createKartModel(character) {
   const body = new THREE.Group();     // suspended body (bob / roll / pitch)
   visual.add(body);
 
-  body.add(instantiate(tpl.chassis, slots));
+  const fit = wheelFit(type, tires);
+  body.position.y = fit.lift;
+  body.add(instantiate(chassisTemplate(type,fit), slots));
 
   // decals
   const num = charIndex(ch);
-  const plate = new THREE.Mesh(cachedGeo('plate', () => new THREE.PlaneGeometry(0.258, 0.148)), decalMat(tailPlate(num)));
-  plate.position.set(0, 0.523, -1.11);
-  plate.rotation.y = PI;
-  body.add(plate);
-  const numMat = decalMat(numberDecalTex(num, ch.color, ch.accent));
-  const decalGeo = cachedGeo('decalCircle', () => new THREE.CircleGeometry(0.15, 28));
-  const hoodDecal = new THREE.Mesh(decalGeo, numMat);
-  hoodDecal.position.set(0, 0.748, 0.8);
-  hoodDecal.rotation.set(-PI / 2 + 0.29, 0, PI);
-  body.add(hoodDecal);
-  for (const sx of [-1, 1]) {
-    const d = new THREE.Mesh(decalGeo, numMat);
-    d.scale.setScalar(0.9);
-    d.position.set(sx * 0.432, 0.56, 0.62);
-    d.rotation.set(0, sx * PI / 2, 0);
-    body.add(d);
+  if (!bike) {
+    const plate = new THREE.Mesh(cachedGeo('plate', () => new THREE.PlaneGeometry(0.258, 0.148)), decalMat(tailPlate(num)));
+    plate.position.set(0, 0.523, -1.11);
+    plate.rotation.y = PI;
+    body.add(plate);
   }
-  const nameMat = decalMat(nameDecalTex(ch.name, ch.color, ch.accent));
-  const nameDecal = new THREE.Mesh(cachedGeo('decalName', () => new THREE.PlaneGeometry(1.1, 0.275)), nameMat);
-  // wing top: wing centre y=1.02, rotated x=0.1, top surface ~ +0.05
-  nameDecal.position.set(0, 1.02 + 0.058, -1.08 + 0.005);
-  nameDecal.rotation.set(-PI / 2 + 0.1, 0, PI, 'XYZ');
-  body.add(nameDecal);
+  if (type === 0) {
+    const numMat = decalMat(numberDecalTex(num, 0x202849, 0xffbd28));
+    const decalGeo = cachedGeo('decalCircle', () => new THREE.CircleGeometry(0.15, 28));
+    const hoodDecal = new THREE.Mesh(decalGeo, numMat);
+    hoodDecal.position.set(0, 0.748, 0.8);
+    hoodDecal.rotation.set(-PI / 2 + 0.29, 0, PI);
+    body.add(hoodDecal);
+    for (const sx of [-1, 1]) {
+      const d = new THREE.Mesh(decalGeo, numMat);
+      d.scale.setScalar(0.9);
+      d.position.set(sx * 0.432, 0.56 + Math.max(0,fit.lift), 0.62);
+      d.rotation.set(0, sx * PI / 2, 0);
+      body.add(d);
+    }
+    const nameMat = decalMat(nameDecalTex(ch.name, 0x202849, 0xffffff));
+    const nameDecal = new THREE.Mesh(cachedGeo('decalName', () => new THREE.PlaneGeometry(1.1, 0.275)), nameMat);
+    // wing top: wing centre y=1.02, rotated x=0.1, top surface ~ +0.05
+    nameDecal.position.set(0, 1.02 + 0.058, -1.08 + 0.005);
+    nameDecal.rotation.set(-PI / 2 + 0.1, 0, PI, 'XYZ');
+    body.add(nameDecal);
+  }
 
   // Steering wheel
   const steerBase = new THREE.Group();
@@ -987,51 +1360,62 @@ export function createKartModel(character) {
   steerBase.rotation.x = K.wheelTilt;
   const steerSpin = new THREE.Group();
   steerBase.add(steerSpin);
-  steerSpin.add(instantiate(tpl.steer, slots));
+  if (bike) {
+    tpl.bars ??= bikeBars(ch,st);
+    tpl.saddle ??= buildTorso(ch,st,true);
+    steerBase.rotation.x = 0;
+  }
+  steerSpin.add(instantiate(bike ? tpl.bars : tpl.steer, slots));
   body.add(steerBase);
 
   // Driver
   const driver = new THREE.Group();
   driver.position.copy(K.hip);
   body.add(driver);
-  driver.add(instantiate(tpl.torso, slots));
+  driver.add(instantiate(bike ? tpl.saddle : tpl.torso, uniform));
   const head = new THREE.Group();
   head.position.copy(K.neck);
   head.scale.setScalar(1.28);
   driver.add(head);
-  head.add(instantiate(tpl.head, slots));
+  head.add(instantiate(tpl.head, uniform));
   if (ch.hat === 'cap') {
     const emb = new THREE.Mesh(cachedGeo('emblem', () => new THREE.CircleGeometry(0.085, 24)), decalMat(emblemTex(ch.name.charAt(0).toUpperCase(), ch.color)));
-    const d = dirYP(0, 0.62);
-    const R = K.headR * 1.07;
-    // cap dome: centre (0, 0.28+0.035, -0.01), scale y 0.9, tilted -0.12
-    const local = V3(d.x * R, d.y * R * 0.9, d.z * R * 1.02).applyAxisAngle(V3(1, 0, 0), -0.12);
-    emb.position.set(0, 0.28 + 0.035, -0.01).add(local).addScaledVector(d, 0.006);
-    emb.quaternion.copy(faceDir(V3(0, d.y * 0.8, d.z).normalize().applyAxisAngle(V3(1, 0, 0), -0.12)));
+    const d = dirYP(0,.531);
+    const tilt = V3(1,0,0);
+    emb.position.set(0,.395,-.017).add(V3(0,d.y*.275,d.z*.341).applyAxisAngle(tilt,-.115)).addScaledVector(d,.004);
+    emb.quaternion.copy(faceDir(V3(0,d.y/.83,d.z).normalize().applyAxisAngle(tilt,-.115)));
     head.add(emb);
   }
 
   // Arms (dynamic: shoulder -> hand on the steering wheel)
   const arms = [];
   for (const sx of [1, -1]) {
-    const mesh = new THREE.Mesh(armGeo(), paint);
+    tpl.sleeve ??= sleeve(ch,st);
+    const mesh = new THREE.Mesh(tpl.sleeve, cached('sleeve',()=>new THREE.MeshStandardMaterial({vertexColors:true,roughness:.54})));
+    mesh.name = 'driver-sleeve';
     mesh.castShadow = true;
     body.add(mesh);
-    arms.push({ mesh, sx, shoulder: V3(sx * 0.25 * (st.wide || 1), 0.44, 0.02), hand: V3(Math.cos(sx > 0 ? 0.35 : PI - 0.35) * K.wheelRad * 0.95, Math.sin(0.35) * K.wheelRad - 0.02, -0.06) });
+    arms.push({ mesh, sx, shoulder: V3(sx * 0.25 * (st.wide || 1), 0.44, 0.02), hand: bike ? V3(sx*.223,.014,-.012) : V3(Math.cos(sx > 0 ? 0.35 : PI - 0.35) * K.wheelRad * 0.95, Math.sin(0.35) * K.wheelRad - 0.02, -0.06) });
   }
 
   // Wheels
   const wheels = [];
-  const makeWheel = (name, x, z, R, W, front) => {
+  // Effects consume the same axle locations and tire sizes that build the mesh.
+  const footprint = { width: [.93,.59,1.06,.88,.98][type], offset:0, tread:0 };
+  const makeWheel = (name, side, front) => {
     const pivot = new THREE.Group();
+    const { radius:R, width:W } = front ? fit.front : fit.rear;
+    const x = bike ? 0 : side * (front ? K.frontX : K.rearX);
+    const z = bike ? (front ? .825 : -.833) : (front ? K.frontZ : K.rearZ);
     pivot.position.set(x, R, z);
+    if (x >= 0) footprint[front ? 'front' : 'rear'] = { x, z, radius:R, width:W, pivot };
     const flip = new THREE.Group();
     if (x < 0) flip.rotation.y = PI; // outer face toward -X on the right side
     const spin = new THREE.Group();
     pivot.add(flip); flip.add(spin);
-    spin.add(instantiate(wheelTemplate(R, W, ch.accent, ch.color), slots));
+    spin.add(instantiate(wheelTemplate(R, W, 0xffca44, 0x384065, tires, bike), slots));
     visual.add(pivot);
-    wheels.push({ pivot, spin, R, front, dirSign: x < 0 ? -1 : 1, baseY: R });
+    wheels.push({ pivot, spin, R, front, dirSign: x < 0 ? -1 : 1 });
     const a = new THREE.Object3D();
     a.name = name;
     a.position.set(x, 0, z);
@@ -1039,11 +1423,23 @@ export function createKartModel(character) {
     return a;
   };
   const anchors = {
-    wheelRL: makeWheel('wheelRL', K.rearX, K.rearZ, K.rearR, K.rearW, false),
-    wheelRR: makeWheel('wheelRR', -K.rearX, K.rearZ, K.rearR, K.rearW, false),
-    wheelFL: makeWheel('wheelFL', K.frontX, K.frontZ, K.frontR, K.frontW, true),
-    wheelFR: makeWheel('wheelFR', -K.frontX, K.frontZ, K.frontR, K.frontW, true),
+    wheelRL: makeWheel('wheelRL', 1, false),
+    wheelRR: bike ? null : makeWheel('wheelRR', -1, false),
+    wheelFL: makeWheel('wheelFL', 1, true),
+    wheelFR: bike ? null : makeWheel('wheelFR', -1, true),
   };
+  if (bike) {
+    // One tire print, with the two FX emitters at opposite edges of its contact patch.
+    for (const axle of ['F','R']) {
+      const left=anchors['wheel'+axle+'L'];
+      const right=left.clone();
+      right.name='wheel'+axle+'R';
+      left.position.x=.055;
+      right.position.x=-.055;
+      root.add(right);
+      anchors[right.name]=right;
+    }
+  }
   {
     for (const [name, x] of [['exhaustL', 0.22], ['exhaustR', -0.22]]) {
       const o = new THREE.Object3D();
@@ -1062,7 +1458,7 @@ export function createKartModel(character) {
 
   // ---- animation state
   const S = {
-    steer: 0, prevSpeed: 0, accel: 0, rev: 0, revPhase: num * 1.7,
+    steer: 0, bank: 0, heading: undefined, prevSpeed: 0, accel: 0, rev: 0, revPhase: num * 1.7,
     pitch: 0, pitchV: 0, roll: 0, rollV: 0, bob: 0, bobV: 0,
     lean: 0, headYaw: 0, headRoll: 0, wasAir: false, starOn: false,
     lookTimer: 4 + Math.random() * 8, lookPhase: 0, lookSide: 1, dizzy: 0, time: 0,
@@ -1130,6 +1526,27 @@ export function createKartModel(character) {
       if (drifting) tRoll = -driftDir * 0.06 * Math.min(1, sf + 0.3);
       // Air attitude is shared with the wing on the outer kart pivot.
       if (o.gliding) tPitch = tRoll = 0;
+      if (bike) {
+        // Bank the wheels and chassis together. The kart suspension's outward
+        // body sway would fight the rider if it were also applied to the bike.
+        tRoll = 0;
+        // A short drift hop carries the bank into the slide. Ramps use the air pose.
+        const banking = (!airborne || o.hopping) && !o.gliding && !o.water && !o.hit;
+        const delta = S.heading - o.heading;
+        const yawRate = Number.isFinite(delta) && dt > 0
+          ? Math.atan2(Math.sin(delta),Math.cos(delta)) / dt : steer * 1.58;
+        S.heading = o.heading;
+        const target = bikeBank(S.steer, yawRate, speed, drifting ? driftDir : 0, banking);
+        S.bank = damp(S.bank, target, banking ? 12 : 19, dt);
+        const angle = S.bank;
+        visual.rotation.z = angle;
+        visual.position.y = tireLift(angle,footprint.rear.width);
+        footprint.tread = -Math.sin(angle) * footprint.rear.width * .48;
+        footprint.offset = -Math.sin(angle) * .54;
+        const edge = footprint.rear.width * .23;
+        anchors.wheelRL.position.x = footprint.tread + edge;
+        anchors.wheelRR.position.x = footprint.tread - edge;
+      }
 
       // springs (slightly underdamped for a bouncy, toy-like feel)
       const k = 140, c = 13;
@@ -1149,17 +1566,19 @@ export function createKartModel(character) {
       const revX = revShake ? Math.sin(S.revPhase) * revShake : 0;
       const revY = revShake ? Math.cos(S.revPhase * 2) * revShake : 0;
       body.position.x = revX * 0.022;
-      body.position.y = S.bob + revY * 0.014;
+      body.position.y = fit.lift + S.bob + revY * 0.014;
+      if (!bike) footprint.offset = -Math.sin(S.roll) * .42;
       body.rotation.set(S.pitch + revY * 0.025, 0, S.roll + revX * 0.021);
 
       // driver lean + head
-      const tLean = drifting ? driftDir * 0.22 : S.steer * 0.14 * Math.min(1, sf + 0.35);
+      const tLean = bike ? S.bank * .31
+        : drifting ? driftDir * 0.22 : S.steer * 0.14 * Math.min(1, sf + 0.35);
       S.lean = damp(S.lean, tLean, 8, dt);
 
       // dizzy wobble while spun out (the Kart rotates the body group itself)
       S.dizzy = damp(S.dizzy, spin > 0 && spin < 1 ? 1 : 0, spin > 0 ? 12 : 3, dt);
       const dz = S.dizzy;
-      driver.rotation.set(Math.sin(time * 9) * 0.06 * dz, Math.sin(time * 7) * 0.15 * dz, S.lean + Math.sin(time * 12) * 0.12 * dz);
+      driver.rotation.set((bike ? .17 : 0) + Math.sin(time * 9) * 0.06 * dz, Math.sin(time * 7) * 0.15 * dz, S.lean + Math.sin(time * 12) * 0.12 * dz);
 
       // occasional glance back over the shoulder (charm)
       S.lookTimer -= dt;
@@ -1174,12 +1593,15 @@ export function createKartModel(character) {
         lookYaw = Math.sin(clamp(p, 0, 1) * PI) * 1.5 * S.lookSide;
         if (drifting || Math.abs(steer) > 0.6) S.lookPhase = 0;
       }
-      S.headYaw = damp(S.headYaw, -S.steer * 0.38 + lookYaw + Math.sin(time * 10) * 0.5 * dz, 10, dt);
-      S.headRoll = damp(S.headRoll, S.steer * 0.1 + (drifting ? driftDir * 0.1 : 0), 8, dt);
+      const gaze = bike && drifting ? driftDir : S.steer;
+      S.headYaw = damp(S.headYaw, -gaze * .38 + lookYaw + Math.sin(time * 10) * .5 * dz, 10, dt);
+      const headBank = bike ? -S.bank * .48 : S.steer * .1 + (drifting ? driftDir * .1 : 0);
+      S.headRoll = damp(S.headRoll, headBank, 10, dt);
       head.rotation.set(-0.04 + (airborne ? -0.1 : 0) + (o.boosting ? -0.06 : 0), S.headYaw, S.headRoll, 'YXZ');
 
       // steering wheel
-      steerSpin.rotation.z = S.steer * 1.0;
+      if (bike) steerSpin.rotation.y = steerAng;
+      else steerSpin.rotation.z = S.steer;
       updateArms();
 
       // star: rainbow emissive cycling
@@ -1197,7 +1619,7 @@ export function createKartModel(character) {
         S.starOn = true;
       } else if (S.starOn) {
         paint.emissive.setHex(0); accent.emissive.setHex(0);
-        paint.color.setHex(ch.color); accent.color.setHex(ch.accent);
+        paint.color.setHex(finish.color); accent.color.setHex(finish.accent);
         paint.emissiveIntensity = 1; accent.emissiveIntensity = 1;
         S.starOn = false;
       }
@@ -1219,7 +1641,7 @@ export function createKartModel(character) {
 
   // Shadow texels are ~7 cm wide. Only submit the silhouette, not the eyes,
   // wheel hardware, small trim, badges or decals in the shadow pass.
-  const tire = tireMat();
+  const tire = tires === 1 ? MAT.rubber : tireMat();
   const chassis = MAT.chassis;
   root.traverse((o) => {
     if (!o.isMesh) return;
@@ -1239,7 +1661,7 @@ export function createKartModel(character) {
     paint.needsUpdate = accent.needsUpdate = true;
   }
 
-  return { root, anchors, animate, setShrunk, setPaintReflection, dispose, character: ch, parts: { body, driver, head, wheels: wheels.map((w) => w.pivot) } };
+  return { root, kit, footprint, rideLift: fit.lift, livery: finish, setPaint, equipment: { type, tires, wing, dive, float }, anchors, animate, setShrunk, setPaintReflection, dispose, character: ch, parts: { body, driver, head, wheels: wheels.map((w) => w.pivot) } };
 }
 
 const _geos = new Map();

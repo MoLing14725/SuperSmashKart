@@ -56,7 +56,7 @@ export class Matchmaker {
     const computerSeat = room.private ? -1 : room.seats.findIndex(entry => entry?.bot);
     const seat = computerSeat >= 0 ? computerSeat : room.seats.indexOf(null);
     if (seat < 0) throw new MatchError('roomFull');
-    room.seats[seat] = { player, characterIndex: settings.characterIndex, seen: now, sequence: 0, inbox: [] };
+    room.seats[seat] = { player, kit: settings.kit, paint: settings.paint, characterIndex: settings.characterIndex, seen: now, sequence: 0, inbox: [] };
     this.members.set(player.id, { room, seat });
     room.settingsVersion++;
     if (!room.private) this.start(room, now);
@@ -83,6 +83,9 @@ export class Matchmaker {
     const setup = room.private ? { ...room.config, characters, startGate: 'loading' }
       : matchSetup(characters.map(characterIndex => ({ ...room.config, characterIndex, matchmaking: true })),
         { rng: () => randomInt(2 ** 32) / 2 ** 32 }).setup;
+    setup.kitSeed = randomInt(3125);
+    setup.paints = room.seats.map(entry => entry.paint ?? null);
+    setup.kits = room.seats.map(entry => entry.kit ?? 0);
     let state = initial(room.seats.length, undefined, setup);
     for (const [seat, entry] of room.seats.entries()) {
       state = onJoin(state, seat, entry.bot ? { bot: true } : entry.player);
@@ -169,6 +172,8 @@ export class Matchmaker {
       seat: index,
       name: entry.bot ? `CPU ${index + 1}` : entry.player.name,
       characterIndex: characters[index],
+      ...(entry.paint != null ? { paint: entry.paint } : {}),
+      ...(entry.kit ? { kit: entry.kit } : {}),
       bot: entry.bot === true,
     }] : []);
     return { roomId: room.id, seat, phase: room.phase, frame: room.frame, stepMs: STEP_MS,

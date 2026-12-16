@@ -1,11 +1,13 @@
 ---
 name: shortgame-adapt
-description: Adapt an existing web game for ShortGame, playtest it locally, prepare or upload a verified release, or edit public version notes with the owner's authorization.
+description: Adapt and playtest a web game for ShortGame, automatically tag and upload a verified release, or edit gameplay tags and public version notes with the owner's authorization.
 ---
 
 # Adapt a game to ShortGame
 
-For a correction to an already released version, use [version history and notes](references/manage.md#edit-public-version-notes) after the update check. Skip the build, upload and publish steps.
+For edits to an existing game, use [gameplay tags](references/manage.md#edit-gameplay-tags) or [version history and notes](references/manage.md#edit-public-version-notes) after the update check. Skip the build, upload and publish steps for these edits.
+
+For every new upload, infer 3–5 specific gameplay tags from the round you played and include them in `listing.json` as `playTags`. Use fewer when evidence is limited. Keep the owner's tags and explicit clears. On updates, check saved tags as described in [gameplay tags](references/manage.md#edit-gameplay-tags). Verify the staged tags before release.
 
 Before each new adaptation or change, including in a project that already has this Skill, run `node scripts/manage.mjs check <origin>` from this folder. Use the ShortGame origin that supplied the Skill, normally `https://shortgame.ai`. If `updateAvailable` is true, download the returned `download` URL from that same origin, unzip it to a temporary folder, confirm that it contains `shortgame-adapt/SKILL.md`, then replace this whole `shortgame-adapt` folder and follow the new SKILL.md from the start. Change nothing in the game during the update. ShortGame authorization is stored outside this folder and stays valid. If the check or download fails, continue with the current version and mention it.
 

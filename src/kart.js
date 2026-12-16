@@ -52,7 +52,7 @@ export class Kart {
     this.index = index | 0;
     this.model = model || null;
 
-    this.stats = kartTuning(this.character.stats || {});
+    this.stats = kartTuning(this.character.stats || {}, model?.kit);
 
     // Scene graph: object3D (position + heading) > tiltGroup (surface pitch/roll) > bodyGroup (hop/spin/drift/squash) > model.root
     this.object3D = new THREE.Group();
@@ -953,11 +953,15 @@ export class Kart {
           dt,
           speed: this.speed,
           steer: this.steerSmoothed,
+          heading: this.heading,
+          water: this.motion?.kind === 'water' || this.motion?.kind === 'dive',
+          hit: !!impact || this.respawnTimer > 0,
           drifting: this.drifting,
           driftDir: this.driftDir,
           driftLevel: this.driftLevel,
           boosting: this.boostTimer > 0,
           airborne: this.airborne || this.hopping,
+          hopping: this.hopping && !this.airborne,
           gliding: !!flight,
           spin: spinPhase,
           star: this.starTimer > 0,

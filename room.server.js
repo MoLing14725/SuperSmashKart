@@ -686,7 +686,38 @@ function rocketStart(heldMs) {
 function statMultiplier(value, min, max) {
   return min + (max - min) * Math.min(1, Math.max(0, ((Number.isFinite(value) ? value : 3) - 1) / 4));
 }
-function kartTuning(stats) {
+// Five base-5 digits, least significant first: body, tires, wings, dive pods, floats.
+// Each part trades quarter points in speed, acceleration, steering and weight.
+// Values are biased by 4 because the portable room disallows unary minus in tables.
+// Stock parts are neutral so older replays and unmodified karts keep their tuning.
+const KIT_BONUSES = [
+  [[4,4,4,4], [4,6,6,0], [5,2,2,7], [7,3,3,3], [2,7,5,2]],
+  [[4,4,4,4], [6,4,2,4], [3,3,5,5], [4,6,4,2], [3,4,6,3]],
+  [[4,4,4,4], [5,4,3,4], [4,4,5,3], [4,5,4,3], [3,4,4,5]],
+  [[4,4,4,4], [4,5,3,4], [5,3,4,4], [3,4,5,4], [4,3,4,5]],
+  [[4,4,4,4], [4,3,5,4], [5,4,4,3], [3,5,4,4], [4,4,3,5]],
+];
+// Deal each slot in a different order. The first five CPUs cover all five
+// options per slot. Change the equipment on the second pass through the bodies.
+function botKit(seed, index) {
+  let kit = 0;
+  for (let p = 1; p < 3125; p *= 5) {
+    const slot = Math.floor(seed / p) + index * (1 + p % 3);
+    kit += p * ((slot + (index >= 5 && p > 1 ? 1 : 0)) % 5);
+  }
+  return kit;
+}
+function garageStats(stats, kit) {
+  if (!kit || !Number.isInteger(kit) || kit < 0 || kit >= 3125) return stats;
+  let { speed, accel, handling, weight } = stats;
+  for (let i = 0; kit > 0; i++, kit = Math.floor(kit / 5)) {
+    const d = KIT_BONUSES[i][kit % 5];
+    speed += (d[0] - 4) / 4; accel += (d[1] - 4) / 4; handling += (d[2] - 4) / 4; weight += (d[3] - 4) / 4;
+  }
+  return { speed, accel, handling, weight };
+}
+function kartTuning(stats, kit) {
+  stats = garageStats(stats, kit);
   return {
     maxSpeed: RACE_RULES.maxSpeed * statMultiplier(stats.speed, 0.93, 1.07),
     accel: RACE_RULES.accel * statMultiplier(stats.accel, 0.8, 1.28),
@@ -956,10 +987,14 @@ export function initial(seats, rng, setup) {
   const racers = Array.from({ length: seats }, (_, seat) => {
     const racer = driver(seat);
     const selected = selectedCharacters[seat];
+    const paint = setup?.paints?.[seat];
+    racer.paint = Number.isInteger(paint) && paint >= 0 && paint <= 16777215 ? paint : null;
+    const kit = setup?.kits?.[seat];
+    racer.kit = Number.isInteger(kit) && kit > 0 && kit < 3125 ? kit : 0;
     racer.characterIndex = validCharacter(selected) ? selected : remainingCharacters.shift() ?? racer.characterIndex;
     return racer;
   });
-  return { racers, boxes: Array(course.boxes.length/3 * (course.width ? 5 : 1)).fill(0), bananas: [], nextBananaId: 1, shells: [], nextShellId: 1,
+  return { racers, kitSeed: setup?.kitSeed ?? 0, boxes: Array(course.boxes.length/3 * (course.width ? 5 : 1)).fill(0), bananas: [], nextBananaId: 1, shells: [], nextShellId: 1,
     coinReady: Array(coinLayout(course.map).length).fill(0), drops: [],
     ...(setup?.series ? { series: setup.series, rounds: [] } : {}),
     ...(setup?.startGate === 'waiting' || setup?.startGate === 'loading' || setup?.series
@@ -978,6 +1013,10 @@ export function onJoin(state, seat, player) {
   const name = computer ? `CPU ${seat + 1}`
     : typeof player?.name === 'string' ? player.name.slice(0, 30) : `Racer ${seat + 1}`;
   racers[seat] = { ...(activeSeat ? current : driver(seat)), name,
+    kit: computer && current.name === null
+      ? botKit(state.kitSeed, racers.filter(r => r.bot).length)
+      : current.kit ?? 0,
+    paint: current.paint ?? null,
     characterIndex: !activeSeat && validCharacter(player?.characterIndex) ? player.characterIndex : current.characterIndex,
     bot: computer, abandoned: false, input: NEUTRAL, silence: 0 };
   return changeDriver(state, racers, seat);
@@ -1030,7 +1069,7 @@ function gainCoins(racer, amount, id, classSpeed) {
   racer.coins = Math.min(RACE_RULES.coinCap, (racer.coins ?? 0) + amount);
   racer.coinPickups = (racer.coinPickups ?? 0) + amount;
   racer.lastCoinId = id;
-  const top = kartTuning(RACER_STATS[racer.characterIndex]).maxSpeed * classSpeed * coinSpeedFactor(racer.coins);
+  const top = kartTuning(RACER_STATS[racer.characterIndex], racer.kit).maxSpeed * classSpeed * coinSpeedFactor(racer.coins);
   if (racer.speed >= 0 && racer.speed < top) racer.speed = Math.min(top, racer.speed + RACE_RULES.coinKick * amount);
 }
 
@@ -1076,7 +1115,7 @@ function boost(racer, seconds, kind, classSpeed, strength = 1) {
   racer.boost = Math.max(racer.boost, seconds);
   racer.boostKind = kind;
   racer.boostCount++;
-  const top = roadTopSpeed(kartTuning(RACER_STATS[racer.characterIndex]).maxSpeed * classSpeed * coinSpeedFactor(racer.coins), strength, false);
+  const top = roadTopSpeed(kartTuning(RACER_STATS[racer.characterIndex], racer.kit).maxSpeed * classSpeed * coinSpeedFactor(racer.coins), strength, false);
   if (racer.speed < top) racer.speed = Math.min(top, racer.speed + RACE_RULES.boostKick * strength);
 }
 
@@ -1176,7 +1215,7 @@ function prepareDriver(racer, seconds, disabled, smart, classSpeed, course, elap
   if (racer.drift) {
     racer.driftTime = (racer.driftTime ?? 0) + seconds;
     if (!airborne && !racer.hop && !offroad) {
-      const tuning = kartTuning(RACER_STATS[racer.characterIndex]);
+      const tuning = kartTuning(RACER_STATS[racer.characterIndex], racer.kit);
       racer.charge = driftChargeFor(racer.charge, s * racer.drift, tuning.driftCharge, seconds);
       racer.level = driftLevelFor(racer.charge);
     }
@@ -1227,7 +1266,7 @@ function advanceDriver(racer, seconds, elapsed, laps, disabled, smart, classSpee
   const half = course.width ? left - 1.2 : 12;
   const offroad = motion?.kind !== 'glide' && Math.abs(racer.lat) > half;
   const airborne = !!WORLD_RAMPS[course.map] && racer.airHeight > 0 && motion?.kind !== 'glide';
-  const tuning = kartTuning(RACER_STATS[racer.characterIndex]);
+  const tuning = kartTuning(RACER_STATS[racer.characterIndex], racer.kit);
   const boosting = racer.boost > 0;
   if (motion?.impact && !racer.inCrossing && racer.speed > 12) {
     racer.crossingHits = (racer.crossingHits ?? 0) + 1;
@@ -1580,7 +1619,7 @@ function resolveContacts(racers, previous, classSpeed, course, clock) {
       const height = mix(kartHeight(oldB, course) - kartHeight(oldA, course),
         kartHeight(b, course) - kartHeight(a, course), time);
       if (Math.abs(height) > RACE_RULES.kartContactHeight) continue;
-      const ta = kartTuning(RACER_STATS[a.characterIndex]), tb = kartTuning(RACER_STATS[b.characterIndex]);
+      const ta = kartTuning(RACER_STATS[a.characterIndex], a.kit), tb = kartTuning(RACER_STATS[b.characterIndex], b.kit);
       const ma = ta.mass, mb = tb.mass;
       // Remove only relative travel through the contact plane. Both karts keep
       // moving forward when they brush sides while aiming for the same pickup.
@@ -1706,7 +1745,7 @@ export function bot({ racer, map, difficulty = 'normal', clock = RACE_RULES.coun
   const course = circuit(map);
   const motion = course.ramps ? null : courseMotion(course.map, wrap(racer.at, course.length) / course.length, racer.lat, clock - RACE_RULES.countdownMs, racer.stage);
   const speed = Math.max(0, racer.speed);
-  const tuning = kartTuning(RACER_STATS[racer.characterIndex ?? seat % RACER_STATS.length]);
+  const tuning = kartTuning(RACER_STATS[racer.characterIndex ?? seat % RACER_STATS.length], racer.kit);
   const { aiSpeedFactor, aiSkill } = DIFFICULTY[difficulty];
   const cruise = tuning.maxSpeed * coinSpeedFactor(racer.coins) * (aiSpeedFactor + Math.max(0, CLASS_SPEED[difficulty] - 1) - (seat * 5 % 7) * 0.004);
   const rate = steeringRate(Math.max(1, speed), tuning) * (motion?.steer ?? 1);
@@ -1912,8 +1951,8 @@ function finishRound(state) {
   if (rounds.length === series.length) return { ...state, rounds };
   const next = initial(racers.length, null, { ...state, map: series[rounds.length], startGate: 'break' });
   next.rounds = rounds;
-  racers.forEach(({ name, characterIndex, bot, abandoned, inputAck }, i) => {
-    Object.assign(next.racers[i], { name, characterIndex, bot, abandoned, inputAck });
+  racers.forEach(({ name, characterIndex, kit, paint, bot, abandoned, inputAck }, i) => {
+    Object.assign(next.racers[i], { name, characterIndex, kit, paint, bot, abandoned, inputAck });
   });
   return next;
 }
@@ -1922,7 +1961,7 @@ export function view(state, seat) {
   const racer = state.racers[seat];
   if (racer?.bot) {
     if (state.staging || state.done || racer.finish !== null || racer.abandoned) return { racer: null };
-    const { at, lat, angle, speed, item, characterIndex, airHeight, trickTime, boost, itemCooldown, spin, respawn,
+    const { at, lat, angle, speed, item, characterIndex, kit, airHeight, trickTime, boost, itemCooldown, spin, respawn,
       drawUntil, reserveItem, coins, shieldTimer, magnetTimer } = racer;
     const course = circuit(state.map);
     const nearby = [], bananas = [];
@@ -1937,7 +1976,7 @@ export function view(state, seat) {
         bananas.push([ahead, hazard.lat]);
       }
     }
-    return { racer: { at, lat, angle, speed, item, characterIndex, airHeight, trickTime, boost, itemCooldown, spin, respawn,
+    return { racer: { at, lat, angle, speed, item, characterIndex, kit, airHeight, trickTime, boost, itemCooldown, spin, respawn,
       drawUntil, reserveItem, coins, shieldTimer, magnetTimer, stage: state.stage ?? 1 }, map: state.map, difficulty: state.difficulty,
       clock: state.clock, boxes: state.boxes, coinReady: state.coinReady, drops: state.drops, nearby, bananas };
   }

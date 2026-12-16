@@ -11,6 +11,8 @@ SuperSmashKart is a 3D browser kart racer built with Three.js. Drift around coas
 ## Gameplay
 
 - Choose from **eight racers** and three engine classes at 50cc, 100cc, and 150cc. Each racer has different speed, acceleration, handling, and weight. Both manual and Smart Steer modes give you control over acceleration, drift direction, and items.
+- In the **Pit Garage**, choose a body, tires, glider, underwater kit and surface kit. Each category has five options. Tire size changes the ride height by up to 7 cm above or below the standard M tires. Drag the vehicle or press Q and E to rotate the preview. The gauges show how your choices affect handling, speed, acceleration and weight. Water and flight gear deploy automatically during a race.
+- Choose from ten **Body Paint** combinations with matching trim. Your browser remembers your paint when you switch drivers or vehicles. Other players see the same color in online races.
 - Hold the drift button while turning, then release it to get a **mini-turbo** based on how much charge you built. Time your acceleration near the end of the countdown for a rocket start. Press the drift button while airborne off a ramp to perform a trick and boost on landing.
 - Carry up to **two items**. Hold the item button to trail a banana, green shell, or red shell behind your kart and block incoming items. Release the button to use the item.
 - Carry **up to 10 coins** at a time. Each adds 0.6% to your base top speed. Track coins respawn after six seconds and take no item slots.
@@ -23,7 +25,7 @@ The game runs in a 16:9 landscape layout and supports touchscreens, keyboards an
 
 ## Courses
 
-Choose from **16 courses** after picking your racer. The first card, **? Random track**, draws one course for a solo race. Select any named course to preview the route, distance, and lap count. The host picks a single course for a private room.
+Choose from **16 courses** after customizing your ride. The first card, **? Random track**, draws one course for a solo race. Select any named course to preview the route, distance, and lap count. The host picks a single course for a private room.
 
 Quick Match draws **three distinct courses** for everyone in the room. The reels stop in race order. The same racers move on to the next course automatically after a short standings break. First place earns 8 points, second earns 7, and so on down to 1 for eighth. An unfinished race earns 0. The highest three-race total wins, with equal totals sharing a place.
 
@@ -64,9 +66,9 @@ Hold the red button to brake or reverse. Tap **DRIFT** in the air to perform a t
 | Look back | C | Press either stick |
 | Pause a single-player race | Esc / P | Start |
 
-| Racer selection | Race results |
+| Pit Garage | Race results |
 | --- | --- |
-| ![Racer selection screen](docs/screenshots/racer-selection.png) | ![Race results and final standings](docs/screenshots/race-results.png) |
+| ![Choosing a paint scheme for a motorcycle in the Pit Garage](docs/screenshots/racer-selection.png) | ![Race results and final standings](docs/screenshots/race-results.png) |
 
 ## Run locally
 

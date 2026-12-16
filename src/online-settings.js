@@ -1,3 +1,4 @@
+import { validPaint } from './equipment.js';
 import { CHARACTERS } from './config.js';
 import { driveLabel } from './i18n.js';
 
@@ -33,7 +34,9 @@ export function onlineSettings(value) {
       !['manual', 'assist'].includes(value.driveMode) ||
       !Number.isInteger(value.characterIndex) || !CHARACTERS[value.characterIndex]) return null;
   const { difficulty, driveMode, characterIndex } = value;
-  return { difficulty, driveMode, characterIndex };
+  return { difficulty, driveMode, characterIndex,
+    ...(validPaint(value.paint) ? { paint: value.paint } : {}),
+    ...(Number.isInteger(value.kit) && value.kit > 0 && value.kit < 3125 ? { kit: value.kit } : {}) };
 }
 
 export function matchKey(settings) {

@@ -2,20 +2,24 @@
 import * as THREE from 'three';
 import { bus } from './events.js';
 import { CHARACTERS, GAME_TITLE, GAME_TITLE_LINES } from './config.js';
-import { t, driveLabel, lapCount } from './i18n.js';
+import { t, language, driveLabel, lapCount } from './i18n.js';
 import { CIRCUITS, DEFAULT_CIRCUIT, ENGINE_CLASSES, resolveCircuit, rulesLabel } from './online-settings.js';
 import { ROUTES, adventureCurve } from './adventure-layout.js';
 import { buildBranchPaths } from './branch-paths.js';
 import { bridgeSpans, courseOutline, splitCourseMap } from './course-map.js';
-import { RAMP_SAMPLES, courseLaps } from './race-rules.js';
+import { paintChip, paintName, paintPicker } from './paint-picker.js';
+import { EQUIPMENT, TIRES, packKit, unpackKit, PAINTS, paintPreset } from './equipment.js';
+import { garageStats, RAMP_SAMPLES, courseLaps } from './race-rules.js';
 import { CourseDraw } from './course-draw.js';
 import { worldCardArt } from './world-cards.js';
 
-const hex = (c) => '#' + (c >>> 0).toString(16).padStart(6, '0').slice(-6);
 const DIFFS = Object.keys(ENGINE_CLASSES);
 const COURSES = Object.keys(CIRCUITS);
 const COURSE_COLUMNS = 5;
-const STAT_KEYS = [['speed', 'shortSpeed'], ['accel', 'shortAccel'], ['handling', 'shortHandling'], ['weight', 'shortWeight']];
+const STATS = ['speed','accel','handling','weight'];
+const SLOTS = ['cupDriver','vehicle','tires','airGear','diveGear','surfaceGear','paintColor'];
+const PAINT_SLOT = 6;
+const SLOT_ORDER = [0,1,PAINT_SLOT,2,3,4,5];
 
 function el(tag, cls, parent, html) {
   const e = document.createElement(tag);
@@ -24,8 +28,6 @@ function el(tag, cls, parent, html) {
   if (parent) parent.appendChild(e);
   return e;
 }
-const statBar = (v) => `<div class="bar">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= v ? 'on' : ''}"></i>`).join('')}</div>`;
-
 const CONTROLS_HTML = `
   <div class="ctl"><span class="kc">↑</span><span class="kc">W</span> ${t('accelerate')}</div>
   <div class="ctl"><span class="kc">↓</span><span class="kc">S</span> ${t('brake')}</div>
@@ -47,6 +49,10 @@ export class Menu {
     this.screen = null;
     this.portraitFn = null;
     this.charIndex = 0;
+    this.category = 0;
+    this.turn = .65;
+    this.parts = unpackKit(0);
+    this.paint = PAINTS[0][0];
     this.diffIndex = 1;
     this.driveMode = 'manual';
     this.map = DEFAULT_CIRCUIT;
@@ -57,7 +63,9 @@ export class Menu {
     this.gameState = 'title';
     try {
       const s = JSON.parse(localStorage.getItem('tkr-settings') || '{}');
-      if (s.charIndex >= 0 && s.charIndex < CHARACTERS.length) this.charIndex = s.charIndex;
+      this.parts = unpackKit(s.kit);
+      this.paint = paintPreset(s.paint)[0];
+      if (Number.isInteger(s.charIndex) && s.charIndex >= 0 && s.charIndex < CHARACTERS.length) this.charIndex = s.charIndex;
       if (s.diffIndex >= 0 && s.diffIndex < DIFFS.length) this.diffIndex = s.diffIndex;
       if (s.driveMode === 'assist') this.driveMode = s.driveMode;
       this.map = resolveCircuit(s.map);
@@ -76,10 +84,8 @@ export class Menu {
   setPortraitProvider(fn) {
     this.portraitFn = fn;
     this._portraits = new Map();
-    this.cards.forEach((c, i) => {
-      const url = this.portrait(CHARACTERS[i]);
-      if (url) { c.img.src = url; c.img.style.display = ''; c.initial.style.display = 'none'; }
-    });
+    delete this.slots[0].dataset.part;
+    delete this.rack.dataset.slot;
     this._refreshPreview();
   }
   portrait(ch) {
@@ -137,62 +143,74 @@ export class Menu {
 
   _buildSelect() {
     const s = this.selectEl = el('div', 'screen select-screen', this.uiRoot);
+    const arrows = (label, content) => `
+      <button type="button" class="shift l" aria-label="${label} · ${t('previousPart')}"></button>
+      ${content}
+      <button type="button" class="shift r" aria-label="${label} · ${t('nextPart')}"></button>`;
     s.innerHTML = `
-      <div class="sel-header"><div class="sel-title">${t('selectRacer')}</div><button type="button" class="sel-back">${BACK_LABEL}</button></div>
-      <div class="sel-body">
-        <div class="sel-grid"></div>
-        <div class="sel-side">
-          <div class="preview">
-            <div class="pv-portrait"><img alt=""><span class="pv-initial"></span></div>
-            <div class="pv-info">
-              <div class="pv-name"></div>
-              <div class="pv-kart"><span class="swatch"></span><span class="pv-kart-lbl"></span></div>
-              <div class="pv-stats"></div>
-            </div>
-          </div>
-          <div class="opts">
-            <div class="opt" data-i="0"><span class="opt-lbl">${t('raceClass')}</span><span class="opt-arrow l">◀</span><span class="opt-val"></span><span class="opt-arrow r">▶</span></div>
-            <div class="opt" data-i="1"><span class="opt-lbl">${t('drive')}</span><span class="opt-arrow l">◀</span><span class="opt-val" aria-live="polite"></span><span class="opt-arrow r">▶</span></div>
-            <button class="btn primary race-btn" data-i="2">${t('selectCircuit')}</button>
-          </div>
+      <div class="garage-board">
+        <h2 class="garage-title"><i aria-hidden="true"></i>${t('garage')}</h2>
+        <div class="garage-slots">${SLOT_ORDER.map(i => `
+          <div class="garage-slot" data-slot="${i}">
+            ${arrows(t(SLOTS[i]),`<button type="button" class="part-button">
+              <span class="slot-art"></span>
+              <span><small>${t(SLOTS[i])}</small><b></b></span>
+            </button>`)}
+          </div>`).join('')}
         </div>
       </div>
-      <div class="controls-help">${CONTROLS_HTML}</div>`;
-    const grid = s.querySelector('.sel-grid');
-    this.cards = CHARACTERS.map((ch, i) => {
-      const card = el('div', 'card', grid);
-      card.style.setProperty('--kc', hex(ch.color));
-      card.style.setProperty('--ka', hex(ch.accent));
-      card.innerHTML = `
-        <div class="card-portrait"><img alt="" style="display:none"><span class="initial">${ch.name[0]}</span></div>
-        <div class="card-name">${ch.name}</div>
-        <div class="card-stats">${STAT_KEYS.map(([key, short]) => `<div class="st"><span>${t(short)}</span>${statBar(ch.stats[key])}</div>`).join('')}</div>`;
-      card.addEventListener('click', () => { if (this.screen === 'select') { this._setChar(i, true); this._confirmChar(); } });
-      card.addEventListener('dblclick', () => { if (this.screen === 'select') this._confirmSettings(); });
-      return { card, img: card.querySelector('img'), initial: card.querySelector('.initial') };
+      <div class="garage-specs">${STATS.map(key=>`
+        <div><span>${t(key)}</span><div class="meter" role="meter" aria-label="${t(key)}" aria-valuemin="0" aria-valuemax="5"><i></i></div></div>`).join('')}
+      </div>
+      <button type="button" class="sel-back">${BACK_LABEL}</button>
+      <div class="garage-turn">
+        <button type="button" title="${t('rotateKart')}" aria-label="${t('rotateKart')}">
+          <svg viewBox="0 0 44 32" aria-hidden="true"><path d="M14 9C-6 12 0 26 22 26S50 12 30 9M10 3l7 6-6 7M23 20l-6 6 6 5" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <div class="garage-rack"></div>
+      <div class="opts">
+        ${['raceClass','drive'].map((key,i)=>`<div class="opt" data-i="${i}">
+          ${arrows(t(key),`<button type="button" class="option-button"><small>${t(key)}</small><span class="opt-val"></span></button>`)}
+        </div>`).join('')}
+        <button type="button" class="race-btn" data-i="2">${t('selectCircuit')}</button>
+      </div>`;
+    this.slots = SLOTS.map((_,i) => s.querySelector('[data-slot="'+i+'"]'));
+    this.picker = paintPicker(s,value => {
+      bus.emit('ui:move');
+      this.paint = value;
+      this._refreshPreview();
+      this._saveSettings();
     });
-    this.pv = {
-      img: s.querySelector('.pv-portrait img'),
-      initial: s.querySelector('.pv-initial'),
-      portrait: s.querySelector('.pv-portrait'),
-      name: s.querySelector('.pv-name'),
-      swatch: s.querySelector('.swatch'),
-      kartLbl: s.querySelector('.pv-kart-lbl'),
-      stats: s.querySelector('.pv-stats'),
-    };
+    this.rack = s.querySelector('.garage-rack');
+    this.rack.setAttribute('role','group');
+    this.meters = [...s.querySelectorAll('.meter')];
+    this.slots.forEach((slot,i) => {
+      slot.querySelector('.part-button').onclick = () => this._pickSlot(i);
+      for (const d of [-1,1]) slot.querySelector(d<0?'.l':'.r').onclick = () => this._pickSlot(i,d);
+    });
     this.optEls = [...s.querySelectorAll('.opts [data-i]')];
     this.raceIndex = this.optEls.length - 1;
     this.optEls.forEach((o, i) => {
-      if (i < this.raceIndex) {
-        o.querySelector('.l').addEventListener('click', (e) => { e.stopPropagation(); this.zone = 'opts'; this.optIndex = i; this._changeOpt(-1); });
-        o.querySelector('.r').addEventListener('click', (e) => { e.stopPropagation(); this.zone = 'opts'; this.optIndex = i; this._changeOpt(1); });
-        o.querySelector('.opt-val').addEventListener('click', () => { this.zone = 'opts'; this.optIndex = i; this._changeOpt(1); });
-      } else {
-        o.addEventListener('click', () => this._confirmSettings());
-      }
+      if (i === this.raceIndex) { o.onclick = () => this._confirmSettings(); return; }
+      o.onclick = e => {
+        this.zone = 'opts'; this.optIndex = i;
+        this._changeOpt(e.target.closest('.l') ? -1 : 1);
+      };
     });
-    s.querySelector('.sel-back').addEventListener('click', () => this._backFromSelect());
-    this._refreshPreview();
+    s.querySelector('.sel-back').onclick = () => this._backFromSelect();
+    const turn = s.querySelector('.garage-turn');
+    let grip;
+    turn.onpointerdown = e => {
+      if (e.button || grip || e.target.closest('button')) return;
+      grip = { id:e.pointerId, x:e.clientX, angle:this.turn, width:turn.getBoundingClientRect().width };
+      turn.setPointerCapture(e.pointerId);
+    };
+    turn.onpointermove = e => {
+      if (grip?.id === e.pointerId) this.turn = grip.angle + 6*(e.clientX-grip.x)/grip.width;
+    };
+    turn.onlostpointercapture = () => { grip=null; };
+    turn.querySelector('button').onclick = () => { this.turn += Math.PI/4; };
     this._refreshOpts();
   }
 
@@ -359,7 +377,7 @@ export class Menu {
     this.showSelect();
     this.zone = 'opts';
     this.optIndex = this.raceIndex;
-    this._refreshFocus();
+    this._refreshFocus(true);
   }
 
   _buildPause() {
@@ -402,10 +420,11 @@ export class Menu {
   showSelect(kind = 'solo') {
     this.screen = 'select'; this.zone = 'grid';
     this.selectionKind = kind;
-    this.selectEl.querySelector('.sel-title').textContent = t(kind === 'online' ? 'selectOnlineRacer' : 'selectRacer');
+    this.category = 0; this.turn = .52;
     this.optEls[this.raceIndex].textContent = t(kind === 'online' ? 'continueOnline' : 'selectCircuit');
     this._showOnly(this.selectEl);
-    this._setChar(this.charIndex, true);
+    this._pickSlot(0,0,true);
+    this._refreshFocus(true);
     this._refreshOpts();
   }
   showPause() { this.screen = 'pause'; this.pauseIndex = 0; this._refreshPause(); this._showOnly(this.pauseEl); }
@@ -416,7 +435,7 @@ export class Menu {
   }
   hideAll() { this.screen = null; this._showOnly(null); }
   get settings() {
-    const controls = { characterIndex: this.charIndex, difficulty: DIFFS[this.diffIndex], driveMode: this.driveMode };
+    const controls = { characterIndex: this.charIndex, kit: this.kit, paint: this.paint, difficulty: DIFFS[this.diffIndex], driveMode: this.driveMode };
     return this.selectionKind === 'online' ? controls : { ...controls, map: this.map, laps: courseLaps(this.map) };
   }
 
@@ -438,33 +457,87 @@ export class Menu {
     this.h.onScreen?.('title');
   }
 
-  _setChar(i, silent) {
-    i = (i + CHARACTERS.length) % CHARACTERS.length;
-    if (i !== this.charIndex && !silent) bus.emit('ui:move');
-    this.charIndex = i;
-    this.cards.forEach((c, j) => c.card.classList.toggle('selected', j === i));
+  get kit() { return packKit(this.parts); }
+  _pickSlot(category, delta = 0, silent = false) {
+    if (this.screen !== 'select') return;
+    const changed = this.category !== category;
+    this.zone = 'grid';
+    this.category = category;
+    if (category === PAINT_SLOT) {
+      if (delta) {
+        const prev = PAINTS.findIndex(([color]) => color === this.paint);
+        this.paint = PAINTS[(prev + delta + PAINTS.length) % PAINTS.length][0];
+      }
+    } else {
+      const rows = category ? EQUIPMENT[category-1] : CHARACTERS;
+      const prev = category ? this.parts[category-1] : this.charIndex;
+      const value = (prev + delta + rows.length) % rows.length;
+      if (category) this.parts[category-1] = value;
+      else this.charIndex = value;
+    }
+    if (!silent && (changed || delta)) bus.emit('ui:move');
+    if (changed) this.turn = [.52,.90,1.14,2.95,2.35,2.23,.78][category];
     this._refreshPreview();
     this._refreshFocus();
+    if (delta) this._saveSettings();
   }
-  _confirmChar() {
-    bus.emit('ui:confirm');
-    this.zone = 'opts'; this.optIndex = this.raceIndex;
-    const c = this.cards[this.charIndex].card;
-    c.classList.remove('picked'); void c.offsetWidth; c.classList.add('picked');
-    this._refreshFocus();
+  _partName(slot, index) {
+    if (slot === PAINT_SLOT) return paintName(index);
+    return slot ? EQUIPMENT[slot-1][index][language === 'zh-CN' ? 1 : 0] : CHARACTERS[index].name;
+  }
+  _partArt(slot, index) {
+    if (slot === PAINT_SLOT) return paintChip(index);
+    if (slot) return `<i class="part-art" style="background-position:${index*25}% ${(slot-1)*25}%"></i>`;
+    const src=this.portrait(CHARACTERS[index]);
+    return src ? `<img alt="" src="${src}">` : CHARACTERS[index].name[0];
   }
   _refreshPreview() {
-    if (!this.pv) return;
-    const ch = CHARACTERS[this.charIndex];
-    const url = this.portrait(ch);
-    if (url) { this.pv.img.src = url; this.pv.img.style.display = ''; this.pv.initial.style.display = 'none'; }
-    else { this.pv.img.style.display = 'none'; this.pv.initial.style.display = ''; this.pv.initial.textContent = ch.name[0]; }
-    this.pv.portrait.style.setProperty('--kc', hex(ch.color));
-    this.pv.name.textContent = ch.name;
-    this.pv.swatch.style.background = `linear-gradient(135deg, ${hex(ch.color)} 60%, ${hex(ch.accent)} 60%)`;
-    this.pv.kartLbl.textContent = t(ch.hat + 'Kart');
-    this.pv.stats.innerHTML = STAT_KEYS.map(([key]) => `<div class="st big"><span>${t(key)}</span>${statBar(ch.stats[key])}</div>`).join('');
-    this.pv.portrait.classList.remove('pop'); void this.pv.portrait.offsetWidth; this.pv.portrait.classList.add('pop');
+    if (this.screen !== 'select') return;
+    const current = [this.charIndex,...this.parts,this.paint];
+    this.slots.forEach((el,i) => {
+      const value = current[i];
+      if (el.dataset.part !== String(value)) {
+        el.dataset.part = value;
+        el.querySelector('.slot-art').innerHTML = this._partArt(i,value);
+        el.querySelector('b').textContent = this._partName(i,value);
+      }
+      el.classList.toggle('current',i===this.category);
+      el.querySelector('.part-button').setAttribute('aria-pressed', String(i===this.category));
+    });
+    const slot=this.category;
+    this.rack.hidden = slot === PAINT_SLOT;
+    this.picker.panel.hidden = !this.rack.hidden;
+    if (slot === PAINT_SLOT) this.picker.show(this.paint);
+    else this._showParts(slot, current);
+    const stats=garageStats(CHARACTERS[this.charIndex].stats,this.kit);
+    this.meters.forEach((meter,i)=>{
+      const value=Math.min(5,Math.max(1,stats[STATS[i]]));
+      meter.style.setProperty('--fill',value*20+'%');
+      meter.setAttribute('aria-valuenow',value);
+    });
+  }
+  _showParts(slot, current) {
+    if (this.rack.dataset.slot !== String(slot)) {
+      this.rack.dataset.slot=slot;
+      this.rack.setAttribute('aria-label',t(SLOTS[slot]));
+      this.rack.replaceChildren();
+      const rows = slot ? EQUIPMENT[slot-1] : CHARACTERS;
+      rows.forEach((_,i)=>{
+        const button=el('button','part-card',this.rack,
+          this._partArt(slot,i)+'<span>'+this._partName(slot,i)+'</span>');
+        button.type='button';
+        if (slot === 2) {
+          const { size, lift } = TIRES[i];
+          button.querySelector('.part-art').style.transform = 'scale('+(.88 + lift / .33)+')';
+          el('strong','tire-size',button,size);
+        }
+        button.onclick=()=>this._pickSlot(slot, i - (slot ? this.parts[slot-1] : this.charIndex));
+      });
+    }
+    Array.from(this.rack.children).forEach((item,i)=>{
+      item.setAttribute('aria-pressed',String(current[slot]===i));
+      item.tabIndex = current[slot]===i ? 0 : -1;
+    });
   }
   _refreshOpts() {
     if (!this.optEls) return;
@@ -472,9 +545,13 @@ export class Menu {
     this.optEls[0].querySelector('.opt-val').textContent = `${ENGINE_CLASSES[difficulty]} · ${t(difficulty)}`;
     this.optEls[1].querySelector('.opt-val').textContent = driveLabel(this.driveMode).toUpperCase();
   }
-  _refreshFocus() {
-    this.cards.forEach((c, j) => c.card.classList.toggle('focus', this.zone === 'grid' && j === this.charIndex));
-    this.optEls.forEach((o, j) => o.classList.toggle('focus', this.zone === 'opts' && j === this.optIndex));
+  _refreshFocus(focus = false) {
+    this.optEls.forEach((o,j) => o.classList.toggle('focus',this.zone==='opts' && j===this.optIndex));
+    if (focus) {
+      const target = this.zone === 'grid' ? this.slots[this.category].querySelector('.part-button')
+        : this.optEls[this.optIndex].querySelector('.option-button') ?? this.optEls[this.optIndex];
+      target.focus({preventScroll:true});
+    }
   }
   _changeOpt(d) {
     if (this.optIndex === 0) this.diffIndex = (this.diffIndex + d + DIFFS.length) % DIFFS.length;
@@ -510,7 +587,7 @@ export class Menu {
   _saveSettings() {
     try {
       localStorage.setItem('tkr-settings', JSON.stringify({
-        charIndex: this.charIndex, diffIndex: this.diffIndex, driveMode: this.driveMode, map: this.map,
+        charIndex: this.charIndex, diffIndex: this.diffIndex, driveMode: this.driveMode, map: this.map, kit: this.kit, paint: this.paint,
       }));
     } catch (e) { /* ignore */ }
   }
@@ -527,13 +604,6 @@ export class Menu {
       this.h.onOnlineStart?.(this.settings);
     }
     else this.h.onStart?.(this.settings);
-  }
-  _gridCols() {
-    try {
-      const g = this.selectEl.querySelector('.sel-grid');
-      const n = getComputedStyle(g).gridTemplateColumns.split(' ').filter(Boolean).length;
-      return n >= 1 && n <= 8 ? n : 2;
-    } catch (e) { return 2; }
   }
   _refreshPause() { this.pauseBtns.forEach((b, i) => b.classList.toggle('focus', i === this.pauseIndex)); }
   _pauseAct(a) {
@@ -571,32 +641,33 @@ export class Menu {
       return;
     }
     if (this.screen === 'select') {
-      const up = c === 'ArrowUp' || c === 'KeyW', down = c === 'ArrowDown' || c === 'KeyS';
-      const left = c === 'ArrowLeft' || c === 'KeyA', right = c === 'ArrowRight' || c === 'KeyD';
-      if (up || down || left || right || isEnter) e.preventDefault();
+      const dx = c === 'ArrowLeft' || c === 'KeyA' ? -1 : c === 'ArrowRight' || c === 'KeyD' ? 1 : 0;
+      const dy = c === 'ArrowUp' || c === 'KeyW' ? -1 : c === 'ArrowDown' || c === 'KeyS' ? 1 : 0;
+      if (dx || dy || isEnter || c==='Escape' || c==='Backspace') e.preventDefault();
       if (c === 'Escape' || c === 'Backspace') {
-        if (this.zone === 'opts') { this.zone = 'grid'; this._refreshFocus(); bus.emit('ui:back'); }
-        else this._backFromSelect();
-        return;
-      }
-      if (this.zone === 'grid') {
-        const cols = this._gridCols(), i = this.charIndex, col = i % cols, row = Math.floor(i / cols), rows = Math.ceil(CHARACTERS.length / cols);
-        if (left) this._setChar(col === 0 ? i + cols - 1 : i - 1);
-        else if (right) {
-          if (col === cols - 1) { this.zone = 'opts'; this.optIndex = 0; bus.emit('ui:move'); this._refreshFocus(); }
-          else this._setChar(i + 1);
-        } else if (up) this._setChar(((row - 1 + rows) % rows) * cols + col);
-        else if (down) this._setChar(((row + 1) % rows) * cols + col);
-        else if (isEnter && !e.repeat) this._confirmChar();
-      } else {
-        if (up) {
-          if (this.optIndex === 0) { this.zone = 'grid'; } else this.optIndex--;
-          bus.emit('ui:move'); this._refreshFocus();
-        } else if (down) { this.optIndex = Math.min(this.raceIndex, this.optIndex + 1); bus.emit('ui:move'); this._refreshFocus(); }
-        else if (left) {
-          if (this.optIndex === this.raceIndex) { this.zone = 'grid'; bus.emit('ui:move'); this._refreshFocus(); } else this._changeOpt(-1);
-        } else if (right) { if (this.optIndex < this.raceIndex) this._changeOpt(1); }
-        else if (isEnter && !e.repeat) { if (this.optIndex === this.raceIndex) this._confirmSettings(); else this._changeOpt(1); }
+        if (!e.repeat) this._backFromSelect();
+      } else if (c === 'KeyQ' || c === 'KeyE') {
+        this.turn += (c === 'KeyQ' ? -1 : 1)*Math.PI/8;
+      } else if (isEnter && !e.repeat) {
+        const active = document.activeElement;
+        if (this.selectEl.contains(active) && active.matches('.sel-back,.garage-turn button,.shift,.option-button,.race-btn,.paint-swatches button,.part-button[aria-pressed="false"]')) {
+          active.click();
+        } else if (this.zone === 'grid') {
+          this.zone = 'opts'; this.optIndex = this.raceIndex; this._refreshFocus(true);
+        } else if (this.optIndex === this.raceIndex) this._confirmSettings();
+        else this._changeOpt(1);
+      } else if (this.zone === 'grid') {
+        const next = SLOT_ORDER[SLOT_ORDER.indexOf(this.category)+dy];
+        if (dy && next === undefined) {
+          this.zone = 'opts'; this.optIndex = dy>0 ? 0 : this.raceIndex;
+        } else if (dx || dy) this._pickSlot(next,dx);
+        if (dx || dy) this._refreshFocus(true);
+      } else if (dy) {
+        this._pickSlot(dy>0 ? 0 : SLOT_ORDER.at(-1));
+        this._refreshFocus(true);
+      } else if (dx) {
+        this.optIndex = (this.optIndex + dx + this.optEls.length) % this.optEls.length;
+        bus.emit('ui:move'); this._refreshFocus(true);
       }
       return;
     }

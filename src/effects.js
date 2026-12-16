@@ -521,33 +521,44 @@ const STREAK_FRAG = /* glsl */`
 `;
 
 // ---------------------------------------------------------------------------------------------
-// A single instanced decal batch for the chassis and all four tire footprints.
-// Use the road normal, not the kart's suspension, so the decal stays on the slope.
+// One decal per vehicle. Each axle carries the half-track, longitudinal
+// position and inverse size of its contact patch. Zero half-track gives a
+// single centre tire without a separate material or a second draw call.
 function createContactShadows() {
   const plane = new THREE.PlaneGeometry(2.7, 3.5).rotateX(-Math.PI / 2);
-  const opacity = new THREE.InstancedBufferAttribute(new Float32Array(RACE.racers), 1);
-  plane.setAttribute('contact', opacity.setUsage(THREE.DynamicDrawUsage));
+  for (const name of ['contact','frontFoot','rearFoot','tread']) {
+    const size = name === 'tread' ? 1 : 4;
+    const data = new THREE.InstancedBufferAttribute(new Float32Array(RACE.racers * size),size);
+    plane.setAttribute(name,data.setUsage(THREE.DynamicDrawUsage));
+  }
   const material = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     vertexShader: /* glsl */`
-      attribute float contact;
-      varying float strength;
-      varying vec2 local;
+      attribute vec4 contact, frontFoot, rearFoot;
+      attribute float tread;
+      varying vec3 local;
+      varying vec4 shade, frontAxle, rearAxle;
       void main() {
-        local = position.xz;
-        strength = contact;
+        local = vec3(position.xz,position.x-tread);
+        shade = contact;
+        frontAxle = frontFoot;
+        rearAxle = rearFoot;
         gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */`
-      varying float strength;
-      varying vec2 local;
+      varying vec3 local;
+      varying vec4 shade, frontAxle, rearAxle;
+      float falloff(vec2 p) {
+        return 1.0 - smoothstep(0.0,1.0,dot(p,p));
+      }
       void main() {
-        vec2 d = abs(local);
-        vec2 body = max(d - vec2(0.32, 0.58), 0.0) / vec2(0.74, 0.83);
-        vec2 wheel = (d - vec2(0.65, 0.72)) / vec2(0.3, 0.42);
-        float ao = 0.56 * (1.0 - smoothstep(0.0, 1.0, dot(body, body)));
-        ao += 0.50 * (1.0 - smoothstep(0.0, 1.0, dot(wheel, wheel)));
-        gl_FragColor = vec4(0.027, 0.023, 0.045, strength * min(ao, 0.89));
+        vec2 d = vec2(abs(local.x - shade.z) * shade.y, abs(local.y));
+        vec2 body = max(d - vec2(.21,.42),0.0) * vec2(1.13,1.04);
+        vec2 wheel = vec2(abs(local.z),local.y);
+        float tires = falloff((wheel-frontAxle.xy)*frontAxle.zw)
+                    + falloff((wheel-rearAxle.xy)*rearAxle.zw);
+        float ao = .52 * falloff(body) + .53 * shade.w * tires;
+        gl_FragColor = vec4(.027,.023,.045,shade.x * min(ao,.87));
         #include <colorspace_fragment>
       }`,
   });
@@ -557,6 +568,10 @@ function createContactShadows() {
   mesh.frustumCulled = false;
   mesh.count = 0;
   return mesh;
+}
+
+function writeAxle(attribute, i, axle) {
+  attribute.setXYZW(i,axle.x,axle.z,1 / (.117 + .62 * axle.width),1 / (.13 + .89 * axle.radius));
 }
 
 // Effects
@@ -876,7 +891,9 @@ export class Effects {
       this.contacts.count = 0;
       if (karts) for (const k of karts) if (k) this._emitKart(k, dt);
       this.contacts.instanceMatrix.needsUpdate = true;
-      this.contacts.geometry.attributes.contact.needsUpdate = true;
+      const attributes = this.contacts.geometry.attributes;
+      attributes.contact.needsUpdate = attributes.frontFoot.needsUpdate =
+        attributes.rearFoot.needsUpdate = attributes.tread.needsUpdate = true;
     } catch (err) { console.error('[effects] emit', err); }
     try {
       this.tireMarks.update(dt, karts);
@@ -977,7 +994,7 @@ export class Effects {
   }
 
   _contactShadow(k) {
-    if (k.motion?.kind === 'glide') return;
+    if (k.motion?.kind === 'glide' || k.bodyGroup?.visible === false) return;
     const ground = k.groundHeight;
     if (!Number.isFinite(ground) || !this.camera || k.respawnTimer > 0 || k.object3D?.visible === false) return;
     const dist = this.camera.position.distanceToSquared(k.position);
@@ -988,7 +1005,7 @@ export class Effects {
     _v.set(Math.sin(yaw), 0, Math.cos(yaw));
     _v2.crossVectors(normal, _v).normalize();
     _v.crossVectors(_v2, normal);
-    const scale = (k.model?.root?.scale.x ?? 1) * (1 + lift * 0.12);
+    const scale = (k.model?.root?.scale.x ?? 1) * (k.bodyGroup?.scale.x ?? 1) * (1 + lift * .12);
     _m.makeBasis(_v2, normal, _v).scale(_s.set(scale, 1, scale));
     _m.setPosition(k.position.x, ground + (k.surface === 'boost' ? 0.052 : 0.032), k.position.z);
     const i = this.contacts.count++;
@@ -996,7 +1013,21 @@ export class Effects {
     if (bank) _m.premultiply(bank);
     this.contacts.setMatrixAt(i, _m);
     const fade = 1 - THREE.MathUtils.smoothstep(dist, 60 ** 2, 95 ** 2);
-    this.contacts.geometry.attributes.contact.setX(i, fade * (1 - lift / 3) / (1 + lift * 1.8));
+    const fp = k.model?.footprint;
+    const attr = this.contacts.geometry.attributes;
+    let wheelWeight = 0;
+    if (fp) {
+      writeAxle(attr.frontFoot,i,fp.front);
+      writeAxle(attr.rearFoot,i,fp.rear);
+      // The wheels retract on water. In the air their sharp shadows disappear
+      // before the broad, softer chassis shadow.
+      const pivot = fp.rear.pivot;
+      wheelWeight = pivot.visible ? pivot.scale.x * Math.max(0,1 - lift * 4) : 0;
+    }
+    const wet = k.motion?.kind === 'water' || k.motion?.kind === 'dive';
+    const width = wet ? 1.08 : fp?.width ?? .93;
+    attr.tread.setX(i,fp?.tread ?? 0);
+    attr.contact.setXYZW(i,fade * (1 - lift / 3) / (1 + lift * 1.8),1 / width,fp?.offset ?? 0,wheelWeight);
   }
 
   _emitKart(k, dt) {

@@ -92,10 +92,19 @@ export function parseVersionNotes([version, ...args]) {
   return versionNotesEdit(version, values);
 }
 
+const tagUsage = "tags <origin> <project-id> [--set TAG... | --add TAG... | --remove TAG... | --clear]";
+function parseTagEdit([flag, ...playTags]) {
+  if (flag === undefined) return;
+  if (flag === "--clear" && !playTags.length) return { operation: "clear", playTags: [] };
+  if (!["--set", "--add", "--remove"].includes(flag) || !playTags.length || playTags.some(tag => tag.startsWith("--")))
+    throw new Error("Use " + tagUsage);
+  return { operation: flag.slice(2), playTags };
+}
+
 async function main() {
   const [command, address, ...args] = process.argv.slice(2);
-  if (!["check", "login", "upload", "publish", "versions", "version-notes"].includes(command) || !address)
-    throw new Error("Usage: manage.mjs check <origin> | login <origin> [project-id] [--upload listing.json] | upload <origin> <listing.json> | publish <origin> <project-id> <version-id> | versions <origin> <project-id> | version-notes <origin> <project-id> <number|uuid> (--notes TEXT | --clear)");
+  if (!["check", "login", "upload", "publish", "versions", "version-notes", "tags"].includes(command) || !address)
+    throw new Error("Usage: manage.mjs check <origin> | login <origin> [project-id] [--upload listing.json] | upload <origin> <listing.json> | publish <origin> <project-id> <version-id> | versions <origin> <project-id> | version-notes <origin> <project-id> <number|uuid> (--notes TEXT | --clear) | " + tagUsage);
   const origin = new URL(address);
   if (origin.href !== origin.origin + "/" || (origin.protocol !== "https:" &&
     !(origin.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname))))
@@ -124,6 +133,11 @@ async function main() {
     throw new Error("Run login from this game directory to authorize ShortGame access.");
   if (command !== "upload" && (!uuid.test(args[0]) || grant.projectId !== args[0]))
     throw new Error("Authorize the exact project before continuing.");
+  if (command === "tags") {
+    const edit = parseTagEdit(args.slice(1));
+    console.log(JSON.stringify(await jsonRequest(origin, grant.token, `/sg/agent/games/${grant.projectId}/tags`, edit)));
+    return;
+  }
   if (command === "versions" || command === "version-notes") {
     const edit = command === "version-notes" ? parseVersionNotes(args.slice(1)) : undefined;
     const path = `/sg/agent/games/${grant.projectId}/versions` + (edit ? "/notes" : "");

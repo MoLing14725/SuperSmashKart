@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Garage parts sheet</title>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<canvas id="sheet" width="1200" height="800"></canvas>
+<script type="module">
+// Render the 25 parts once at authoring time. Save the output to assets/garage.webp.
+import * as THREE from 'three';
+import { createKartModel } from '../src/models.js';
+import { CHARACTERS } from '../src/config.js';
+import { displayRig } from '../src/garage-preview.js';
+const sheet=document.querySelector('#sheet'), ctx=sheet.getContext('2d');
+const renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});
+renderer.setSize(480,320);
+renderer.toneMapping=THREE.NeutralToneMapping;
+const camera = new THREE.OrthographicCamera(-1.5,1.5,1,-1,.1,50);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xfffafa,0xa0bbfc,1.92));
+for (const [x,y,z,intensity] of [[4,5,4,2.44],[-2,4,-3,2.1]]) {
+  const light = new THREE.DirectionalLight(0xfff6da,intensity);
+  light.position.set(x,y,z);
+  scene.add(light);
+}
+for(let row=0;row<5;row++) for(let col=0;col<5;col++) {
+  const model=createKartModel(CHARACTERS[[0,6,5,7,2][col]],col * 5**row,[0xf02d43,0x02c9dd,0xffc029,0x8843d4,0xff72a9][col]);
+  const rig=displayRig(model,row+1);
+  const group=new THREE.Group();
+  scene.add(group);
+  if (row===0) {
+    const {body,driver} = model.parts;
+    driver.visible=false;
+    for (const mesh of body.children) if(mesh.name==='driver-sleeve') mesh.visible=false;
+    group.add(rig.holder);
+  } else if(row===1) group.add(model.parts.wheels[0]);
+  else if (row===2) group.add(model.root.getObjectByName('glider'));
+  else group.add(model.root.getObjectByName('hydro-L'));
+  group.updateMatrixWorld(true);
+  const bounds=new THREE.Box3().makeEmpty(),p=new THREE.Vector3();
+  const angle=[[.98,.46,1],[1,.36,.65],[.25,1.05,1],[1,.57,-1],[1,.73,1]][row];
+  camera.position.set(...angle).multiplyScalar(6);
+  camera.lookAt(0,0,0);
+  camera.updateMatrixWorld();
+  group.traverseVisible(mesh=>{
+    const pos=mesh.geometry?.attributes.position;
+    if(!pos)return;
+    for(let i=0;i<pos.count;i++)bounds.expandByPoint(p.fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse));
+  });
+  const size=bounds.getSize(p);
+  camera.zoom=.924*Math.min(3/size.x,2/size.y);
+  const center=bounds.getCenter(p);center.z=0;
+  group.position.copy(center.applyQuaternion(camera.quaternion)).negate();
+  camera.updateProjectionMatrix();
+  renderer.render(scene,camera);
+  ctx.drawImage(renderer.domElement,240*col,row*160,240,160);
+  rig.dispose();
+  scene.remove(group);
+}
+renderer.dispose();
+const save=document.createElement('a');
+save.href=sheet.toDataURL('image/webp',.96);
+save.download='garage.webp';
+save.textContent='Save garage.webp';
+document.body.append(save);
+</script>

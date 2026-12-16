@@ -14,9 +14,6 @@
 .touch-mode [data-resume-race], .touch-mode [data-resume-race]:not([hidden]) + .online-back {
   min-height: 76px; min-width: 170px; font-size: 24px;
 }
-.touch-mode .opt { grid-template-columns: 65px 56px 1fr 56px; padding: 0 6px; }
-.touch-mode .opt-arrow { line-height: 64px; font-size: 25px; }
-.touch-mode .opt-val { line-height: 64px; }
 .touch-mode .title-foot span:first-child { margin: 0; }
 @media (orientation: portrait) {
   .touch-mode .touch-rotate {

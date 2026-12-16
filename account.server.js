@@ -10,7 +10,10 @@ function selection(value, stored = false) {
   const available = COURSES.includes(map);
   // Keep the rest of a saved selection when its course has been retired.
   if (!available && !stored) return null;
-  return { difficulty, driveMode, characterIndex, map: available ? map : 'palm-cove',
+  return { difficulty, driveMode, characterIndex,
+    ...(Number.isInteger(value.paint) && value.paint >= 0 && value.paint <= 16777215 ? { paint: value.paint } : {}),
+    ...(Number.isInteger(value.kit) && value.kit > 0 && value.kit < 3125 ? { kit: value.kit } : {}),
+    map: available ? map : 'palm-cove',
     ...(value.matchmaking === true ? { matchmaking: true } : {}) };
 }
 
@@ -31,6 +34,10 @@ export function setup(accounts, ctx) {
     gate.map = gate.series[0];
     gate.startGate = 'draw';
   }
+  // The same seed is replayed on every client, including reconnects.
+  if (ctx?.rng && selections.includes(null)) gate.kitSeed = Math.floor(ctx.rng() * 3125);
   return { setup: { difficulty, driveMode, ...gate,
+    ...(selections.some(s => s?.paint != null) ? { paints: selections.map(s => s?.paint ?? null) } : {}),
+    ...(selections.some(s => s?.kit) ? { kits: selections.map(s => s?.kit ?? 0) } : {}),
     characters: selections.map(account => account?.characterIndex ?? null) } };
 }

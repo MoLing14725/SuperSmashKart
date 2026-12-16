@@ -671,7 +671,38 @@ function rocketStart(heldMs) {
 function statMultiplier(value, min, max) {
   return min + (max - min) * Math.min(1, Math.max(0, ((Number.isFinite(value) ? value : 3) - 1) / 4));
 }
-function kartTuning(stats) {
+// Five base-5 digits, least significant first: body, tires, wings, dive pods, floats.
+// Each part trades quarter points in speed, acceleration, steering and weight.
+// Values are biased by 4 because the portable room disallows unary minus in tables.
+// Stock parts are neutral so older replays and unmodified karts keep their tuning.
+const KIT_BONUSES = [
+  [[4,4,4,4], [4,6,6,0], [5,2,2,7], [7,3,3,3], [2,7,5,2]],
+  [[4,4,4,4], [6,4,2,4], [3,3,5,5], [4,6,4,2], [3,4,6,3]],
+  [[4,4,4,4], [5,4,3,4], [4,4,5,3], [4,5,4,3], [3,4,4,5]],
+  [[4,4,4,4], [4,5,3,4], [5,3,4,4], [3,4,5,4], [4,3,4,5]],
+  [[4,4,4,4], [4,3,5,4], [5,4,4,3], [3,5,4,4], [4,4,3,5]],
+];
+// Deal each slot in a different order. The first five CPUs cover all five
+// options per slot. Change the equipment on the second pass through the bodies.
+function botKit(seed, index) {
+  let kit = 0;
+  for (let p = 1; p < 3125; p *= 5) {
+    const slot = Math.floor(seed / p) + index * (1 + p % 3);
+    kit += p * ((slot + (index >= 5 && p > 1 ? 1 : 0)) % 5);
+  }
+  return kit;
+}
+function garageStats(stats, kit) {
+  if (!kit || !Number.isInteger(kit) || kit < 0 || kit >= 3125) return stats;
+  let { speed, accel, handling, weight } = stats;
+  for (let i = 0; kit > 0; i++, kit = Math.floor(kit / 5)) {
+    const d = KIT_BONUSES[i][kit % 5];
+    speed += (d[0] - 4) / 4; accel += (d[1] - 4) / 4; handling += (d[2] - 4) / 4; weight += (d[3] - 4) / 4;
+  }
+  return { speed, accel, handling, weight };
+}
+function kartTuning(stats, kit) {
+  stats = garageStats(stats, kit);
   return {
     maxSpeed: RACE_RULES.maxSpeed * statMultiplier(stats.speed, 0.93, 1.07),
     accel: RACE_RULES.accel * statMultiplier(stats.accel, 0.8, 1.28),
@@ -851,4 +882,4 @@ const forkStrips = Object.fromEntries(Object.entries(FORK_PADS).map(([id,pads])=
 const RAMP_LAYOUT = WORLD_RAMPS['palm-cove'].filter(r=>!r[3]);
 const SNOW_RAMP = WORLD_RAMPS['alpine-rail'];
 const nextRailStage = (stage,racers,length) => nextCourseStage('alpine-rail',stage,racers,length);
-export { courseLaps, ROAD_WIDTHS, ROAD_ISLANDS, islandAvoid, PISTE, QUAY, GIZA_GATES, tombGate, RAMP_LAYOUT, zoneLane, SNOW_RAMP, forkRoutes as FORKS, extraRoutes as EXTRA_FORKS, forkStrips as FORK_PADS, forkLimits, forkLane, separated, closedCoin, nextRailStage, nextCourseStage, litForkPad, eventCenters, WORLD_EVENTS, SECTORS, eventState, bankEdge, bridgeRise, eventLane, eventSpeed, RACE_RULES, ROAD_BANKS, bankDriving, bankYaw, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, flightSteer, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount };
+export { courseLaps, ROAD_WIDTHS, ROAD_ISLANDS, islandAvoid, PISTE, QUAY, GIZA_GATES, tombGate, RAMP_LAYOUT, zoneLane, SNOW_RAMP, forkRoutes as FORKS, extraRoutes as EXTRA_FORKS, forkStrips as FORK_PADS, forkLimits, forkLane, separated, closedCoin, nextRailStage, nextCourseStage, litForkPad, eventCenters, WORLD_EVENTS, SECTORS, eventState, bankEdge, bridgeRise, eventLane, eventSpeed, RACE_RULES, ROAD_BANKS, bankDriving, bankYaw, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, flightSteer, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, botKit, garageStats, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount };

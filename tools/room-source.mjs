@@ -72,6 +72,17 @@ function packCourses(source) {
   return data + body;
 }
 
+// The room sandbox permits top-level functions and literal constants, but
+// not aliases such as const abs = Math.abs. Share short, allocation-free
+// wrappers for the frequently used unary operations in the portable build.
+function packMath(source) {
+  for (const name of ['abs','sign','sin','cos','round','floor']) {
+    source = source.replaceAll('Math.' + name + '(', 'room_' + name + '(')
+      + '\nfunction room_' + name + '(x){return Math.' + name + '(x)}';
+  }
+  return source;
+}
+
 // Only internal static data and transient physics records. Never rename
 // player inputs, room snapshots, bot views or result properties.
 const internal = /^(metres|pickups|road|pads|width|fork|padLength|ramps|glides|dive|rings|currents|water|grip|aiSpeedFactor|aiSkill|rubberBand|span|wave|impact|ground|turnRate|accel|maxSpeed|driftCharge|fromHeight|toHeight|handling|weight|scale|along|side|duration|leap)$/;
@@ -80,7 +91,7 @@ const internal = /^(metres|pickups|road|pads|width|fork|padLength|ramps|glides|d
 // In particular, !0 and !1 are expressions, not valid boolean literals here.
 export function roomSourceForExport(source) {
   const room = source.includes('// BEGIN SHARED COURSE DATA');
-  const { code } = minify_sync(room ? packCourses(packCoinRows(source)) : source, {
+  const { code } = minify_sync(room ? packMath(packCourses(packCoinRows(source))) : source, {
     module: true,
     ecma: 2022,
     compress: { passes: 3, booleans: false },

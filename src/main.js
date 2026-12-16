@@ -10,11 +10,13 @@ import { roundLabel } from './course-draw.js';
 import { HUD } from './hud.js';
 import { TouchControls } from './touch-controls.js';
 import { Menu } from './menu.js';
+import { PAINTS } from './equipment.js';
+import { garagePreview } from './garage-preview.js';
 import { AudioEngine } from './audio.js';
 import { OnlineRace } from './online-race.js';
 import { t, language, lapCount, driveLabel } from './i18n.js';
 import { CIRCUITS, ENGINE_CLASSES } from './online-settings.js';
-import { CLASS_SPEED, RACE_RULES, nextCourseStage, courseLaps } from './race-rules.js';
+import { botKit, CLASS_SPEED, RACE_RULES, nextCourseStage, courseLaps } from './race-rules.js';
 
 document.documentElement.lang = language;
 
@@ -93,9 +95,9 @@ function fallbackKartModel(character) {
   }
   return { root, anchors, animate() {}, setShrunk(s) { root.scale.setScalar(s); }, dispose() { body.geometry.dispose(); mat.dispose(); } };
 }
-function makeKartModel(character) {
+function makeKartModel(character, kit = 0, paint) {
   if (mods.models && mods.models.createKartModel) {
-    try { return mods.models.createKartModel(character); } catch (e) { report('models.createKartModel', e); }
+    try { return mods.models.createKartModel(character, kit, paint); } catch (e) { report('models.createKartModel', e); }
   }
   return fallbackKartModel(character);
 }
@@ -218,7 +220,7 @@ const RACE_STATES = new Set(['intro', 'countdown', 'racing', 'finished']);
 // ---------------------------------------------------------------------------------------------
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
-function buildWorld({ mode, characterIndex = 0, difficulty = 'normal', driveMode = 'manual', map, room = null }) {
+function buildWorld({ mode, characterIndex = 0, kit = 0, paint, difficulty = 'normal', driveMode = 'manual', map, room = null }) {
   if (!mods.track || !mods.track.createTrack) throw new Error('track.js unavailable');
   if (!mods.kart || !mods.kart.Kart) throw new Error('kart.js unavailable');
   const circuit = room?.data?.map ?? map;
@@ -236,10 +238,15 @@ function buildWorld({ mode, characterIndex = 0, difficulty = 'normal', driveMode
   } else chars = CHARACTERS.slice();
 
   const { Kart } = mods.kart;
+  const seed = room ? 0 : Math.floor(Math.random() * 3125);
+  let cpu = 0;
   for (let i = 0; i < (room ? chars.length : RACE.racers); i++) {
     const character = chars[i % chars.length];
     const isPlayer = mode === 'race' && i === (room?.seat ?? 0);
-    const model = makeKartModel(character);
+    const loadout = room ? room.data.racers[i].kit : isPlayer ? kit : botKit(seed,cpu++);
+    const color = room ? room.data.racers[i].paint : isPlayer ? paint : null;
+    const palette = ((room?.data.kitSeed ?? seed) + 3 * i) % PAINTS.length;
+    const model = makeKartModel(character, loadout, color ?? PAINTS[isPlayer && !room ? 0 : palette][0]);
     if (materialOptions.paint && materialAssets.paint) model.setPaintReflection?.(materialAssets.paint);
     const kart = new Kart({ scene: w.scene, track: w.track, character, isPlayer, index: i, model, smartSteering: driveMode === 'assist' });
     if (isPlayer) kart.maxSpeedScale = CLASS_SPEED[difficulty] ?? 1;
@@ -287,6 +294,7 @@ function disposeWorld() {
   world = null;
   renderPass.scene = fallbackScene;
   if (!w) return;
+  w.garage?.dispose();
   safe('dispose.items', () => w.items && w.items.dispose && w.items.dispose());
   safe('dispose.coins', () => w.coins?.dispose());
   safe('dispose.effects', () => w.effects && w.effects.dispose && w.effects.dispose());
@@ -714,6 +722,12 @@ function simulate(w, dt, rawDt) {
   }
 }
 
+function makeDisplayKart(index, kit, paint) {
+  const model = makeKartModel(CHARACTERS[index],kit,paint);
+  if (materialOptions.paint && materialAssets.paint) model.setPaintReflection?.(materialAssets.paint);
+  return model;
+}
+
 function frame() {
   requestAnimationFrame(frame);
   const rawDt = clock.getDelta();
@@ -723,7 +737,16 @@ function frame() {
 
   const w = world;
   if (w) {
-    const running = state !== 'paused' && state !== 'loading' && state !== 'boot';
+    const customizing = w.mode === 'attract' && menu.screen === 'select';
+    if (customizing) {
+      w.garage ??= garagePreview(w,camera);
+      safe('garage.update', () => w.garage.update(dt,menu,makeDisplayKart));
+    } else if (w.garage) {
+      w.garage.dispose();
+      w.garage = null;
+      attractCam.init = false;
+    }
+    const running = !customizing && state !== 'paused' && state !== 'loading' && state !== 'boot';
     if (running) {
       if (w.room) safe('online.update', () => simulateOnline(w, dt));
       else simulate(w, dt, rawDt);
@@ -736,7 +759,7 @@ function frame() {
         safe('camera.update', () => w.chase.update(dt, w.player, { lookBack, mode }));
       }
       safe('hud.update', () => hud.update(dt, { player: w.player, karts: w.karts, race: w.race, itemSystem: w.items, track: w.track, time, paused: state === 'paused' }));
-    } else {
+    } else if (!customizing) {
       updateAttractCamera(dt);
     }
     safe('audio.update', () => audio.update(dt, { player: w.player, karts: w.karts, camera }));

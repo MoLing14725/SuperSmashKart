@@ -596,7 +596,7 @@ export class OnlineRace {
     const data = snapshot?.data;
     if (!snapshot || (snapshot.phase !== 'waiting' && data?.racers?.length !== ONLINE_SEATS)) return;
     const roster = data?.racers?.flatMap((racer, seat) => racer.name === null ? [] :
-      [{ seat, name: racer.name, characterIndex: racer.characterIndex, bot: racer.bot }]) ?? [];
+      [{ seat, name: racer.name, characterIndex: racer.characterIndex, kit: racer.kit, paint: racer.paint, bot: racer.bot }]) ?? [];
     const config = data && { difficulty: data.difficulty, driveMode: data.driveMode, laps: data.laps,
       map: resolveCircuit(data.map) };
     this.receive({ ...snapshot, config, roster });
@@ -651,7 +651,7 @@ export class OnlineRace {
     }
     const member = snapshot.roster.find(racer => racer.seat === snapshot.seat);
     if (member && (!this.platform || snapshot.phase !== 'waiting')) {
-      this.settings = onlineSettings({ ...snapshot.config, characterIndex: member.characterIndex });
+      this.settings = onlineSettings({ ...snapshot.config, characterIndex: member.characterIndex, kit: member.kit, paint: member.paint });
     }
     if (!snapshot.data?.staging) this.motion.receive(snapshot.data, this.lastReceived, snapshot.seat);
     if (isWaiting(snapshot) && this.booted) {
