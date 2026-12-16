@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { bus } from './events.js';
 import { TireMarks } from './tire-marks.js';
 import { BoostTrails } from './boost-trails.js';
+import { ExhaustFlow } from './exhaust-flow.js';
 import { UnityVfx } from './unity-vfx.js';
 import { RACE } from './config.js';
 
@@ -753,7 +754,7 @@ export class Effects {
   _state(kart) {
     let s = this.kartState.get(kart);
     if (!s) {
-      s = { spark: 0, glow: 0, smoke: 0, flame: 0, dust: 0, fleck: 0, star: 0, puff: 0, bigBoost: false, boostLevel: 0, pendingTurbo: 0 };
+      s = { flow: new ExhaustFlow(), spark: 0, glow: 0, smoke: 0, flame: 0, dust: 0, fleck: 0, star: 0, puff: 0, bigBoost: false, boostLevel: 0, pendingTurbo: 0 };
       this.kartState.set(kart, s);
     }
     return s;
@@ -892,19 +893,25 @@ export class Effects {
   }
 
   _updateBoostTrails(dt, kart) {
-    if (!this.camera || this.reduceMotion?.matches) {
+    if (!kart?.position || !this.camera || this.reduceMotion?.matches ||
+        kart.respawnTimer > 0 || kart.spinTimer > 0) {
+      if (kart && !this.unityVfx.available) this._state(kart).flow.reset();
       this.boostTrails.clear();
       return;
     }
-    if (kart?.position && kart.boostTimer > 0 && kart.speed > 9 && !(kart.respawnTimer > 0)) {
-      const boost = this._state(kart);
-      const color = boost.boostLevel ? this.driftCols[boost.boostLevel] : boost.bigBoost ? this.C.boostBlue : this.C.flameCore;
-      this._exhaust(kart, true, _leftExhaust, _jet);
-      this._exhaust(kart, false, _rightExhaust);
-      this.boostTrails.update(dt, this.camera, _leftExhaust, _rightExhaust, color, _jet);
-    } else {
+    const boost = this._state(kart);
+    const active = kart.boostTimer > 0 && kart.speed > 9;
+    if (!active && !this.boostTrails.length) return;
+    this._exhaust(kart, true, _leftExhaust, _jet);
+    this._exhaust(kart, false, _rightExhaust);
+    // With the atlas available the particle pass has already sampled this frame.
+    if (!this.unityVfx.available) boost.flow.update(dt, kart.position, _jet, kart.speed, active);
+    if (!boost.flow.power || (kart.boostTimer > 0 && !active)) {
       this.boostTrails.clear();
+      return;
     }
+    const color = boost.boostLevel ? this.driftCols[boost.boostLevel] : boost.bigBoost ? this.C.boostBlue : this.C.flameCore;
+    this.boostTrails.update(dt, this.camera, _leftExhaust, _rightExhaust, active ? color : null, _jet, boost.flow, this.unityVfx.available);
   }
 
   _emitUnityVfx(kart, state, dt, scale, fwd, drifting, boost) {
@@ -916,10 +923,11 @@ export class Effects {
     const tireSmoke = (drifting || launchRev > 0) && kart.surface !== 'offroad' && (!kart.motion || (kart.motion.ground && kart.motion.kind !== 'water'));
     const wanted = tireSmoke || boost > 0 || trigger;
     const distance = kart.isPlayer ? 0 : this.camera.position.distanceToSquared(kart.position);
-    if (distance > 72 ** 2 || kart.respawnTimer > 0) {
+    if (distance > 72 ** 2 || kart.respawnTimer > 0 || kart.spinTimer > 0) {
+      state.flow.reset();
       for (const port of state.unityPorts ?? []) {
         fx.emit(port.smoke, dt, { active: false });
-        // Retire nozzle-bound particles before a respawn can teleport them.
+        // Retire the flash and its trail together during respawns and spins.
         port.flame.emitting = port.burst.emitting = false;
         port.flame.initialized = port.burst.initialized = false;
       }
@@ -955,11 +963,13 @@ export class Effects {
         fx.emit(smoke, dt, { active: false });
       }
       if (boost > 0 || trigger || burst.emitting || burst.layers.some(layer => layer.count > 0)
-          || flame.layers.some(layer => layer.count > 0)) {
+          || state.flow.power || flame.layers.some(layer => layer.count > 0)) {
         this._exhaust(kart, i === 0, _v, _jet);
+        if (i === 0) state.flow.update(dt, kart.position, _jet, finite(kart.speed), boost > 0);
         fx.emit(burst, dt, { position: _v, axis: _jet, scale: 0.62 * scale, trigger, hue, opacity });
         fx.emit(flame, dt, { position: _v, axis: _jet, scale: 0.51 * scale, active: boost > 0,
-          hue, density, opacity });
+          hue, density: density * (this.reduceMotion?.matches ? 1 : state.flow.stretch),
+          opacity, motion: this.reduceMotion?.matches ? null : kart.velocity });
       } else {
         fx.emit(flame, dt, { active: false });
       }
@@ -1116,7 +1126,7 @@ export class Effects {
       const hot = tier ? this.driftHot[tier] : big ? C.flameBlue : C.flameCore;
       const color = tier ? this.driftCols[tier] : big ? C.boostBlue : C.flameEnd;
       const ribbonActive = k.isPlayer && speed > 9 && !this.reduceMotion?.matches;
-      st.flame += dt * (ribbonActive ? 25 : big ? 46 : 35);
+      st.flame += dt * (ribbonActive ? 25 * st.flow.stretch : big ? 46 : 35);
       const sz = (big ? 1.85 : 1.3) * scale;
       while (st.flame >= 1) {
         st.flame -= 1;

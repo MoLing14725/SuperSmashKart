@@ -8,6 +8,7 @@ import { chicaneArt, passArt, jumpArch } from './chicane-art.js';
 import { bankKinds, bankGeometry, bankDetail } from './bank-features.js';
 import { crosswind } from './wind-effects.js';
 import { geyserWater } from './water-jets.js';
+import { createHerd } from './herd.js';
 import { bridgeLights, carnivalBeat, landmark, crossingModel, signalHead } from './world-props.js';
 
 export const ROAD_COLORS = {
@@ -265,6 +266,9 @@ export function addWorldFeatures(L, extrude, addMesh, mat, track) {
     const mesh = addMesh(paintedMesh(build),emissive?lit:paint,{
       name, receive:false, cast:!emissive,
     });
+    return anchor(center,mesh);
+  }
+  function anchor(center,mesh) {
     parts.push(mesh);
     const i = Math.round(center*L.N);
     mesh.rotation.y = L.head[i];
@@ -383,6 +387,15 @@ export function addWorldFeatures(L, extrude, addMesh, mat, track) {
       });
     } else if (moving.includes(kind)) {
       strip(t,span,12,kind==='rail'?'rail':'danger');
+      if (kind==='herd') {
+        const herd = createHerd(addMesh,paint);
+        const {place} = anchor(t,herd.mesh);
+        jobs.push(z => {
+          place(z.x);
+          herd.update(z);
+        });
+        continue;
+      }
       if (kind==='rail') arch('crossing');
       const {mesh,place}=object(t,part=>crossingModel(part,kind,L.map),'crossing-'+kind);
       jobs.push(z=>{
@@ -391,7 +404,7 @@ export function addWorldFeatures(L, extrude, addMesh, mat, track) {
         mesh.visible=Math.abs(x)<13.1+width;
         if (kind==='rock') mesh.rotation.z=x/1.6;
         else mesh.rotation.y=L.head[Math.round(t*L.N)]+(dir>0?Math.PI:0);
-        place(x,kind==='herd'?.25*Math.abs(Math.sin(z.phase*82)):kind==='rock'?1.7:0);
+        place(x,kind==='rock'?1.7:0);
       });
     } else if (kind==='beat' && L.map==='rio-carnival') {
       const marker=object(t,carnivalBeat,'carnival-note',true);

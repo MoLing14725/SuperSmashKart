@@ -6,13 +6,14 @@ import { bus } from './events.js';
 import { CHARACTERS, ITEM_TRAIL_DISTANCE, ITEM_TRAIL_HEIGHT, RACE, PHYSICS } from './config.js';
 import { RaceManager } from './race.js';
 import { RaceCoins } from './coins.js';
+import { roundLabel } from './course-draw.js';
 import { HUD } from './hud.js';
 import { TouchControls } from './touch-controls.js';
 import { Menu } from './menu.js';
 import { AudioEngine } from './audio.js';
 import { OnlineRace } from './online-race.js';
 import { t, language, lapCount, driveLabel } from './i18n.js';
-import { ENGINE_CLASSES } from './online-settings.js';
+import { CIRCUITS, ENGINE_CLASSES } from './online-settings.js';
 import { CLASS_SPEED, RACE_RULES, nextCourseStage, courseLaps } from './race-rules.js';
 
 document.documentElement.lang = language;
@@ -155,6 +156,15 @@ const online = sdk?.player?.get ? new OnlineRace(uiRoot, sdk, {
   onOverlay: updateTouchControls,
   portrait: character => menu.portrait(character),
   start: snapshot => startOnlineRace(snapshot),
+  showSeries(snapshot, clock) {
+    raceLoad++;
+    hud.hide(); hud.hideResults();
+    hideIntroCard();
+    resultsShown = false;
+    audio.stopMusic();
+    setState('loading');
+    menu.showDraw(snapshot.data.series, clock, null, snapshot.data.staging.phase === 'break' ? snapshot : null);
+  },
   leave: configure => goToTitle(configure),
   back: () => menu.showSelect('online'),
   lobby: () => {
@@ -399,7 +409,7 @@ function activatePreparedRace() {
   resultsShown = false;
   introTimer = 0;
   seenErrors.clear();
-  hud.reset({ player: world.player, track: world.track, laps: world.laps });
+  hud.reset({ player: world.player, track: world.track, laps: world.laps, roomData: world.room?.data });
   hud.show();
   menu.hideAll();
   audio.setGameplayActive(true);
@@ -425,12 +435,14 @@ async function startRace(settings) {
 
 async function startOnlineRace(snapshot) {
   const load = ++raceLoad;
-  const current = () => online.raceId === snapshot.roomId;
+  const current = () => online.raceId === snapshot.roomId && online.current?.data?.map === snapshot.data.map;
+  const { series, map } = snapshot.data;
+  const label = series ? roundLabel(snapshot.data) + ' · ' + t(CIRCUITS[map]) : t('joiningRace');
   try {
-    if (!await prepareRace(load, t('joiningRace'), { room: snapshot, ...snapshot.config }, current)) return;
+    if (!await prepareRace(load, label, { room: snapshot, ...snapshot.config }, current)) return;
     if (online.current.data.staging) {
       menu.showLoading(t('waitingForLoadedRacers'));
-      if (!await online.waitUntilLoaded(snapshot.roomId) || load !== raceLoad) return;
+      if (!await online.waitUntilLoaded(snapshot.roomId, map) || load !== raceLoad) return;
     }
     world.boostCounts = [];
     world.flightSnapshots = [];
@@ -490,8 +502,8 @@ function resume() {
 bus.on('race:go', () => {
   if (state === 'countdown' || (state === 'paused' && prevState === 'countdown')) {
     if (state === 'paused') prevState = 'racing'; else setState('racing');
+    if (!gameplayActive) window.ShortGame?.start();
     gameplayActive = true;
-    window.ShortGame?.start();
     audio.playMusic('race');
   }
 });
@@ -612,7 +624,7 @@ const debug = { autopilot: false };
 function simulateOnline(w, dt) {
   if (online.current?.roomId !== w.room.roomId) return;
   const { data, phase } = online.current;
-  if (phase === 'waiting') return;
+  if (phase === 'waiting' || data.staging || data.map !== w.room.data.map) return;
   playerInput = input?.getInput() || NEUTRAL;
   online.send(playerInput);
   online.apply(w, dt, playerInput.throttle);
@@ -641,7 +653,7 @@ function simulateOnline(w, dt) {
       character: kart.character, name: kart.onlineName, isPlayer: kart === w.player,
       place: kart.place, bestLap: (data.racers[kart.index].bestLap ?? 0) / 1000, time: kart.finishTime,
       dnf: !kart.finished,
-    })), { laps: w.laps, onRestart: () => void online.leave(true), onMenu: () => void online.leave() });
+    })), { laps: w.laps, cup: data.series ? data : null, seat: w.room.seat, onRestart: () => void online.leave(true), onMenu: () => void online.leave() });
   }
 }
 

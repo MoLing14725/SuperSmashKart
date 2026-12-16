@@ -710,13 +710,13 @@ export class ItemSystem {
     }
     e.phase = 'rise';
     e.alt = 2.5;
-    e.target = this._leader();
+    e.target = this._leader(kart);
   }
 
-  _leader() {
+  _leader(owner) {
     let best = null, bestScore = -Infinity;
     for (const k of this.karts) {
-      if (!k) continue;
+      if (!k || k === owner || k.finished) continue;
       let score;
       if (Number.isFinite(k.place)) score = -k.place * 1000;
       else if (Number.isFinite(k.raceProgress)) score = k.raceProgress;
@@ -892,12 +892,13 @@ export class ItemSystem {
   _simBlue(e, dt) {
     e.life += dt;
     const tr = this.track;
-    // retarget current leader
-    const leader = this._leader();
-    if (leader) e.target = leader;
-    const tgt = e.target;
+    // The launcher may overtake the target while the shell is in flight.
+    const tgt = this._leader(e.owner);
+    if (!tgt?.position) { e.dead = true; return; }
+    if (tgt !== e.target && e.phase === 'hover') e.phase = 'seek';
+    e.target = tgt;
     e.spin += dt * 10;
-    if (e.life > BLUE_LIFE || !tgt || !tgt.position) { this._explodeBlue(e); return; }
+    if (e.life > BLUE_LIFE) { this._explodeBlue(e); return; }
 
     if ((e.phase === 'seek' || e.phase === 'hover') && differentSection(tr, e.t, tgt.trackT)) e.phase = 'travel';
     if (e.phase === 'rise') {
@@ -953,12 +954,12 @@ export class ItemSystem {
   }
 
   _explodeBlue(e) {
-    // on target after hovering; otherwise (timed out / lost target) explode where it is
+    // On target after hovering, or at the current position on timeout.
     const pos = (e.phase === 'hover' && e.target?.position) ? _v3.copy(e.target.position) : _v3.copy(e.pos);
     if (e.phase !== 'hover') pos.y = this._groundHeight(pos, this.track?.overpass ? e : null);
-    bus.emit('item:explode', { position: pos.clone(), radius: BLUE_RADIUS, kind: 'blue_shell' });
+    bus.emit('item:explode', { position: pos.clone(), radius: BLUE_RADIUS, kind: 'blue_shell', owner: e.owner });
     for (const k of this.karts) {
-      if (!k || !k.position) continue;
+      if (!k?.position || k === e.owner || k.finished) continue;
       const dx = k.position.x - pos.x, dz = k.position.z - pos.z, dy = k.position.y - pos.y;
       if (dx * dx + dz * dz < BLUE_RADIUS * BLUE_RADIUS && Math.abs(dy) < 6 &&
           !differentSection(this.track, e.t, k.trackT)) this._hitKart(k, 'tumble', 'blue_shell', e.owner);

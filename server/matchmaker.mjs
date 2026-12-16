@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { bot, initial, onJoin, onLeave, step, view } from '../room.server.js';
+import { setup as matchSetup } from '../account.server.js';
 import roomConfig from '../room.json' with { type: 'json' };
 import { CIRCUITS, DEFAULT_CIRCUIT, MIN_PRIVATE_SEATS, ONLINE_SEATS, matchKey, onlineSettings } from '../src/online-settings.js';
 import { courseLaps } from '../src/race-rules.js';
@@ -76,7 +77,10 @@ export class Matchmaker {
   start(room, now) {
     if (room.phase !== 'waiting' || room.seats.includes(null)) return;
     const characters = this.roomCharacters(room);
-    let state = initial(room.seats.length, undefined, { ...room.config, characters, startGate: 'loading' });
+    const setup = room.private ? { ...room.config, characters, startGate: 'loading' }
+      : matchSetup(characters.map(characterIndex => ({ ...room.config, characterIndex, matchmaking: true })),
+        { rng: () => randomInt(2 ** 32) / 2 ** 32 }).setup;
+    let state = initial(room.seats.length, undefined, setup);
     for (const [seat, entry] of room.seats.entries()) {
       state = onJoin(state, seat, entry.bot ? { bot: true } : entry.player);
     }
@@ -165,7 +169,8 @@ export class Matchmaker {
       bot: entry.bot === true,
     }] : []);
     return { roomId: room.id, seat, phase: room.phase, frame: room.frame, stepMs: STEP_MS,
-      data: room.state, config: room.config, roster, private: room.private, ack: room.seats[seat]?.sequence ?? 0,
+      data: room.state, config: room.state?.series
+        ? { ...room.config, map: room.state.map, laps: room.state.laps } : room.config, roster, private: room.private, ack: room.seats[seat]?.sequence ?? 0,
       capacity: room.seats.length, settingsVersion: room.settingsVersion,
       canConfigure: room.private && room.phase === 'waiting' && room.seats[seat]?.player?.id === room.hostId,
       canStart: room.private && room.phase === 'waiting' && room.seats[seat]?.player?.id === room.hostId && !room.seats.includes(null),

@@ -1,5 +1,5 @@
 .mode-screen {
-  display: grid; place-items: center; padding: 16px; overflow-y: auto;
+  display: grid; place-items: center; padding: calc(16px + var(--overlay-bleed)); overflow-y: auto;
   background: linear-gradient(160deg, rgba(13, 18, 51, .38), rgba(10, 12, 33, .86));
 }
 .mode-panel {
@@ -25,8 +25,8 @@
   border: 1px solid #838fbf; border-radius: 10px; background: #20294d; cursor: pointer;
 }
 .online-overlay {
-  position: absolute; inset: 0; z-index: 20; display: grid; place-items: center;
-  padding: 16px; overflow-y: auto; pointer-events: auto; background: rgba(10, 12, 33, .78);
+  z-index: 20; display: grid; place-items: center;
+  padding: calc(16px + var(--overlay-bleed)); overflow-y: auto; pointer-events: auto; background: rgba(10, 12, 33, .78);
 }
 .online-overlay[hidden], .online-panel [hidden] { display: none !important; }
 .online-overlay[inert] { pointer-events: none; }

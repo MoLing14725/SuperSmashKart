@@ -1,0 +1,95 @@
+/* Shared 1280 × 720 stage for solo draws and synchronized Quick Match rounds. */
+.track-draw {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  isolation: isolate; overflow: clip; z-index: 8;
+  color: white; font-family: var(--display);
+  background: radial-gradient(ellipse at 52% 50%, #445fde 0%, #203d99 42%, #111f59 74%, #091333);
+}
+.track-draw, .track-draw.active { transition: none; }
+.track-draw::before, .track-draw::after {
+  content: ''; position: absolute; inset: -40% -15%; z-index: -1; transform: rotate(-9deg);
+  background: repeating-linear-gradient(117deg, #ffffff06 0 38px, transparent 38px 88px);
+}
+.track-draw::after {
+  inset: 27% -16%; background: repeating-conic-gradient(#b5ddff15 0 25%, transparent 0 50%) 0 0/102px 102px;
+  border-block: 5px solid #8aaaff30; transform: rotate(-9deg) skewX(-22deg);
+}
+.draw-head { text-align: center; margin-bottom: 28px; }
+.draw-head > span {
+  display: inline-block; background: #101b46; color: #8beeff; border: 2px solid #75bcff91;
+  padding: 4px 28px; border-radius: 20px; font: bold 19px/1.1 var(--body); letter-spacing: 1px;
+}
+.draw-head h2 {
+  display: flex; align-items: center; gap: 30px; margin: 12px 0 0;
+  font: 65px/1.08 var(--display); letter-spacing: 2px; color: #ffeb92;
+  transform: skewX(-9deg); text-shadow: 0 4px #a45817, 0 8px #091638;
+}
+.draw-head h2::before, .draw-head h2::after {
+  content: ''; width: 76px; height: 30px; transform: skewX(-16deg);
+  background: repeating-conic-gradient(#fff 0 25%, #0a1739 0 50%) 0 0 / 30px 30px;
+}
+.draw-bank {
+  display: flex; gap: 16px; padding: 20px;
+  background: linear-gradient(#2e4788, #0e1a4c 30%, #091433);
+  border-radius: 35px; border: 4px solid #a0b7ea;
+  box-shadow: 0 9px 0 #071334, 0 19px 27px #040e4166, inset 0 4px 0 #ffffff20;
+}
+.draw-reel {
+  width: 322px; padding: 6px; position: relative; border-radius: 20px;
+  text-align: center; background: #192957; border: 3px solid #5279cc;
+}
+.single .draw-reel { width: 425px; }
+.draw-index { padding: 3px 0 8px; font-size: 24px; letter-spacing: 1px; color: #b6d7ff; }
+.draw-window { position: relative; aspect-ratio: 3/2; overflow: hidden; border-radius: 12px; background: #111841; }
+.draw-window::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit;
+  box-shadow: inset 0 22px 28px -12px #030831cc, inset 0 -22px 28px -12px #030831cc;
+}
+.draw-strip { width: 100%; height: 100%; }
+.draw-reel:not(.locked) .draw-strip { will-change: transform; }
+.draw-strip svg { display: block; width: 100%; height: 100%; }
+.draw-caption {
+  min-height: 68px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font-size: 29px; line-height: 1.1; text-shadow: 0 3px #090d27;
+}
+.draw-caption small, .cup-stage small { font: 800 18px var(--body); color: #a7ccff; }
+.draw-reel:not(.locked) .draw-caption { font-size: 46px; font-style: italic; color: #7faefa; }
+.draw-reel.locked {
+  border-color: #fff4ad; background: linear-gradient(#744524, #1d316e 25%); color: #ffe57a;
+  box-shadow: 0 0 0 3px #ffb324, 0 0 20px #ffcb3759;
+  animation: draw-stop .32s ease-out;
+}
+.locked .draw-index { color: #ffefab; }
+.locked .draw-window::after { box-shadow: inset 0 0 0 2px #ffffff4d; }
+@keyframes draw-stop {
+  0% { transform: translateY(5px); }
+  44% { transform: translateY(-6px) scale(1.025); }
+  100% { transform: none; }
+}
+.draw-progress { width: 325px; height: 8px; border-radius: 5px; overflow: hidden; background: #091b4c; margin-top: 36px; }
+.draw-progress i { display: block; height: 100%; background: #ffda53; border-radius: inherit; transform-origin: left; }
+@media (prefers-reduced-motion: reduce) {
+  .draw-reel { animation: none !important; }
+  .draw-reel:not(.locked) .draw-strip { visibility: hidden; }
+}
+.hud-round:not(:empty) {
+  align-self: center; white-space: nowrap; margin-left: 6px; background: #0c1743cc; border-radius: 12px;
+  font: 18px var(--display); padding: 5px 9px; text-shadow: 0 1px 1px #0d1542; color: #ffdf6a;
+}
+.cup-stage { display: grid; grid-template-columns: 790px 294px; align-items: center; gap: 26px; }
+.cup-stage aside, .cup-table { background: #0d1746eb; border: 2px solid #81a5f9; border-radius: 20px; }
+.cup-stage aside { text-align: center; padding-bottom: 24px; overflow: hidden; }
+.cup-stage aside svg { display: block; width: 100%; margin-bottom: 21px; }
+.cup-stage aside span { font-size: 20px; letter-spacing: 1px; color: #77e7ff; }
+.cup-stage aside b { display: block; font: 30px/1.25 var(--display); margin: 4px 0; color: #ffdf6a; }
+.cup-results { width: 922px; }
+.cup-table {
+  padding: 8px; width: 100%; table-layout: fixed; text-align: center; border-spacing: 0 3px;
+  color: #f4f6ff; font: 900 21px/1.2 var(--body); font-variant-numeric: tabular-nums;
+}
+.cup-table th { font-size: 16px; color: #92ccff; padding: 6px 2px; }
+.cup-table :is(th, td):first-child { width: 52px; border-radius: 8px 0 0 8px; }
+.cup-table :is(th, td):nth-child(2) { text-align: left; width: 182px; }
+.cup-table :is(th, td):last-child { width: 76px; color: #ffe97d; border-radius: 0 8px 8px 0; }
+.cup-table td { background: #34487994; padding: 7px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cup-table .me td { color: #331c32; background: #ffde64; }

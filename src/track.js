@@ -566,8 +566,8 @@ export function createTrack(scene, renderer, circuit) {
     return out;
   }
 
-  const addMesh = (geo, mat, { cast = false, receive = true, name = '' } = {}) => {
-    const mesh = new THREE.Mesh(geo, mat);
+  const addMesh = (geo, mat, { cast = false, receive = true, name = '', skinned = false } = {}) => {
+    const mesh = skinned ? new THREE.SkinnedMesh(geo, mat) : new THREE.Mesh(geo, mat);
     mesh.castShadow = cast; mesh.receiveShadow = receive; mesh.name = name;
     root.add(mesh);
     disposables.push(geo);
@@ -943,7 +943,7 @@ export function createTrack(scene, renderer, circuit) {
     N, ds, length, px, py, pz, rx, rz, tx, tz, head, kS, wallL, wallR, bridge, fork, halfWidth: HALF_W,
     branches, leaps, frame,
     nearest: (x, z, noFallback = false) => { const i = nearestGrid(x, z, noFallback, true); return { i, d2: _nd2 }; },
-    map, roadMaterial: roadMat, lake: LAKE, waterLevel: route ? (sky ? -40 : 0) : WATER_LEVEL,
+    map, extrude, roadMaterial: roadMat, lake: LAKE, waterLevel: route ? (sky ? -40 : 0) : WATER_LEVEL,
     bounds: { minX, maxX, minZ, maxZ },
     boostPads, ramps, startPositions,
   };
@@ -966,6 +966,7 @@ export function createTrack(scene, renderer, circuit) {
       features?.attachKarts?.(karts);
       gliders?.dispose();
       if (leaps) gliders = createGliders(karts, leaps, length);
+      env.attachKarts?.(karts);
     },
     worldEvents: !!country, overpass: !!route?.overpass, elapsedMs: 0, fork, branches, onFork, islands, stage: 1,
     curve,
@@ -1038,6 +1039,7 @@ export function createTrack(scene, renderer, circuit) {
       secondFork?.dispose?.();
       env.dispose();
       root.traverse((o) => {
+        if (o.isSkinnedMesh) o.skeleton.dispose();
         if (o.isInstancedMesh) o.dispose();
       });
       disposables.forEach((d) => d && d.dispose && d.dispose());

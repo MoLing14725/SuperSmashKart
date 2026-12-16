@@ -20,7 +20,11 @@ export function flightPose(kart, angle, dt) {
     const flare = remaining*remaining*(3-2*remaining);
     // +X points to the driver's left. A positive right turn lowers the right wing.
     const roll = clamp(angle*.8 + bend*.075, -.285, .285) * flare;
-    const pitch = -Math.atan(base + (slope-base)*flare) * .61;
+    // Raise the nose as the wings take load, then flare just before
+    // contact. Sample distance, so braking never restarts the animation.
+    const launch = Math.sin(Math.PI * clamp(from / Math.min(26, span*.38), 0, 1));
+    const landing = Math.sin(Math.PI * remaining);
+    const pitch = -Math.atan(base + (slope-base)*flare) * .61 - .075 * launch ** 2 - .065 * landing ** 2;
     return { span, from, to, yaw, angle, slope, pitch, roll };
   }
   return null;

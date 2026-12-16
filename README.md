@@ -23,7 +23,9 @@ The game runs in a 16:9 landscape layout and supports touchscreens, keyboards an
 
 ## Courses
 
-Choose from **16 courses** after picking your racer. The 4×4 grid lets you preview each route, its length, and a driving tip. On ShortGame, the host picks the course before creating a private room. Quick Match uses Palm Cove Circuit.
+Choose from **16 courses** after picking your racer. The first card, **? Random track**, draws one course for a solo race. Select any named course to preview the route, distance, and lap count. The host picks a single course for a private room.
+
+Quick Match draws **three distinct courses** for everyone in the room. The reels stop in race order. The same racers move on to the next course automatically after a short standings break. First place earns 8 points, second earns 7, and so on down to 1 for eighth. An unfinished race earns 0. The highest three-race total wins, with equal totals sharing a place.
 
 **The course sets the lap count** in single-player, private rooms and Quick Match. Three long courses take one lap, Fiesta Plaza takes three, and every other course takes two. Course changes follow the leader’s lap and wait until everyone clears the affected section.
 

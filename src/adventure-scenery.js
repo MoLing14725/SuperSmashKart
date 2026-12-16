@@ -823,7 +823,87 @@ function underwaterLight(root, keep, L, random, time, immersion) {
   return light;
 }
 
-function createSea(root, keep, time, immersion, focus, road) {
+// Apply absorption after the kart's pearlescent coating and reflections.
+// World height keeps the waterline independent of the camera and each racer.
+function lightReefKarts(karts, waves, clock) {
+  const saved = new Map();
+  function install(material) {
+    if (!material || saved.has(material) || material.isShaderMaterial) return;
+    const { onBeforeCompile, customProgramCacheKey } = material;
+    const key = material.customProgramCacheKey() + ':reef-kart';
+    saved.set(material, { onBeforeCompile, customProgramCacheKey });
+    material.customProgramCacheKey = () => key;
+    material.onBeforeCompile = (shader, renderer) => {
+      onBeforeCompile.call(material, shader, renderer);
+      shader.uniforms.reefWaves = waves;
+      shader.uniforms.reefClock = clock;
+      shader.vertexShader = 'varying vec3 vKartWorld;\n' + shader.vertexShader.replace(
+        '#include <project_vertex>', '#include <project_vertex>\nvKartWorld = (modelMatrix * vec4(transformed, 1.)).xyz;');
+      shader.fragmentShader = 'uniform sampler2D reefWaves; uniform float reefClock; varying vec3 vKartWorld;\n' +
+        shader.fragmentShader.replace('#include <opaque_fragment>', `
+          #include <opaque_fragment>
+          float depthBelow = -0.15 - vKartWorld.y;
+          if (depthBelow > 0.) {
+            float wet = smoothstep(0., 2.2, depthBelow);
+            float deep = smoothstep(1., 15., depthBelow);
+            vec2 uv = (vKartWorld.xz + vKartWorld.y * vec2(.32,.42)) * .088;
+            vec3 wave = texture2D(reefWaves, uv + vec2(.025, -.017) * reefClock).rgb;
+            vec3 tint = mix(vec3(.71,.93,1.), vec3(.53,.75,.97), deep);
+            vec3 lit = gl_FragColor.rgb * tint * (.92 + .15 * wave.g + .24 * wave.r);
+            lit += vec3(.004,.035,.092) * (.65 + .65 * deep + .65 * wave.r);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, lit, wet);
+          }
+        `);
+    };
+    material.needsUpdate = true;
+  }
+  for (const kart of karts) kart.bodyGroup.traverse(node => {
+    if (!node.isMesh) return;
+    if (Array.isArray(node.material)) node.material.forEach(install);
+    else install(node.material);
+  });
+  // Driver materials and decals are cached across tracks.
+  return () => {
+    for (const [material, original] of saved) {
+      Object.assign(material, original);
+      material.needsUpdate = true;
+    }
+    saved.clear();
+  };
+}
+
+// The submerged channels stay open. Raise the sand only at their mouths
+// so the main deck and both branches meet the seabed instead of ending in air.
+function reefFloor({ N, ds, py, wallL, wallR, extrude }) {
+  const floor = -20;
+  const patches = [new THREE.PlaneGeometry(2600, 2600).rotateX(-PI / 2).translate(0, floor, 0)];
+  const water = [...COURSE_ZONES.water, ...COURSE_ZONES.channels];
+  for (const [start, end] of water) {
+    for (const dir of [1, -1]) {
+      const t = dir === 1 ? start : end;
+      // Adjacent water sections have no deck between them.
+      if (water.some(([a, b]) => (dir === 1 ? b : a) === t)) continue;
+      const lip = Math.round(t * N);
+      const reach = Math.min(16, (end - start) * ds * N * .33);
+      const outer = lip + dir * Math.ceil(reach / ds);
+      const inner = lip - dir * Math.ceil(7 / ds);
+      patches.push(extrude(Math.min(inner, outer), Math.max(inner, outer), i => {
+        const d = (i - lip) * ds * dir;
+        const u = THREE.MathUtils.smoothstep(Math.abs(d), 0, d > 0 ? reach : 7);
+        const base = floor - .25 - py[i];
+        const top = base * u;
+        const w = Math.max(wallL[i], wallR[i]) + .85;
+        const edge = top + (base - top) * .16;
+        return [[-w-7,base],[-w-2,edge],[-w,top],[0,top],[w,top],[w+2,edge],[w+7,base]];
+      }));
+    }
+  }
+  const bed = mergeGeometries(patches);
+  for (const patch of patches) patch.dispose();
+  return bed;
+}
+
+function createSea(root, keep, time, immersion, focus, layout) {
   const stylized = { value: true };
   const waves = { value: keep(waveTexture()) };
   const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), time, immersion, waves, stylized, focus };
@@ -878,7 +958,7 @@ function createSea(root, keep, time, immersion, focus, road) {
   water.renderOrder = -2;
   root.add(water);
 
-  const mat = keep(new THREE.MeshLambertMaterial({ color: 0xfcc991 }));
+  const mat = keep(new THREE.MeshLambertMaterial({ color: 0xd6c9a6 }));
   // The road and seabed share one wave atlas and clock. Keep the racing
   // line legible by fading the light pattern out as we reach the beach.
   function caustics(material, strength) {
@@ -900,14 +980,13 @@ function createSea(root, keep, time, immersion, focus, road) {
         shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvReef = position * vec3(.037, 1., .037);');
     };
   }
-  caustics(mat, 1);
-  caustics(road, .44);
-  const sand = new THREE.Mesh(keep(new THREE.PlaneGeometry(2600, 2600).rotateX(-PI / 2)), mat);
-  sand.position.y = -20;
+  caustics(mat, .50);
+  caustics(layout.roadMaterial, .44);
+  const sand = new THREE.Mesh(keep(reefFloor(layout)), mat);
   sand.name = 'sandbank';
   sand.receiveShadow = true;
   root.add(sand);
-  return stylized;
+  return { stylized, waves };
 }
 
 
@@ -928,7 +1007,8 @@ export function createAdventureEnvironment(scene, renderer, root, L) {
   if (airfield) airHarbor(model, L, edges, outside, random);
   else reefDecor(model, L, edges, outside, random);
   const animate = workshop.finish();
-  const tide = airfield ? null : createSea(root, keep, time, immersion, focus, L.roadMaterial);
+  let restoreKartLight;
+  const tide = airfield ? null : createSea(root, keep, time, immersion, focus, L);
   const shafts = airfield ? null : underwaterLight(root, keep, L, random, time, immersion);
 
   const previousFog = scene.fog, previousBg = scene.background;
@@ -1002,7 +1082,11 @@ export function createAdventureEnvironment(scene, renderer, root, L) {
     hemiLight: hemi,
     heightAt() { return airfield ? -65 : -20; },
     setShadowFocus, setSunset,
-    setStylizedWater(on) { if (tide) tide.value = on; },
+    attachKarts(karts) {
+      restoreKartLight?.();
+      if (tide) restoreKartLight = lightReefKarts(karts, tide.waves, time);
+    },
+    setStylizedWater(on) { if (tide) tide.stylized.value = on; },
     setPaintedGround() {}, // The new tracks have no grass verges.
     update(dt, seconds, camera) {
       time.value = seconds;
@@ -1013,6 +1097,7 @@ export function createAdventureEnvironment(scene, renderer, root, L) {
       }
     },
     dispose() {
+      restoreKartLight?.();
       if (scene.onBeforeRender === prepareView) scene.onBeforeRender = renderHook;
       scene.remove(hemi, sun, sun.target);
       sun.shadow.dispose();

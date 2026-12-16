@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 
 const ink=0x252449, cream=0xfff3cf, red=0xf53840, amber=0xffba19, jade=0x078477;
-function kit(part) {
+export function kit(part) {
   const put=(g,color,x,y,z=0,angle=0)=>part(g.rotateZ(angle).translate(x,y,z),color);
   const box=(x,y,z,w,h,d,c,a)=>put(new THREE.BoxGeometry(w,h,d),c,x,y,z,a);
   const ball=(x,y,z,w,h,d,c)=>put(new THREE.SphereGeometry(1,12,8).scale(w,h,d),c,x,y,z);
@@ -114,24 +114,6 @@ export function crossingModel(part,kind,map) {
     for(let i=0;i<6;i++){
       const a=i*Math.PI/3;
       put(new THREE.DodecahedronGeometry(.46),i%2?0xfbb35c:0x923626,1.25*Math.cos(a),1.25*Math.sin(a),-.81);
-    }
-  } else if(kind==='herd') {
-    for(const s of [-1,1]) {
-      const x=1.72*s, z=s*.81;
-      const hide=s>0?0xdf8742:0xaa5026;
-      ball(x,1.2,z,1.05,.52,.5,hide);
-      ball(x-.42,1.14,z,.62,.38,.53,cream);
-      box(x+.79,1.62,z,.48,1.12,.54,hide,-.5);
-      ball(x+1.16,2.04,z,.51,.36,.36,hide);
-      ball(x+1.51,1.97,z,.21,.18,.25,ink);
-      for(const d of [-1,1]) {
-        box(x+.97,2.49,z+.2*d,.12,.83,.1,ink,.48);
-        ball(x+1.21,2.12,z+.33*d,.077,.082,.073,ink);
-        for(const k of [-1,1]) {
-          box(x+.66*k,.62,z+.25*d,.17,1.1,.17,hide,d*.45);
-          box(x+.66*k+.23*d,.13,z+.25*d,.18,.19,.19,ink);
-        }
-      }
     }
   } else if(kind==='rail') {
     box(0,1.95,0,10.2,2.95,3,red);

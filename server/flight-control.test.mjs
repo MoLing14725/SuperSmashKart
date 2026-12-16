@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { bot, initial, onJoin, step } from '../room.server.js';
 import { ROUTES } from '../src/adventure-layout.js';
 import { flightPose } from '../src/flight-pose.js';
+import { hitPose } from '../src/hit-pose.js';
 import { OnlineMotion } from '../src/online-motion.js';
 import { projectDriver } from '../src/online-driving.js';
 import { flights, flightHeight, leapAngle, COURSE_ZONES } from '../src/race-rules.js';
@@ -98,6 +99,32 @@ test('bank follows the lower wing, levels on approach and treats wrapped heading
   assert.ok(Math.abs(flightPose(kart,0,1/60).roll)<.015);
   kart.trackT = end-.0001;
   assert.ok(Math.abs(flightPose(kart,.23,1/60).roll)<.001);
+});
+
+test('air hits bank and draw the wings in without playing the ground flip on touchdown', () => {
+  for (const kind of ['spin', 'tumble', 'shrink']) {
+    const kick = hitPose(kind,.12,true,1,8);
+    const low = hitPose(kind,.12,true,1,.1);
+    assert.ok(kick.fold > .15 && kick.fold < .5);
+    assert.ok(kick.roll > .2 && Math.abs(low.roll) < .1);
+    assert.equal(hitPose(kind,.12,true,-1,8).roll, -kick.roll);
+    for (let i=0; i<=120; i++) {
+      const pose = hitPose(kind,i/120,true,1,Math.max(0,5-i/8));
+      assert.ok(Math.abs(pose.pitch)<.4 && Math.abs(pose.roll)<.7 && Math.abs(pose.yaw)<.4);
+      assert.ok(pose.lift>=0 && pose.lift<.2);
+    }
+    assert.deepEqual(hitPose(kind,1,true,1,0), { pitch:0, yaw:0, roll:0, lift:0, fold:0 });
+  }
+});
+
+test('ground hits finish facing forward and reduced motion suppresses full rotations', () => {
+  for (const kind of ['tumble','spin','shrink','stall']) {
+    const last = hitPose(kind,.999,false,1,0);
+    for (const angle of [last.pitch,last.roll,last.yaw]) assert.ok(Math.cos(angle)>.9999);
+    assert.ok(last.lift < .001);
+    const mild = hitPose(kind,.22,false,1,0,true);
+    assert.ok(Math.abs(mild.pitch)<.1 && Math.abs(mild.yaw)<.15);
+  }
 });
 
 test('online interpolation samples the actual arc instead of floating over the ramp or landing', () => {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FLAME_DEPTH, advanceFlame, sampleFlame } from './exhaust-flow.js';
 import { ATLAS_FRAMES, AURA_POS, AURA_UV, PRESETS } from './unity-vfx-data.js';
 
 const { clamp, lerp, degToRad } = THREE.MathUtils;
@@ -92,7 +93,7 @@ function colorAt(layer, t, tint, opacity, out) {
   let r = color[0] * gradientValue(gradient.rgb, t, 1);
   let g = color[1] * gradientValue(gradient.rgb, t, 2);
   let b = color[2] * gradientValue(gradient.rgb, t, 3);
-  if (tint && layer.additive) {
+  if (tint) {
     const peak = Math.max(r, g, b);
     const base = Math.min(r, g, b);
     const chroma = peak - base;
@@ -330,7 +331,8 @@ export class UnityVfx {
     return {
       name, position: new THREE.Vector3(), previousPosition: new THREE.Vector3(),
       orientation: new THREE.Quaternion(), previousOrientation: new THREE.Quaternion(),
-      initialized: false, emitting: false, scale: 1, tint: null, opacity: 1,
+      axis: new THREE.Vector3(), generation: 0, initialized: false, emitting: false,
+      scale: 1, tint: null, opacity: 1,
       layers: layersByEffect[name].map(layer => ({ layer, elapsed: 0, count: 0, fraction: 0, burst: 0 })),
     };
   }
@@ -346,10 +348,14 @@ export class UnityVfx {
       emitter.previousPosition.copy(emitter.position);
       emitter.previousOrientation.copy(emitter.orientation);
       emitter.position.copy(position);
+      emitter.axis.copy(axis);
       emitter.orientation.setFromUnitVectors(EXHAUST_AXIS, axis);
-      if (starting || !emitter.initialized || emitter.previousPosition.distanceToSquared(position) > 25) {
+      const jump = dt > .15 || emitter.previousPosition.distanceToSquared(position) > 25;
+      if (jump || !emitter.initialized) emitter.generation++;
+      if (starting || jump || !emitter.initialized) {
         emitter.previousPosition.copy(position);
         emitter.previousOrientation.copy(emitter.orientation);
+        if (motion && emitter.name === 'flame') emitter.previousPosition.addScaledVector(motion, -dt);
       }
       emitter.initialized = true;
       emitter.scale = scale;
@@ -425,7 +431,9 @@ export class UnityVfx {
     const exhaust = emitter.name === 'flame' || emitter.name === 'burst';
     p.gravity = exhaust ? 0 : -9.81 * evaluate(layer.gravity, t, random());
     p.scale = emitter.scale;
-    p.local = exhaust || (!layer.world && emitter.name !== 'smoke');
+    p.generation = emitter.generation;
+    p.freeJet = emitter.name === 'flame' && !!motion;
+    p.local = exhaust ? !p.freeJet : !layer.world && emitter.name !== 'smoke';
     p.tint = emitter.tint;
     p.opacity = emitter.opacity;
 
@@ -433,15 +441,19 @@ export class UnityVfx {
     p.velocity.copy(spawnDirection).multiplyScalar(evaluate(layer.speed, t, random()));
     p.animatedVelocity.set(0, 0, 0);
     if (exhaust) {
-      // Keep both the ignition flash and the sustained jet in nozzle space.
-      // Preserve the mouth radius, with no lift, sideways force or kart inertia.
       p.position.x = clamp(p.position.x, -0.12, 0.12);
       p.position.y = clamp(p.position.y, -0.12, 0.12);
       p.position.z = Math.max(0, p.position.z);
-      p.velocity.set(0, 0, p.velocity.length());
-      // The imported world-space speed cap bunches sprites at the tip
-      // when attached to a nozzle. Spread them along the full jet instead.
-      if (emitter.name === 'flame') p.velocity.z = Math.min(p.velocity.z, 4.4 / p.life);
+      const speed = p.velocity.length();
+      if (p.freeJet) {
+        // Preserve the prefab's horizontal cone. Slight variation in exit
+        // speed breaks up the edge of the otherwise uniform glow layer.
+        p.velocity.y = 0;
+        p.velocity.z = speed * (.92 + .16 * p.sizeSeed);
+      } else {
+        // The ignition flash and reduced-motion flame stay on the nozzle.
+        p.velocity.set(0, 0, emitter.name === 'flame' ? Math.min(speed, FLAME_DEPTH / p.life) : speed);
+      }
     } else if (layer.velocity) {
       p.animatedVelocity.set(...layer.velocity.map(curve => evaluate(curve, t, random())))
         .applyQuaternion(layer.quaternion);
@@ -450,11 +462,19 @@ export class UnityVfx {
     if (!p.local) {
       spawnOrientation.copy(emitter.previousOrientation).slerp(emitter.orientation, fraction);
       spawnOrigin.copy(emitter.previousPosition).lerp(emitter.position, fraction);
+      if (p.freeJet) spawnOrigin.y = 0; // Only XZ is in world space.
       p.position.multiplyScalar(p.scale).applyQuaternion(spawnOrientation).add(spawnOrigin);
       p.velocity.applyQuaternion(spawnOrientation);
       p.animatedVelocity.applyQuaternion(spawnOrientation);
       p.orientation.copy(spawnOrientation).multiply(layer.quaternion);
-      if (motion && emitter.name === 'smoke') {
+      if (p.freeJet) {
+        p.carry.set(motion.x, 0, motion.z).multiplyScalar(.88);
+        if (!layer.additive) {
+          // The stock red smoke obscures the tail at high emission rates.
+          p.life *= .62;
+          p.opacity *= .36;
+        }
+      } else if (motion && emitter.name === 'smoke') {
         // Fresh tire smoke inherits a little speed along the road surface.
         p.carry.copy(motion).multiplyScalar(0.24);
         if (normal) p.carry.addScaledVector(normal, -p.carry.dot(normal));
@@ -486,7 +506,8 @@ export class UnityVfx {
       const step = dt * p.stepFraction;
       p.stepFraction = 1;
       p.age += step;
-      if (p.age >= p.life || (p.local && !p.emitter.initialized)) {
+      if (p.age >= p.life || ((p.local || p.freeJet) &&
+          (!p.emitter.initialized || p.generation !== p.emitter.generation))) {
         p.state.count--;
         this.spare.push(p);
         continue;
@@ -513,6 +534,11 @@ export class UnityVfx {
     const t = p.age / p.life;
     p.velocity.y += p.gravity * dt;
     p.angle += evaluate(layer.angleSpeed, t, p.rotationSeed) * dt;
+    if (p.freeJet) {
+      const cap = layer.limit ? evaluate(layer.limit[0], t, p.sizeSeed) : Infinity;
+      advanceFlame(p, dt, cap, layer.limit?.[1]);
+      return;
+    }
     // Local particles already get their emitter scale during projection.
     const distanceFactor = p.local ? dt : dt * p.scale;
     p.position.addScaledVector(p.velocity, distanceFactor).addScaledVector(p.animatedVelocity, distanceFactor)
@@ -538,8 +564,15 @@ export class UnityVfx {
   }
 
   project(p, view) {
-    center.copy(p.position);
-    if (p.local) center.multiplyScalar(p.scale).applyQuaternion(p.emitter.orientation).add(p.emitter.position);
+    if (p.freeJet) {
+      if (!sampleFlame(center, p.position, p.age, p.emitter.position, p.emitter.axis)) {
+        p.depth = -1;
+        return;
+      }
+    } else {
+      center.copy(p.position);
+      if (p.local) center.multiplyScalar(p.scale).applyQuaternion(p.emitter.orientation).add(p.emitter.position);
+    }
     viewPosition.copy(center).applyMatrix4(view);
     p.depth = -viewPosition.z;
   }
@@ -549,7 +582,8 @@ export class UnityVfx {
     const t = clamp(p.age / p.life, 0, 1);
     colorAt(layer, t, p.tint, p.opacity, color);
     if (color.w < 0.002) return;
-    const taper = p.emitter.name === 'flame' ? 1.46 - 1.27 * t : 1;
+    let taper = 1;
+    if (p.emitter.name === 'flame') taper = p.freeJet ? 1.38 - .76 * t : 1.46 - 1.27 * t;
     const size = Math.max(0, evaluate(layer.sizeOverLife, t, p.sizeSeed)) * p.scale * taper;
     if (!size) return;
     let width = p.sizeX * size;

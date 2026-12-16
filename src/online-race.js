@@ -402,7 +402,7 @@ export class OnlineRace {
         // Queue and guest selections must never override the host's course.
         this.hostedMap = operation === 'create' ? this.hostMap.value : null;
         const settings = this.hostedMap ? { ...this.settings, map: this.hostedMap } : this.settings;
-        await this.sdk.account.call('select-race', settings);
+        await this.sdk.account.call('select-race', { ...settings, matchmaking: this.matchmaking });
         const room = operation === 'queue' ? await this.platform.queue(platformQueue(settings))
           : operation === 'create' ? await this.platform.create() : await this.platform.join(platformRoomId(code));
         this.roomId ||= room.roomId;
@@ -453,7 +453,7 @@ export class OnlineRace {
         if (localStorage.getItem(MATCH_ROOM_KEY) === this.roomId) localStorage.removeItem(MATCH_ROOM_KEY);
       } catch { /* Storage is optional in the iframe. */ }
     }
-    this.roomId = this.raceId = this.current = null;
+    this.roomId = this.raceId = this.current = this.presentation = null;
     this.hostedMap = null;
     this.lastAutoStart = -Infinity;
     this.roomOptionsError.hidden = true;
@@ -543,6 +543,16 @@ export class OnlineRace {
     this.seq = Math.max(this.seq, snapshot.ack ?? 0, snapshot.data?.racers?.[snapshot.seat]?.inputAck ?? 0);
     this.lastReceived = performance.now();
     if (this.current?.roomId === snapshot.roomId && snapshot.frame < this.current.frame && snapshot.phase !== 'waiting') return;
+    if (snapshot.data?.series) {
+      this.matchmaking = true;
+      if (snapshot.data.map !== this.current?.data?.map) {
+        // Map switches reset the race clock, never blend poses across tracks.
+        this.motion.reset();
+        this.outgoing = null;
+        this.itemPressedAt = this.itemReleasedAt = this.driftPressedAt = null;
+        this.resetPing();
+      }
+    }
     this.current = snapshot;
     const probe = this.pingProbe;
     if (probe && snapshot.data?.racers?.[snapshot.seat]?.ping === probe.id) {
@@ -597,13 +607,25 @@ export class OnlineRace {
   }
 
   begin() {
-    if (!this.booted || !this.current?.data || isWaiting(this.current) || this.raceId === this.roomId) return;
+    if (!this.booted || !this.current?.data || isWaiting(this.current)) return;
+    const { data } = this.current;
+    const stage = data.staging?.phase;
+    const interlude = stage === 'draw' || stage === 'break';
+    const presentation = data.series ? data.map + (interlude ? ':' + stage : '') : 'race';
+    if (this.raceId === this.roomId && this.presentation === presentation) return;
     this.raceId = this.roomId;
+    this.presentation = presentation;
+    if (interlude) {
+      this.hide();
+      this.h.showSeries(this.current, () => (this.current?.data?.staging?.ms ?? 0) +
+        Math.min(150, performance.now() - this.lastReceived));
+      return;
+    }
     this.itemVisuals ??= import('./items.js').then(module => {
       this.buildItemVisual = module.buildItemVisual;
     }).catch(() => { /* The race remains playable if item visuals fail to load. */ });
     const launch = () => { this.hide(); this.h.start(this.current); };
-    if (this.matchmaking && !this.overlay.hidden && this.current.data.staging?.phase === 'loading') {
+    if (this.matchmaking && !data.series && !this.overlay.hidden && stage === 'loading') {
       this.lineupTimer = setTimeout(launch, LINEUP_FLASH_MS);
       this.overlay.inert = true;
       this.renderLobby();
@@ -611,9 +633,9 @@ export class OnlineRace {
     } else launch();
   }
 
-  async waitUntilLoaded(roomId) {
+  async waitUntilLoaded(roomId, map) {
     let lastReady = -Infinity;
-    while (this.raceId === roomId && this.current?.roomId === roomId) {
+    while (this.raceId === roomId && this.current?.roomId === roomId && this.current.data?.map === map) {
       const { data, seat } = this.current;
       if (!data?.staging) return true;
       if (!data.staging.ready[seat] && performance.now() - lastReady >= ROOM_CONTROL_RETRY_MS) {

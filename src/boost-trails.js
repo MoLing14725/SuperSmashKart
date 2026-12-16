@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 
 // A short, continuous core joins each nozzle to its plume, even at low FPS.
-const SAMPLE_CAPACITY = 6;
+const SAMPLE_CAPACITY = 8;
+const CORE_LENGTH = 2.35;
 
 export class BoostTrails {
   constructor(group) {
@@ -65,29 +66,43 @@ export class BoostTrails {
     group.add(this.mesh);
 
     this.center = new THREE.Vector3();
+    this.tangent = new THREE.Vector3();
     this.side = new THREE.Vector3();
     this.toCamera = new THREE.Vector3();
   }
 
-  update(dt, camera, left, right, color, rear) {
-    this.length = Math.min(2.35, this.length + dt * 21);
-    this.material.uniforms.uColor.value.copy(color);
+  update(dt, camera, left, right, color, rear, flow, hasPlume) {
+    // Only bridge the gap at the tip when the independent plume is present.
+    // Without the atlas, the ribbon still draws the full-length flame.
+    const reach = hasPlume ? .8 : CORE_LENGTH;
+    if (color) {
+      this.length = Math.min(reach, this.length + dt * 21);
+      this.material.uniforms.uColor.value.copy(color);
+    }
     this.mesh.visible = true;
     const positions = this.position.array;
     const alpha = this.opacity.array;
     for (let i = 0; i < SAMPLE_CAPACITY; i++) {
       const life = i / (SAMPLE_CAPACITY - 1);
-      const width = 0.115 * (0.16 + 0.84 * life);
+      // Keep a continuous filament between the increasingly spaced sprites.
+      const fill = (flow.stretch - 1) * 4 * life * (1 - life);
+      const width = .115 * (.16 + .84 * life + .22 * fill);
+      const distance = this.length * (1 - life) * flow.power;
+      const offset = flow.offset(distance, CORE_LENGTH) * flow.stretch;
+      const slope = 2 * flow.bend * distance / CORE_LENGTH;
+      this.tangent.set(rear.x + rear.z * slope, 0, rear.z - rear.x * slope);
       for (let side = 0; side < 2; side++) {
-        this.center.copy(side === 0 ? left : right).addScaledVector(rear, this.length * (1 - life));
+        this.center.copy(side === 0 ? left : right).addScaledVector(rear, distance * flow.stretch);
+        this.center.x += rear.z * offset;
+        this.center.z -= rear.x * offset;
         this.toCamera.subVectors(camera.position, this.center);
-        this.side.crossVectors(rear, this.toCamera);
+        this.side.crossVectors(this.tangent, this.toCamera);
         if (this.side.lengthSq() < 1e-6) this.side.setFromMatrixColumn(camera.matrixWorld, 0);
         this.side.normalize().multiplyScalar(width);
         const j = i * 4 + side * 2;
         this.center.sub(this.side).toArray(positions, j * 3);
         this.center.addScaledVector(this.side, 2).toArray(positions, (j + 1) * 3);
-        alpha[j] = alpha[j + 1] = 0.72 * life * life;
+        alpha[j] = alpha[j + 1] = (.72 * life * life + .39 * fill) * flow.power;
       }
     }
     this.position.needsUpdate = this.opacity.needsUpdate = true;

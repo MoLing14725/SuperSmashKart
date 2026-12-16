@@ -23,6 +23,7 @@ function courseLaps(map) {
 
 const RACE_RULES = {
   physicsHz: 60, countdownMs: 3500, finishWindowMs: 10000, loadingMinMs: 3000, loadingTimeoutMs: 15000,
+  drawMs: 5100, intermissionMs: 5500,
   maxSpeed: 38, accel: 22, reverseSpeed: 12, brake: 45, coast: 8,
   boostAccel: 60, boostKick: 5, boostSpeed: 16, offroadSpeed: 0.45, overspeed: 16, offroadOverspeed: 48,
   gravity: 38, hopGravity: 40, hopVelocity: 4.8, wallImpact: 3, wallDriftCancel: 12, wallCooldown: 0.25,
@@ -960,7 +961,8 @@ export function initial(seats, rng, setup) {
   });
   return { racers, boxes: Array(course.boxes.length/3 * (course.width ? 5 : 1)).fill(0), bananas: [], nextBananaId: 1, shells: [], nextShellId: 1,
     coinReady: Array(coinLayout(course.map).length).fill(0), drops: [],
-    ...(setup?.startGate === 'waiting' || setup?.startGate === 'loading'
+    ...(setup?.series ? { series: setup.series, rounds: [] } : {}),
+    ...(setup?.startGate === 'waiting' || setup?.startGate === 'loading' || setup?.series
       ? { staging: { phase: setup.startGate, ms: 0, ready: racers.map(() => false) } } : {}),
     clock: 0, elapsed: 0, finishDeadline: null, length: course.length, difficulty: Object.hasOwn(CLASS_SPEED, setup?.difficulty) ? setup.difficulty : 'normal',
     map: course.map,
@@ -1850,6 +1852,10 @@ function stageRace(state, inputs, dtMs) {
     return { ...state, staging: { ...stage, phase: 'loading' } };
   }
   const ms = stage.ms + dtMs;
+  if (stage.phase === 'draw' || stage.phase === 'break') {
+    const duration = stage.phase === 'draw' ? RACE_RULES.drawMs : RACE_RULES.intermissionMs;
+    return { ...state, staging: ms < duration ? { ...stage, ms } : { ...stage, phase: 'loading', ms: 0 } };
+  }
   const ready = stage.ready.map((confirmed, seat) =>
     confirmed || inputs?.[seat]?.some(action => action?.readyForRace === true) || false);
   const everyoneReady = state.racers.every((racer, seat) => racer.bot || racer.abandoned || ready[seat]);
@@ -1892,7 +1898,24 @@ export function step(state, inputs, dtMs) {
     if (clock > networkClock + 1e-9) break;
     simulateSubstep(state, tick === first ? inputs : null, clock, 1000 / hz - (nextClock - clock), layout, ids);
   }
+  if (state.done && state.series) state = finishRound(state);
   return { state };
+}
+
+// Award one point per place, from eight down to one. Retirements score zero.
+// A new grid keeps the same seats, but never carries over items or input edges.
+function finishRound(state) {
+  const { racers, series } = state;
+  const points = racers.map(r => r.finish === null ? 0 :
+    racers.length - racers.filter(other => other.finish !== null && other.finish < r.finish).length);
+  const rounds = [...state.rounds, points];
+  if (rounds.length === series.length) return { ...state, rounds };
+  const next = initial(racers.length, null, { ...state, map: series[rounds.length], startGate: 'break' });
+  next.rounds = rounds;
+  racers.forEach(({ name, characterIndex, bot, abandoned, inputAck }, i) => {
+    Object.assign(next.racers[i], { name, characterIndex, bot, abandoned, inputAck });
+  });
+  return next;
 }
 
 export function view(state, seat) {
@@ -1924,6 +1947,9 @@ export function view(state, seat) {
 
 export function result(state) {
   if (!state.done) return { done: false };
+  if (state.series) return { done: true,
+    scores: state.racers.map((_, i) => state.rounds.reduce((n, row) => n + row[i], 0)),
+    report: { series: state.series, rounds: state.rounds } };
   const scores = state.racers.map(racer => racer.finish === null ? Math.max(0, Math.round(racer.at)) : 500000 - racer.finish);
   return { done: true, scores, report: { dnf: state.racers.map(racer => racer.finish === null) } };
 }

@@ -32,6 +32,7 @@ body { display: grid; place-items: center; height: 100dvh; }
 #game-root { position: relative; width: min(100%, calc(100dvh * 16 / 9)); aspect-ratio: 16 / 9; overflow: clip; }
 #game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
 #ui-root {
+  --overlay-bleed: calc(1px / var(--ui-scale, 1));
   position: absolute; top: 0; left: 0; width: 1280px; height: 720px; container-type: size;
   transform-origin: top left; transform: scale(var(--ui-scale, 1));
   pointer-events: none; z-index: 2;
@@ -74,8 +75,14 @@ button { font: inherit; color: inherit; }
 .kc.wide { min-width: 52px; }
 
 /* ---------------------------------------------------------------- screens */
+/* Scaled UI and WebGL can round to different pixels. Extend each backdrop
+   by one CSS pixel, then clip at #game-root. Keep the content box unchanged. */
+.screen, .results, .online-overlay, .hud-flash {
+  position: absolute; inset: calc(-1 * var(--overlay-bleed));
+  padding: var(--overlay-bleed);
+}
 .screen {
-  position: absolute; inset: 0; opacity: 0; visibility: hidden; pointer-events: none;
+  opacity: 0; visibility: hidden; pointer-events: none;
   transition: opacity 0.35s ease, visibility 0s linear 0.35s;
 }
 .screen.active { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 0.35s ease; }
@@ -139,13 +146,14 @@ button { font: inherit; color: inherit; }
   font-size: clamp(25px, 4cqw, 42px); letter-spacing: 2px;
 }
 .title-start:focus-visible { outline: 3px solid #fff; outline-offset: 5px; }
-.title-foot { position: absolute; bottom: 18px; left: 0; right: 0; display: flex; gap: 10px; justify-content: center; align-items: center;
+.title-foot { position: absolute; bottom: calc(18px + var(--overlay-bleed)); left: 0; right: 0; display: flex; gap: 10px; justify-content: center; align-items: center;
   font-weight: 700; font-size: 14px; opacity: 0.85; text-shadow: 0 1px 2px #000; }
 .title-foot span:first-child { margin-right: 24px; }
 
 /* ---- character select */
 .select-screen {
-  display: flex; flex-direction: column; padding: 22px 28px 16px;
+  display: flex; flex-direction: column;
+  padding: calc(22px + var(--overlay-bleed)) calc(28px + var(--overlay-bleed)) calc(16px + var(--overlay-bleed));
   background: linear-gradient(90deg, rgba(12,14,44,0.82) 0%, rgba(12,14,44,0.45) 34%, rgba(12,14,44,0) 44%, rgba(12,14,44,0) 58%, rgba(12,14,44,0.55) 68%, rgba(12,14,44,0.85) 100%);
 }
 .sel-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -244,8 +252,8 @@ button { font: inherit; color: inherit; }
 
 /* ---- track selection. The game UI has a fixed 1280 × 720 layout. */
 .course-screen {
-  display: grid; grid-template: 64px 578px / 846px minmax(0, 1fr); gap: 24px 28px;
-  padding: 22px 34px 32px;
+  display: grid; grid-template: 64px auto / 886px minmax(0, 1fr); gap: 30px 28px; align-content: center;
+  padding: calc(22px + var(--overlay-bleed)) calc(34px + var(--overlay-bleed)) calc(32px + var(--overlay-bleed));
   background:
     repeating-linear-gradient(-62deg, transparent 0 58px, #86adff08 58px 82px),
     radial-gradient(ellipse at 53% 54%, #2648a9c9, #10183bea 70%, #0b1234f7);
@@ -255,7 +263,7 @@ button { font: inherit; color: inherit; }
 .course-screen .sel-back:focus-visible, .course-go:focus-visible { outline: 4px solid white; outline-offset: 4px; }
 .course-summary { margin-left: auto; font: 900 20px/1.3 var(--body); color: #d2e5ff; }
 .course-grid {
-  display: grid; grid-template-columns: repeat(var(--course-columns), minmax(0, 1fr)); gap: 14px;
+  display: grid; grid-template-columns: repeat(var(--course-columns), minmax(0, 1fr)); gap: 24px 14px;
   align-items: center;
 }
 .course-card {
@@ -271,6 +279,17 @@ button { font: inherit; color: inherit; }
   box-shadow: 0 0 0 3px var(--gold), 0 5px 0 2px #bc580a, 0 0 23px #ffb83a66;
 }
 .course-card svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.course-random {
+  background: repeating-conic-gradient(from 10deg at 50% 34%, #ffffff14 0 12deg, transparent 12deg 24deg),
+    radial-gradient(ellipse at 50% 34%, #c876ff, #7344dd 55%, #3036a3);
+  color: white;
+}
+.course-random b {
+  position: absolute; inset: 0 0 34px; display: grid; place-content: center;
+  font: 76px/1 var(--display); color: #ffe45b; transform: rotate(9deg);
+  -webkit-text-stroke: 2px #fff6b3; text-shadow: 0 4px #eb8312, 0 7px #3c1869;
+}
+.course-random:focus-visible { border-color: var(--gold); outline-color: var(--gold); }
 .course-number {
   position: absolute; top: 0; left: 0; min-width: 41px; padding: 3px 11px 5px 4px;
   font: italic 18px/1 var(--display); background: #101842eb; color: white;
@@ -284,19 +303,19 @@ button { font: inherit; color: inherit; }
 }
 .course-label {
   position: absolute; inset: auto 0 0; display: grid; place-content: center;
-  height: 37px; padding-top: 5px; isolation: isolate;
+  height: 32px; padding-top: 5px; isolation: isolate;
   background: #aecdfd; clip-path: polygon(0 6px, 100% 0, 100% 100%, 0 100%);
 }
 .course-label::before {
   content: ''; position: absolute; inset: 2px 0 0; z-index: -1; clip-path: inherit;
   background: linear-gradient(#293572, #131942 78%);
 }
-.course-name { font: 18px/1.2 var(--display); text-shadow: 0 2px 0 #0a0c2b; white-space: nowrap; }
+.course-name { font: 17px/1.2 var(--display); text-shadow: 0 2px 0 #0a0c2b; white-space: nowrap; }
 .course-name:lang(zh-CN) { font-size: 19px; font-weight: 900; }
 .course-card[aria-pressed="true"] .course-name { color: #fff1a0; }
 .course-card[aria-pressed="true"] .course-label { background: var(--gold); }
 .course-footer {
-  position: relative; display: grid; grid-template-rows: 170px minmax(0, 1fr) 64px;
+  position: relative; display: grid; grid-template-rows: 150px minmax(0, 1fr) 64px;
   background: linear-gradient(165deg, #364485, #192451 58%, #0e153a);
   border: 2px solid #a2caff87; border-radius: 22px; box-shadow: 0 7px 0 #060d2e85;
   padding-bottom: 25px;
@@ -305,26 +324,27 @@ button { font: inherit; color: inherit; }
   width: 100%; height: 100%; border-radius: 20px 20px 0 0;
   clip-path: polygon(0 0, 100% 0, 100% 94%, 0 100%);
 }
-.course-details { padding: 12px 20px 0; }
+.course-details { display: grid; grid-template-rows: auto auto minmax(0, 1fr); padding: 12px 18px 18px; }
 .course-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 900 16px/1.25 var(--body); color: #d5e4ff; }
 #course-distance { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #course-length:not(:empty)::after { content: ' × '; color: #99abda; }
 #course-laps { color: #ffea90; }
 .course-style { display: flex; align-items: center; letter-spacing: .5px; color: #73edff; }
-.course-style:lang(en) { font-size: 15px; }
+.course-meta:lang(en) { font-size: 14px; }
+.course-style:lang(en) { letter-spacing: 0; }
 .course-style::before {
   content: ''; width: 20px; height: 16px; margin-right: 8px;
   background: repeating-conic-gradient(white 0 25%, #4055ad 0 50%) 0 0 / 8px 8px;
   transform: skewX(-13deg);
 }
-.course-title { margin: 5px 0 10px; font: 32px/1.15 var(--display); text-shadow: 0 3px 0 #081335; color: #ffea90; }
+.course-style:lang(en)::before { width: 16px; margin-right: 6px; }
+.course-title { margin: 5px 0 10px; font: 29px/1.15 var(--display); text-shadow: 0 3px 0 #081335; color: #ffea90; }
 .course-title:lang(zh-CN) { font-weight: 900; }
 .course-plan {
-  display: block; width: 100%; height: 126px;
+  display: block; width: 100%; height: 100%;
   background: radial-gradient(#739aff47 1px, transparent 1.5px) center / 12px 12px, #0b143c99;
   border-radius: 12px;
 }
-.course-hint { margin-top: 13px; font: 800 19px/1.3 var(--body); color: #f4f7ff; text-wrap: balance; }
 .course-go { margin: 0 20px; font-size: 30px; }
 .course-go:hover { transform: translateY(-3px); }
 @media (prefers-reduced-motion: reduce) { .course-card { transition: none; } }
@@ -571,7 +591,7 @@ button { font: inherit; color: inherit; }
 @keyframes wwArrow { to { transform: rotate(180deg) translateY(-6px); } }
 
 .hud-flash {
-  position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 5;
+  pointer-events: none; opacity: 0; z-index: 5;
   background: radial-gradient(ellipse at center, #f9edaa22 25%, #ffdd7e70 84%, #ffe2a5 120%);
 }
 .hud-flash.flash { --flash-opacity: 0.66; animation: flash 0.48s ease-out; }
@@ -601,8 +621,6 @@ button { font: inherit; color: inherit; }
 
 /* ================================================================ results */
 .results {
-  /* Cover fractional pixels on all four edges without moving the panel. */
-  position: absolute; inset: calc(-1px / var(--ui-scale, 1));
   display: flex; align-items: center; justify-content: center; pointer-events: auto; z-index: 10;
   background: radial-gradient(ellipse at center, rgba(20,24,70,0.55), rgba(6,8,24,0.85));
   opacity: 0; transition: opacity 0.4s ease;

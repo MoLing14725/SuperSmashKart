@@ -11,6 +11,10 @@ const account = n => ({ id: String(n), name: `ShortGame Racer ${n}`, guest: fals
 const action = (fields = {}) => ({ f: 0, b: 0, s: 0, d: false, i: false, ...fields });
 
 function loadRace(queue, players, roomId, start) {
+  while (queue.status(players[0], start).data.staging?.phase === 'draw') {
+    start += STEP_MS;
+    queue.tick(start);
+  }
   for (const player of players) queue.input(player, roomId, { readyForRace: true }, start);
   const ticks = Math.ceil(RACE_RULES.loadingMinMs / STEP_MS);
   for (let frame = 1; frame <= ticks; frame++) queue.tick(start + STEP_MS * frame);
@@ -150,7 +154,9 @@ test('a full quick match loads automatically and shares its countdown across all
     Array.from({ length: 8 }, (_, i) => [account(i + 1).name, i, false]));
   assert.equal(race.data.clock, 0);
   assert.equal(race.stepMs, 33);
-  assert.equal(race.data.staging.phase, 'loading');
+  assert.equal(race.data.staging.phase, 'draw');
+  assert.equal(new Set(race.data.series).size, 3);
+  assert.equal(race.config.map, race.data.series[0]);
   queue.tick(1400 + STEP_MS - 1);
   assert.equal(queue.status(account(1), 1400 + STEP_MS - 1).frame, 0);
   queue.tick(1400 + STEP_MS);
@@ -159,17 +165,24 @@ test('a full quick match loads automatically and shares its countdown across all
     assert.equal(snapshot.roomId, race.roomId);
     assert.equal(snapshot.seat, i);
     assert.equal(snapshot.frame, 1);
+    assert.deepEqual(snapshot.data.series, race.data.series);
     assert.equal(snapshot.data.clock, 0);
     assert.equal(snapshot.data.staging.ms, STEP_MS);
   }
   const players = Array.from({ length: 8 }, (_, index) => account(index + 1));
-  for (const player of players) queue.input(player, race.roomId, { readyForRace: true }, 1400 + STEP_MS);
+  const drawEnd = Math.ceil(RACE_RULES.drawMs / STEP_MS);
+  for (let frame = 2; frame <= drawEnd; frame++) queue.tick(1400 + STEP_MS * frame);
+  const start = 1400 + STEP_MS * drawEnd;
+  const loading = queue.status(players[0], start).data.staging;
+  assert.equal(loading.phase, 'loading');
+  assert.equal(loading.ms, 0);
+  for (const player of players) queue.input(player, race.roomId, { readyForRace: true }, start);
   const last = Math.ceil(RACE_RULES.loadingMinMs / STEP_MS);
-  for (let frame = 2; frame < last; frame++) queue.tick(1400 + STEP_MS * frame);
+  for (let frame = 1; frame < last; frame++) queue.tick(start + STEP_MS * frame);
   assert.equal(queue.status(players[0]).data.staging.phase, 'loading');
-  queue.tick(1400 + STEP_MS * last);
+  queue.tick(start + STEP_MS * last);
   assert.equal(queue.status(players[0]).data.staging, null);
-  queue.tick(1400 + STEP_MS * (last + 1));
+  queue.tick(start + STEP_MS * (last + 1));
   for (const player of players) assert.equal(queue.status(player).data.clock, 1000 / RACE_RULES.physicsHz);
 });
 
@@ -241,13 +254,16 @@ test('adds one CPU per interval and gives a waiting CPU seat to a matching playe
   assert.equal(new Set(filled.data.racers.map(r => r.characterIndex)).size, 8);
   assert.throws(() => queue.admit(account(3), config, 'join', a.roomId, now + 1), /already started/);
   assert.equal(queue.status(newcomer, now + 1).seat, 1);
-  const finishBy = now + 95_000 * filled.data.laps;
+  const finishBy = now + 230_000 * filled.data.series.length;
   while (now < finishBy && queue.status(host, now).phase === 'playing') {
     now += 50;
     queue.tick(now);
   }
   const results = queue.status(host, now);
   assert.equal(results.phase, 'ended');
+  assert.equal(results.data.rounds.length, 3);
+  assert.ok(results.data.rounds.every(row => row.includes(8)));
+  assert.equal(results.config.map, filled.data.series[2]);
   assert(results.data.racers.some(r => r.bot && r.finish !== null));
   assert(results.data.racers.every(r => !r.bot || r.at > 0));
 });
@@ -268,13 +284,13 @@ test('a delayed tick adds just one CPU and bots cannot keep an empty room alive'
 
 test('tracks the best lap separately from the total time in multicircuit races', () => {
   const queue = new Matchmaker(() => 10_000);
-  queue.admit(account(1), { ...config, difficulty: 'easy', driveMode: 'assist' }, 'queue', null, 0);
-  for (let now = 10000; now <= 70000; now += 10000) {
-    queue.status(account(1), now);
-    queue.tick(now);
-  }
-  for (let now = 70050; now <= 343500; now += 50) queue.tick(now);
-  const results = queue.status(account(1), 343501);
+  const host = account(1);
+  const { roomId } = queue.admit(host, { ...config, difficulty: 'easy', driveMode: 'assist' }, 'create', null, 0);
+  for (let seat = 1; seat < 8; seat++) queue.changeSeat(host, { roomId, seat, action: 'add-bot' }, 0);
+  const race = queue.startPrivate(host, queue.status(host, 0), 0);
+  assert.equal(race.data.series, undefined);
+  for (let now = 50; now <= 273500; now += 50) queue.tick(now);
+  const results = queue.status(host, 273501);
   assert.equal(results.phase, 'ended');
   assert.equal(results.data.laps, courseLaps(DEFAULT_CIRCUIT));
   assert.ok(results.data.laps > 1);

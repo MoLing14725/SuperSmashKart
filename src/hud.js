@@ -1,4 +1,5 @@
 // In-race HUD: DOM/CSS overlay in #ui-root plus a couple of small canvases (minimap, speedometer, item icons).
+import { pointsTable, roundLabel } from './course-draw.js';
 import { bus } from './events.js';
 import { ITEMS, CHARACTERS, PHYSICS } from './config.js';
 import { RACE_RULES } from './race-rules.js';
@@ -288,6 +289,7 @@ export class HUD {
     this.lapEl = el('div', 'hud-lap', this.tl, `<span class="lbl">${t('lap')}</span><span class="val">1</span><span class="of"></span>`);
     this.lapVal = this.lapEl.querySelector('.val');
     this.lapOf = this.lapEl.querySelector('.of');
+    this.roundEl = el('span', 'hud-round', this.lapEl);
     this.timerEl = el('div', 'hud-timer', this.tl, '0:00.00');
     this.splitsEl = el('div', 'hud-splits', this.tl);
 
@@ -501,7 +503,8 @@ export class HUD {
     this._drawSpeedo(35, true, null);
   }
 
-  reset({ player, track, laps }) {
+  reset({ player, track, laps, roomData }) {
+    this.roundEl.textContent = roundLabel(roomData);
     this.player = player;
     this.track = track;
     this.laps = laps;
@@ -565,7 +568,6 @@ export class HUD {
   // ------------------------------------------------------------------ minimap
   _buildMinimap(track) {
     this.mapBg = null;
-    this.mapGuide = null;
     const mm = track && track.minimap;
     if (!mm || !mm.points || mm.points.length < 2) { this.mapWrap.style.display = 'none'; return; }
     this.mapWrap.style.display = '';
@@ -633,14 +635,6 @@ export class HUD {
         g.lineWidth = Math.max(6, rw / 2) + edge * .6;
         g.stroke(forks);
       }
-      // Cache the actual lap order. A nearest-XZ lookup here would lead
-      // drivers onto a different deck at exactly the ambiguous junctions.
-      this.mapGuide = points.map((p,i) => {
-        const t = i/points.length;
-        if (split?.cuts.some(([a,b])=>t>=a && t<=b)) return null;
-        if (split?.islands.some(island=>Math.hypot(p.x-island.x,p.z-island.z)<island.radius+12)) return null;
-        return this._mp(p.x,p.z);
-      });
     }
     for (const p of split?.islands ?? []) {
       const [x,y] = this._mp(p.x,p.z);
@@ -674,46 +668,11 @@ export class HUD {
     return [m.ox + (x - m.minX) * m.scale, m.oz + (z - m.minZ) * m.scale];
   }
 
-  _drawMapGuide(g, t) {
-    const path = this.mapGuide;
-    if (!path || !Number.isFinite(t)) return;
-    const n = path.length, s = (t%1+1)%1*n, first = Math.floor(s);
-    const a = path[first], b = path[(first+1)%n];
-    if (!a || !b) return;
-    let x = a[0]+(b[0]-a[0])*(s-first), y = a[1]+(b[1]-a[1])*(s-first);
-    let left = 73, angle = 0;
-    g.beginPath();
-    g.moveTo(x,y);
-    for (let j=1; j<n && left>0; j++) {
-      const next = path[(first+j)%n];
-      if (!next) break;
-      const dx = next[0]-x, dy = next[1]-y, d = Math.hypot(dx,dy);
-      if (d<.001) continue;
-      const k = Math.min(1,left/d);
-      x += dx*k; y += dy*k;
-      angle = Math.atan2(dy,dx);
-      g.lineTo(x,y);
-      left -= d;
-    }
-    // Stop at the lip or split. Never draw a shortcut across open air.
-    if (left>37) return;
-    g.save();
-    g.lineCap = g.lineJoin = 'round';
-    g.globalAlpha = Math.min(1,(37-left)/18);
-    g.translate(x,y);
-    g.rotate(angle);
-    g.moveTo(-8,-6); g.lineTo(0,0); g.lineTo(-8,6);
-    g.lineWidth = 9; g.strokeStyle = '#16213c'; g.stroke();
-    g.lineWidth = 5; g.strokeStyle = '#ffdc63'; g.stroke();
-    g.restore();
-  }
-
   _drawMinimap(karts, player, time, itemSystem) {
     if (!this.mapBg) return;
     const g = this.mapCtx, W = this.mapCanvas.width;
     g.clearRect(0, 0, W, W);
     g.drawImage(this.mapBg, 0, 0);
-    this._drawMapGuide(g,player?.trackT);
     if (itemSystem && typeof itemSystem.getHazards === 'function') {
       let hz = null;
       try { hz = itemSystem.getHazards(); } catch (e) { hz = null; }
@@ -740,14 +699,9 @@ export class HUD {
       const pulse = 1 + Math.sin(time * 6) * 0.15;
       g.fillStyle = 'rgba(255,255,255,0.35)';
       g.beginPath(); g.arc(x, y, 24 * pulse, 0, Math.PI * 2); g.fill();
-      // heading arrow
-      const h = player.heading || 0;
-      const dx = Math.sin(h), dz = Math.cos(h);
-      g.save(); g.translate(x, y); g.rotate(Math.atan2(dz, dx));
       g.fillStyle = player.character ? hex(player.character.color) : '#f33';
       g.strokeStyle = '#fff'; g.lineWidth = 5;
-      g.beginPath(); g.moveTo(20, 0); g.lineTo(-12, 13); g.lineTo(-6, 0); g.lineTo(-12, -13); g.closePath(); g.fill(); g.stroke();
-      g.restore();
+      g.beginPath(); g.arc(x, y, 14, 0, Math.PI * 2); g.fill(); g.stroke();
     }
   }
 
@@ -965,10 +919,10 @@ export class HUD {
   }
 
   // ------------------------------------------------------------------ results
-  showResults(results, { onRestart, onMenu, laps } = {}) {
+  showResults(results, { onRestart, onMenu, laps, cup, seat } = {}) {
     this.setFinishClock(null);
     const R = this.resultsEl;
-    const rows = results.map((r, i) => {
+    const rows = cup ? '' : results.map((r, i) => {
       const img = this.portrait(r.character);
       const col = r.character ? hex(r.character.color) : '#888';
       const pc = PLACE_COLORS[r.place - 1] || '#fff';
@@ -984,14 +938,18 @@ export class HUD {
     const title = t(me ? (me.dnf ? 'complete' : me.place === 1 ? 'victory' : me.place <= 3 ? 'podium' : 'complete') : 'results');
     R.innerHTML = `
       <div class="res-panel">
-        <div class="res-title">${title}</div>
-        <div class="res-sub">${laps ? t('finalStandings', { n: laps }) : t('results')}</div>
+        <div class="res-title">${cup ? t('cupStandings') : title}</div>
+        <div class="res-sub">${cup ? t('cupScoring') : laps ? t('finalStandings', { n: laps }) : t('results')}</div>
         <div class="res-table"><div class="res-rows">${rows}</div></div>
         <div class="res-buttons">
           <button class="btn primary" data-act="restart">${t('raceAgain')}</button>
           <button class="btn" data-act="menu">${t('mainMenu')}</button>
         </div>
       </div>`;
+    if (cup) {
+      R.querySelector('.res-panel').classList.add('cup-results');
+      R.querySelector('.res-table').replaceChildren(pointsTable(cup, seat));
+    }
     R.classList.remove('hidden');
     requestAnimationFrame(() => R.classList.add('show'));
     const btns = [...R.querySelectorAll('.btn')];

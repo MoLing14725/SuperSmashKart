@@ -8,6 +8,7 @@ function courseLaps(map) {
 
 const RACE_RULES = {
   physicsHz: 60, countdownMs: 3500, finishWindowMs: 10000, loadingMinMs: 3000, loadingTimeoutMs: 15000,
+  drawMs: 5100, intermissionMs: 5500,
   maxSpeed: 38, accel: 22, reverseSpeed: 12, brake: 45, coast: 8,
   boostAccel: 60, boostKick: 5, boostSpeed: 16, offroadSpeed: 0.45, overspeed: 16, offroadOverspeed: 48,
   gravity: 38, hopGravity: 40, hopVelocity: 4.8, wallImpact: 3, wallDriftCancel: 12, wallCooldown: 0.25,

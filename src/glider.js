@@ -95,10 +95,16 @@ export function createGliders(karts, spans, length) {
       const phase = flight && flight.span >= MIN_SPAN ? Math.min(flight.from/20, (flight.to-1)/17) : 0;
       root.visible = phase > 0;
       if (!root.visible) continue;
-      const open = smoothstep(phase,0,.72), extend = smoothstep(phase,.24,1);
+      const fold = kart.wingFold ?? 0;
+      const open = smoothstep(phase,0,.72);
+      const extend = smoothstep(phase,.24,1) * (1 - fold);
+      const load = Math.sin(Math.PI * Math.min(1, flight.from / 30)) ** 2;
       for (const {side,spar,tip} of sides) {
         spar.position.set(side*(.24+.25*open), .42+.18*open, .47-.08*open);
-        spar.rotation.set(0,side*1.09*(1-open),-side*.16*(1-open),'YXZ');
+        // The loaded wing flexes into a turn. On impact the tips pull
+        // inward first and the spars sweep back without detaching.
+        const flex = open * (.07 * load - side * kart.tiltGroup.rotation.z * .15 + .23 * fold);
+        spar.rotation.set(0,side*(1.09*(1-open) + .62*fold*open),side*(flex-.16*(1-open)),'YXZ');
         tip.position.set(1.13*extend,.195*extend,-.29*extend);
       }
     }

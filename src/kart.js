@@ -6,6 +6,7 @@ import { bus } from './events.js';
 import { InputController } from './input.js';
 import { differentSection } from './overpass.js';
 import { flightPose } from './flight-pose.js';
+import { hitPose } from './hit-pose.js';
 import {
   RACE_RULES, bankDriving, bankYaw, coinSpeedFactor, courseMotion, leapAngle, leapSpeed, eventSpeed, sidePush, forkLimits, rocketStart, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift,
   driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor,
@@ -13,6 +14,7 @@ import {
 } from './race-rules.js';
 
 const TAU = Math.PI * 2;
+const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const damp = (a, b, lambda, dt) => a + (b - a) * (1 - Math.exp(-lambda * dt));
 const fin = (v) => Number.isFinite(v);
@@ -145,6 +147,9 @@ export class Kart {
     this.airborne = false;
     this.airTime = 0;
     this.flightPose = null;
+    this._hitInAir = null;
+    this._trickRoll = 0;
+    this.wingFold = 0;
     this._flightAngle = null;
     this.drifting = false;
     this.driftDir = 1;
@@ -298,6 +303,7 @@ export class Kart {
 
   _startSpin(kind, duration, speedKeep) {
     this.hitKind = kind;
+    this._hitInAir = this.airborne || !!this.flightPose;
     this.spinDuration = duration;
     this.spinTimer = duration;
     this.invulnTimer = Math.max(this.invulnTimer, duration + RACE_RULES.hitProtection);
@@ -875,6 +881,7 @@ export class Kart {
     const fx = Math.sin(h), fz = Math.cos(h);
     const lx = Math.cos(h), lz = -Math.sin(h); // local +X (driver's left)
     let targetPitch = 0, targetRoll = 0;
+    const wasFlying = !!this.flightPose;
     const flight = this.flightPose = this.motion?.kind === 'glide'
       ? flightPose(this, flightAngle ?? 0, dt) : null;
     if (flight) {
@@ -900,26 +907,24 @@ export class Kart {
     const leanTarget = 0; // body roll/lean is handled by model.animate
     this._lean = damp(this._lean, leanTarget, 8, dt);
 
-    // spin / tumble / stall
-    let spinYaw = 0, flip = 0, popY = 0, spinPhase = 0;
+    // Latch the hit type across touchdown. Changing to a ground flip
+    // halfway through a stun would put a landed kart upside down.
+    let impact = null, spinPhase = 0;
     if (this.spinTimer > 0) {
-      spinPhase = 1 - this.spinTimer / Math.max(0.01, this.spinDuration);
-      const e = 1 - Math.pow(1 - spinPhase, 2.2);
-      if (this.hitKind === 'tumble') {
-        flip = -e * TAU;
-        popY = Math.sin(Math.min(1, spinPhase * 1.4) * Math.PI) * 2.2;
-        spinYaw = e * Math.PI * 0.5;
-      } else if (this.hitKind === 'stall') {
-        spinYaw = Math.sin(spinPhase * Math.PI * 6) * 0.18 * (1 - spinPhase);
-      } else if (this.hitKind === 'shrink') {
-        spinYaw = e * TAU;
-      } else {
-        spinYaw = e * TAU * 2;
-      }
+      this._hitInAir ??= wasFlying || !!flight || this.airborne;
+      spinPhase = clamp(1 - this.spinTimer / Math.max(.01, this.spinDuration), 0, 1);
+      impact = hitPose(this.hitKind, spinPhase, this._hitInAir, this.index % 2 ? -1 : 1,
+        this.position.y - this.groundHeight, reducedMotion?.matches);
+    } else {
+      this._hitInAir = null;
     }
-    // trick flourish (ramp)
-    let trickRoll = 0;
-    if (this._trick) trickRoll = Math.min(1, this._trickTime / 0.45) * TAU * (this.index % 2 ? 1 : -1);
+    this.wingFold = impact?.fold ?? 0;
+    if (this._trick && !impact) {
+      this._trickRoll = Math.min(1, this._trickTime / .45) * TAU * (this.index % 2 ? 1 : -1);
+    } else if (impact && this._hitInAir && this._trickRoll) {
+      // A hit can cancel a trick mid-roll. Recover along the shorter arc.
+      this._trickRoll = damp(Math.atan2(Math.sin(this._trickRoll), Math.cos(this._trickRoll)), 0, 13, dt);
+    } else this._trickRoll = 0;
 
     // landing squash spring
     const k = 180, c = 14;
@@ -934,8 +939,9 @@ export class Kart {
       sxz *= 1 + 0.35 * f;
     }
 
-    body.position.y = this.hopY + popY + (this.respawnTimer > 0 ? Math.sin(this.time * 6) * 0.1 : 0);
-    body.rotation.set(flip, this._bodyYaw + spinYaw, this._lean + trickRoll, 'YXZ');
+    body.position.y = this.hopY + (impact?.lift ?? 0) + (this.respawnTimer > 0 ? Math.sin(this.time * 6) * 0.1 : 0);
+    body.rotation.set(impact?.pitch ?? 0, this._bodyYaw + (impact?.yaw ?? 0),
+      this._lean + this._trickRoll + (impact?.roll ?? 0), 'YXZ');
     body.scale.set(sxz, sy, sxz);
     // Lakitu flicker while respawn-protected
     body.visible = this.respawnInvuln > 0 ? (Math.floor(this.time * 16) % 2 === 0) : true;
