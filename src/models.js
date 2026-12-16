@@ -1266,6 +1266,8 @@ function charIndex(ch) {
 // ---------------------------------------------------------------------------------------------
 // createKartModel
 // ---------------------------------------------------------------------------------------------
+const motionStates = new WeakMap();
+
 export function createKartModel(character, kit = 0, color) {
   const finish = livery(color);
   const [type, tires, wing, dive, float] = unpackKit(kit);
@@ -1466,6 +1468,19 @@ export function createKartModel(character, kit = 0, color) {
   const _v = V3(), _h = V3(), _d = V3(), _m = new THREE.Matrix4();
   const starCol = new THREE.Color();
 
+  // Transfer the suspension, steering and wheel phase across a live parts
+  // swap. Material state stays with its own mesh. Bikes have only two wheels.
+  motionStates.set(root, { state: S, wheels });
+  function inheritMotion(model) {
+    const previous = motionStates.get(model.root);
+    if (!previous) return;
+    Object.assign(S, previous.state, { starOn: S.starOn });
+    for (const wheel of wheels) {
+      const source = previous.wheels.find(w => w.front === wheel.front);
+      if (source) wheel.spin.rotation.x = source.spin.rotation.x * source.dirSign * wheel.dirSign;
+    }
+  }
+
   function updateArms() {
     driver.updateMatrix();
     steerBase.updateMatrix();
@@ -1661,7 +1676,7 @@ export function createKartModel(character, kit = 0, color) {
     paint.needsUpdate = accent.needsUpdate = true;
   }
 
-  return { root, kit, footprint, rideLift: fit.lift, livery: finish, setPaint, equipment: { type, tires, wing, dive, float }, anchors, animate, setShrunk, setPaintReflection, dispose, character: ch, parts: { body, driver, head, wheels: wheels.map((w) => w.pivot) } };
+  return { root, kit, footprint, rideLift: fit.lift, livery: finish, setPaint, equipment: { type, tires, wing, dive, float }, anchors, animate, inheritMotion, setShrunk, setPaintReflection, dispose, character: ch, parts: { body, driver, head, wheels: wheels.map((w) => w.pivot) } };
 }
 
 const _geos = new Map();

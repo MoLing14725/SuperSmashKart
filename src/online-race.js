@@ -242,7 +242,6 @@ export class OnlineRace {
     this.choosingCourse = true;
     this.hide();
     this.h.chooseCourse({
-      map: resolveCircuit(this.current?.config?.map ?? this.hostedMap),
       action: editRoom ? 'confirmTrack' : 'create',
       summary: `${CHARACTERS[this.settings.characterIndex].name} · ${rulesLabel(this.settings)}`,
       done: map => {

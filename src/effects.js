@@ -1024,7 +1024,7 @@ export class Effects {
       const pivot = fp.rear.pivot;
       wheelWeight = pivot.visible ? pivot.scale.x * Math.max(0,1 - lift * 4) : 0;
     }
-    const wet = k.motion?.kind === 'water' || k.motion?.kind === 'dive';
+    const wet = fp?.hull || k.motion?.kind === 'water' || k.motion?.kind === 'dive';
     const width = wet ? 1.08 : fp?.width ?? .93;
     attr.tread.setX(i,fp?.tread ?? 0);
     attr.contact.setXYZW(i,fade * (1 - lift / 3) / (1 + lift * 1.8),1 / width,fp?.offset ?? 0,wheelWeight);

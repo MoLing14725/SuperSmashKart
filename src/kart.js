@@ -50,10 +50,6 @@ export class Kart {
     this.isPlayer = !!isPlayer;
     this.smartSteering = this.isPlayer && smartSteering;
     this.index = index | 0;
-    this.model = model || null;
-
-    this.stats = kartTuning(this.character.stats || {}, model?.kit);
-
     // Scene graph: object3D (position + heading) > tiltGroup (surface pitch/roll) > bodyGroup (hop/spin/drift/squash) > model.root
     this.object3D = new THREE.Group();
     this.object3D.name = `kart-${this.index}`;
@@ -62,7 +58,7 @@ export class Kart {
     this.bodyGroup = new THREE.Group();
     this.object3D.add(this.tiltGroup);
     this.tiltGroup.add(this.bodyGroup);
-    if (this.model?.root) this.bodyGroup.add(this.model.root);
+    this.mountModel(model);
     scene?.add?.(this.object3D);
 
     this.position = this.object3D.position;
@@ -90,6 +86,20 @@ export class Kart {
       bus.on('race:countdown', (d) => this._onCountdown(d)),
       bus.on('race:go', () => this._onGo()),
     ];
+  }
+
+  // Replace only the visual assembly and tuning. The AI, velocity, track
+  // progress and suspension pivots belong to the same kart throughout.
+  mountModel(model, preview = false) {
+    if (this.model) model?.inheritMotion?.(this.model);
+    this.model?.root?.removeFromParent();
+    this.model = model ?? null;
+    this.preview = preview;
+    this.stats = kartTuning(this.character.stats || {}, model?.kit);
+    if (model?.root) {
+      this.bodyGroup.add(model.root);
+      model.setShrunk?.(!preview && this.shrunk ? SHRINK_SCALE : 1);
+    }
   }
 
   // ---- public getters ---------------------------------------------------------------------
@@ -944,7 +954,7 @@ export class Kart {
       this._lean + this._trickRoll + (impact?.roll ?? 0), 'YXZ');
     body.scale.set(sxz, sy, sxz);
     // Lakitu flicker while respawn-protected
-    body.visible = this.respawnInvuln > 0 ? (Math.floor(this.time * 16) % 2 === 0) : true;
+    body.visible = this.preview || !(this.respawnInvuln > 0) || Math.floor(this.time * 16) % 2 === 0;
 
     const m = this.model;
     if (m?.animate) {
@@ -964,8 +974,8 @@ export class Kart {
           hopping: this.hopping && !this.airborne,
           gliding: !!flight,
           spin: spinPhase,
-          star: this.starTimer > 0,
-          shrunk: this.shrinkTimer > 0,
+          star: !this.preview && this.starTimer > 0,
+          shrunk: !this.preview && this.shrinkTimer > 0,
           throttle,
           launchRev: this.launchRev,
           time: this.time,

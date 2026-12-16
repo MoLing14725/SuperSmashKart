@@ -19,6 +19,7 @@ const messages = {
   nextPart: ['Next', '下一款'],
   rotateKart: ['Rotate vehicle', '旋转车辆'],
   randomTrack: ['Random track', '随机赛道'],
+  randomPool: ['1 of {n} tracks', '从 {n} 条赛道中抽取 1 条'],
   trackDraw: ['TRACK DRAW', '赛道抽选'],
   roundN: ['RACE {n}', '第 {n} 场'],
   cupStandings: ['SERIES STANDINGS', '三场总积分'],

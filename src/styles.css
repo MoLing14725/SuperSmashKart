@@ -196,12 +196,12 @@ button { font: inherit; color: inherit; }
   box-shadow: 0 0 0 3px var(--gold), 0 5px 0 2px #bc580a, 0 0 23px #ffb83a66;
 }
 .course-card svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.course-random {
+.course-random, .course-mystery {
   background: repeating-conic-gradient(from 10deg at 50% 34%, #ffffff14 0 12deg, transparent 12deg 24deg),
     radial-gradient(ellipse at 50% 34%, #c876ff, #7344dd 55%, #3036a3);
   color: white;
 }
-.course-random b {
+.course-random b, .course-mystery b {
   position: absolute; inset: 0 0 34px; display: grid; place-content: center;
   font: 76px/1 var(--display); color: #ffe45b; transform: rotate(9deg);
   -webkit-text-stroke: 2px #fff6b3; text-shadow: 0 4px #eb8312, 0 7px #3c1869;
@@ -262,6 +262,13 @@ button { font: inherit; color: inherit; }
   background: radial-gradient(#739aff47 1px, transparent 1.5px) center / 12px 12px, #0b143c99;
   border-radius: 12px;
 }
+.course-mystery { display: none; position: relative; }
+.course-mystery b { inset: 0; font-size: 164px; }
+.course-footer.is-random { grid-template-rows: 268px minmax(0, 1fr) 64px; }
+.course-footer.is-random .course-mystery { display: block; background-position: center; background-size: 100% 150%; }
+.course-footer.is-random svg.course-preview, .course-footer.is-random .course-plan { display: none; }
+.course-footer.is-random .course-details { display: flex; flex-direction: column-reverse; align-items: center; justify-content: center; }
+.course-footer.is-random .course-title { font-size: 34px; }
 .course-go { margin: 0 20px; font-size: 30px; }
 .course-go:hover { transform: translateY(-3px); }
 @media (prefers-reduced-motion: reduce) { .course-card { transition: none; } }

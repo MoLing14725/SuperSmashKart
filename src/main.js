@@ -708,7 +708,8 @@ function simulate(w, dt, rawDt) {
   }
   if (mods.kart && mods.kart.resolveKartCollisions) safe('resolveKartCollisions', () => mods.kart.resolveKartCollisions(w.karts));
   if (w.coins) safe('coins.update', () => w.coins.update(dt, time, w.karts, w.race, camera));
-  if (w.items) safe('items.update', () => w.items.update(dt, time));
+  if (w.garage) safe('garage.update', () => w.garage.update(dt, menu));
+  else if (w.items) safe('items.update', () => w.items.update(dt, time));
   safe('race.update', () => w.race.update(raceDt));
   safe('track.update', () => w.track.update && w.track.update(dt, time, camera));
   if (w.effects) safe('effects.update', () => w.effects.update(dt, w.karts));
@@ -739,14 +740,15 @@ function frame() {
   if (w) {
     const customizing = w.mode === 'attract' && menu.screen === 'select';
     if (customizing) {
-      w.garage ??= garagePreview(w,camera);
-      safe('garage.update', () => w.garage.update(dt,menu,makeDisplayKart));
+      w.garage ??= garagePreview(w, camera);
+      attractCam.targetIndex = menu.charIndex;
+      safe('garage.sync', () => w.garage.sync(menu, makeDisplayKart));
     } else if (w.garage) {
       w.garage.dispose();
       w.garage = null;
       attractCam.init = false;
     }
-    const running = !customizing && state !== 'paused' && state !== 'loading' && state !== 'boot';
+    const running = state !== 'paused' && state !== 'loading' && state !== 'boot';
     if (running) {
       if (w.room) safe('online.update', () => simulateOnline(w, dt));
       else simulate(w, dt, rawDt);

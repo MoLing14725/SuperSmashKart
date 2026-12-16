@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { bus } from './events.js';
 import { CHARACTERS, GAME_TITLE, GAME_TITLE_LINES } from './config.js';
 import { t, language, driveLabel, lapCount } from './i18n.js';
-import { CIRCUITS, DEFAULT_CIRCUIT, ENGINE_CLASSES, resolveCircuit, rulesLabel } from './online-settings.js';
+import { CIRCUITS, ENGINE_CLASSES, rulesLabel } from './online-settings.js';
 import { ROUTES, adventureCurve } from './adventure-layout.js';
 import { buildBranchPaths } from './branch-paths.js';
 import { bridgeSpans, courseOutline, splitCourseMap } from './course-map.js';
@@ -55,7 +55,6 @@ export class Menu {
     this.paint = PAINTS[0][0];
     this.diffIndex = 1;
     this.driveMode = 'manual';
-    this.map = DEFAULT_CIRCUIT;
     this.zone = 'grid';
     this.optIndex = 0;
     this.pauseIndex = 0;
@@ -68,7 +67,6 @@ export class Menu {
       if (Number.isInteger(s.charIndex) && s.charIndex >= 0 && s.charIndex < CHARACTERS.length) this.charIndex = s.charIndex;
       if (s.diffIndex >= 0 && s.diffIndex < DIFFS.length) this.diffIndex = s.diffIndex;
       if (s.driveMode === 'assist') this.driveMode = s.driveMode;
-      this.map = resolveCircuit(s.map);
     } catch (e) { /* storage unavailable */ }
 
     this._buildTitle();
@@ -279,6 +277,7 @@ export class Menu {
           </button>`).join('')}
       </div>
       <footer class="course-footer">
+        <div class="course-preview course-mystery" aria-hidden="true"><b>?</b></div>
         <svg class="course-preview" viewBox="0 0 384 192" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><use/></svg>
         <div class="course-details">
           <div class="course-meta">
@@ -322,7 +321,7 @@ export class Menu {
     for (const button of this.courseCards) {
       button.addEventListener('click', () => {
         if (button === this.randomCard) this._randomRace();
-        else this._selectCourse(button.dataset.map);
+        else this._selectCourse(button);
       });
     }
     this.courseBack = panel.querySelector('.sel-back');
@@ -330,10 +329,30 @@ export class Menu {
     panel.querySelector('.course-go').addEventListener('click', () => this._start());
   }
 
-  _selectCourse(map) {
-    const selection = this.coursePicker ?? this;
-    if (selection.map !== map) bus.emit('ui:move');
-    selection.map = map;
+  _selectCourse(card, silent = false) {
+    if (!silent && card !== this.selectedCourse) bus.emit('ui:move');
+    this.selectedCourse = card;
+    const random = card === this.randomCard;
+    const panel = this.courseEl;
+    for (const option of this.courseCards) {
+      const selected = option === card;
+      option.tabIndex = selected ? 0 : -1;
+      option.setAttribute('aria-pressed', String(selected));
+      if (selected) option.setAttribute('aria-describedby', random ? 'course-style' : 'course-style course-distance');
+      else option.removeAttribute('aria-describedby');
+    }
+    panel.querySelector('.course-footer').classList.toggle('is-random', random);
+    if (random) {
+      panel.querySelector('.course-title').textContent = t('randomTrack');
+      panel.querySelector('.course-style').textContent = t('randomPool', { n: COURSES.length });
+      panel.querySelector('#course-length').textContent = '';
+      panel.querySelector('#course-laps').textContent = '';
+      panel.querySelector('.course-preview use').removeAttribute('href');
+    } else this._previewCourse(card.dataset.map);
+    card.focus({ preventScroll: true });
+  }
+
+  _previewCourse(map) {
     const panel = this.courseEl;
     panel.querySelector('.course-preview use').setAttribute('href', '#card-' + map);
     panel.querySelector('.course-title').textContent = t(CIRCUITS[map]);
@@ -358,16 +377,6 @@ export class Menu {
       const marker = panel.querySelector('.course-plan circle');
       marker.setAttribute('cx', plan.start[0]);
       marker.setAttribute('cy', plan.start[1]);
-    }
-    for (const card of this.courseCards) {
-      if (card === this.randomCard) continue;
-      const selected = card.dataset.map === map;
-      card.tabIndex = selected ? 0 : -1;
-      card.setAttribute('aria-pressed', String(selected));
-      if (selected) {
-        card.setAttribute('aria-describedby', 'course-style course-distance');
-        card.focus({ preventScroll: true });
-      } else card.removeAttribute('aria-describedby');
     }
   }
 
@@ -435,8 +444,7 @@ export class Menu {
   }
   hideAll() { this.screen = null; this._showOnly(null); }
   get settings() {
-    const controls = { characterIndex: this.charIndex, kit: this.kit, paint: this.paint, difficulty: DIFFS[this.diffIndex], driveMode: this.driveMode };
-    return this.selectionKind === 'online' ? controls : { ...controls, map: this.map, laps: courseLaps(this.map) };
+    return { characterIndex: this.charIndex, kit: this.kit, paint: this.paint, difficulty: DIFFS[this.diffIndex], driveMode: this.driveMode };
   }
 
   _startFromTitle() {
@@ -576,7 +584,8 @@ export class Menu {
     this._showOnly(this.courseEl);
     this.courseEl.querySelector('.course-go').textContent = t(picker?.action ?? 'race');
     this.courseEl.querySelector('.course-summary').textContent = picker?.summary ?? `${CHARACTERS[this.charIndex].name} · ${rulesLabel(this.settings)}`;
-    this._selectCourse(picker?.map ?? this.map);
+    // Opening the picker never draws a course or restores the last race.
+    this._selectCourse(this.randomCard, true);
   }
 
   _finishCoursePicker(map) {
@@ -587,23 +596,26 @@ export class Menu {
   _saveSettings() {
     try {
       localStorage.setItem('tkr-settings', JSON.stringify({
-        charIndex: this.charIndex, diffIndex: this.diffIndex, driveMode: this.driveMode, map: this.map, kit: this.kit, paint: this.paint,
+        charIndex: this.charIndex, diffIndex: this.diffIndex, driveMode: this.driveMode, kit: this.kit, paint: this.paint,
       }));
     } catch (e) { /* ignore */ }
   }
   _start() {
     if (this.screen !== 'course' && !(this.screen === 'select' && this.selectionKind === 'online')) return;
+    if (this.screen === 'course' && this.selectedCourse === this.randomCard) return this._randomRace();
     if (this.coursePicker) {
       bus.emit('ui:confirm');
-      return this._finishCoursePicker(this.coursePicker.map);
+      return this._finishCoursePicker(this.selectedCourse.dataset.map);
     }
     this._saveSettings();
     bus.emit('ui:confirm');
     if (this.selectionKind === 'online') {
       this._ensureCourseArt();
       this.h.onOnlineStart?.(this.settings);
+    } else {
+      const map = this.selectedCourse.dataset.map;
+      this.h.onStart?.({ ...this.settings, map, laps: courseLaps(map) });
     }
-    else this.h.onStart?.(this.settings);
   }
   _refreshPause() { this.pauseBtns.forEach((b, i) => b.classList.toggle('focus', i === this.pauseIndex)); }
   _pauseAct(a) {
@@ -677,22 +689,17 @@ export class Menu {
       if (dx || dy) {
         e.preventDefault();
         const cards = this.courseCards;
-        const index = document.activeElement === this.randomCard ? 0 : cards.findIndex(card => card.dataset.map === (this.coursePicker?.map ?? this.map));
+        const index = cards.indexOf(this.selectedCourse);
         const rows = Math.ceil(cards.length / COURSE_COLUMNS);
         const row = (Math.floor(index / COURSE_COLUMNS) + dy + rows) % rows;
         const cols = Math.min(COURSE_COLUMNS, cards.length - row * COURSE_COLUMNS);
         const col = index % COURSE_COLUMNS;
         const nextCol = dy ? Math.min(col, cols - 1) : (col + dx + cols) % cols;
-        const target = cards[row * COURSE_COLUMNS + nextCol];
-        if (target === this.randomCard) {
-          target.focus({ preventScroll: true });
-          bus.emit('ui:move');
-        } else this._selectCourse(target.dataset.map);
+        this._selectCourse(cards[row * COURSE_COLUMNS + nextCol]);
       } else if (isEnter) {
         e.preventDefault();
         if (!e.repeat) {
-          if (document.activeElement === this.randomCard) this._randomRace();
-          else if (document.activeElement === this.courseBack) this._backFromCourses();
+          if (document.activeElement === this.courseBack) this._backFromCourses();
           else this._start();
         }
       } else if (c === 'Escape' || c === 'Backspace') {
