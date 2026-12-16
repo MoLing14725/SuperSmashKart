@@ -1,4 +1,4 @@
-// Loopback-only ShortGame preview. Untrusted game code runs in an opaque iframe.
+// ShortGame preview, bound to loopback by default. Untrusted game code runs in an opaque iframe.
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomInt, randomUUID, sign } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -7,7 +7,9 @@ import { isDeepStrictEqual } from "node:util";
 import { parseStoragePatch, StorageData, storageRequestLimit } from "./storage.mjs";
 import * as runtime from "./room-runtime.mjs";
 
-const [directory = ".", portArg] = process.argv.slice(2);
+import { previewOptions } from "./cli.mjs";
+
+const { directory, portArg, bind, remote } = previewOptions(process.argv.slice(2));
 const root = await realpath(directory);
 const sdk = await readFile(new URL("./sdk.js", import.meta.url));
 const host = await readFile(new URL("./preview-host.js", import.meta.url));
@@ -24,7 +26,9 @@ const [manifest, source, scoreSource, accountSource] = await Promise.all(
   ["room.json", "room.server.js", "score.server.js", "account.server.js"].map(name => read(name, 64 * 1024)),
 );
 if ((manifest === undefined) !== (source === undefined)) throw new Error("Include both room.json and room.server.js.");
-const config = manifest === undefined ? undefined : runtime.parseRoomConfig(JSON.parse(manifest));
+if (remote && !manifest) throw new Error("sg dev requires room.json and room.server.js.");
+if (remote && accountSource) throw new Error("Remote guest rooms do not support account.server.js.");
+const config = remote || manifest === undefined ? undefined : runtime.parseRoomConfig(JSON.parse(manifest));
 const rules = config && await runtime.createRoomRuntime(source, config.mode);
 
 const usesBots = config && runtime.hasRoomBots(config);
@@ -574,7 +578,7 @@ function previewPlayer(cookie, tab) {
 }
 
 const server = createServer(async (request, response) => {
-  const origin = "http://127.0.0.1:" + server.address().port;
+  const origin = "http://" + bind + ":" + server.address().port;
   if (request.headers.host !== new URL(origin).host) return response.writeHead(403).end();
   const url = new URL(request.url, origin);
   const cookie = /(?:^|;\s*)sg_preview=([\w-]{24})(?:;|$)/.exec(request.headers.cookie ?? "")?.[1];
@@ -586,6 +590,8 @@ const server = createServer(async (request, response) => {
       if (!cookie || !clients.has(cookie) || request.headers.origin !== origin) return response.writeHead(403).end();
       const { operation, payload, tab } = await readJson(request, 80 * 1024);
       const actor = previewPlayer(cookie, tab);
+      if (remote && operation?.startsWith("rooms."))
+        return json(response, 200, await remote.ticket(actor.player.id, operation, payload));
       return json(response, 200, await handle(actor, operation, payload, origin));
     }
     if (url.pathname === "/room-events" && request.method === "GET") {
@@ -613,12 +619,15 @@ const server = createServer(async (request, response) => {
         clients.add(id);
         response.setHeader("Set-Cookie", `sg_preview=${id}; HttpOnly; SameSite=Strict; Path=/`);
       }
-      response.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+      const connect = remote ? "; connect-src 'self' " + new URL(remote.socket).origin : "";
+      response.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'" + connect);
       return response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(wrapper);
     }
     if (url.pathname === "/.well-known/shortgame-jwks.json") return json(response, 200, { keys: [{ ...jwk, kid, alg: "ES256", use: "sig" }] });
     if (url.pathname === "/preview-host.js")
       return response.writeHead(200, { "Content-Type": "text/javascript" }).end(host);
+    if (url.pathname === "/remote-rooms.mjs")
+      return response.writeHead(200, { "Content-Type": "text/javascript" }).end(await readFile(new URL("./remote-rooms.mjs", import.meta.url)));
     if (url.pathname === "/storage-host.mjs")
       return response.writeHead(200, { "Content-Type": "text/javascript" }).end(await readFile(new URL("./storage-host.mjs", import.meta.url)));
     if (url.pathname === "/sdk.js")
@@ -628,7 +637,8 @@ const server = createServer(async (request, response) => {
       relative.includes("\\") || relative.split("/").some(part => !part || part === "." || part === ".."))
       return response.writeHead(404).end();
     const resolved = await realpath(join(root, relative));
-    if (!resolved.startsWith(root + sep)) return response.writeHead(404).end();
+    if (!resolved.startsWith(root + sep) || remote && (resolved.split(sep).slice(root.split(sep).length).some(part => part.startsWith(".")) ||
+      /(?:\.server\.js|\.env|\.pem|\.key)$/i.test(resolved))) return response.writeHead(404).end();
     const file = await readFile(resolved);
     const type = mime[extname(resolved).toLowerCase()] ?? "application/octet-stream";
     if (type === "text/html") {
@@ -647,4 +657,17 @@ const server = createServer(async (request, response) => {
 });
 const port = portArg === undefined ? 0 : Number(portArg);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Use a valid port number.");
-server.listen(port, "127.0.0.1", () => console.log("Preview: http://127.0.0.1:" + server.address().port));
+server.listen(port, bind, async () => {
+  const origin = "http://" + bind + ":" + server.address().port;
+  try {
+    if (remote) {
+      await remote.upload(origin, manifest, source);
+      console.log("Realtime:", remote.socket);
+    }
+    console.log("Preview:", origin);
+  } catch (error) {
+    server.close();
+    console.error("Remote preview failed:", error.message);
+    process.exitCode = 1;
+  }
+});

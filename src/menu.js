@@ -220,6 +220,11 @@ export class Menu {
   _randomRace() {
     if (this.screen !== 'course') return;
     const map = COURSES[Math.floor(Math.random() * COURSES.length)];
+    if (this.coursePicker) {
+      const start = performance.now();
+      this.showDraw([map], () => performance.now() - start, () => this._finishCoursePicker(map));
+      return;
+    }
     const settings = { ...this.settings, map, laps: courseLaps(map) };
     this._saveSettings();
     this.h.onScreen?.('loading');
@@ -308,8 +313,9 @@ export class Menu {
   }
 
   _selectCourse(map) {
-    if (this.map !== map) bus.emit('ui:move');
-    this.map = map;
+    const selection = this.coursePicker ?? this;
+    if (selection.map !== map) bus.emit('ui:move');
+    selection.map = map;
     const panel = this.courseEl;
     panel.querySelector('.course-preview use').setAttribute('href', '#card-' + map);
     panel.querySelector('.course-title').textContent = t(CIRCUITS[map]);
@@ -349,6 +355,7 @@ export class Menu {
 
   _backFromCourses() {
     bus.emit('ui:back');
+    if (this.coursePicker) return this._finishCoursePicker(null);
     this.showSelect();
     this.zone = 'opts';
     this.optIndex = this.raceIndex;
@@ -377,6 +384,7 @@ export class Menu {
 
   // ------------------------------------------------------------------ screens
   _showOnly(elm) {
+    if (elm !== this.courseEl && elm !== this.draw?.el) this.coursePicker = null;
     for (const screen of [this.titleEl, this.modeEl, this.selectEl, this.courseEl, this.pauseEl, this.loadingEl, this.draw?.el]) {
       if (!screen) continue;
       screen.inert = screen !== elm;
@@ -480,12 +488,24 @@ export class Menu {
   _confirmSettings() {
     if (this.screen !== 'select') return;
     if (this.selectionKind === 'online') return this._start();
+    this.showCourses();
+  }
+
+  showCourses(picker = null) {
     if (!this.courseEl) this._buildCourses();
     bus.emit('ui:confirm');
+    this.coursePicker = picker;
     this.screen = 'course';
     this._showOnly(this.courseEl);
-    this.courseEl.querySelector('.course-summary').textContent = `${CHARACTERS[this.charIndex].name} · ${rulesLabel(this.settings)}`;
-    this._selectCourse(this.map);
+    this.courseEl.querySelector('.course-go').textContent = t(picker?.action ?? 'race');
+    this.courseEl.querySelector('.course-summary').textContent = picker?.summary ?? `${CHARACTERS[this.charIndex].name} · ${rulesLabel(this.settings)}`;
+    this._selectCourse(picker?.map ?? this.map);
+  }
+
+  _finishCoursePicker(map) {
+    const picker = this.coursePicker;
+    this.hideAll();
+    picker.done(map);
   }
   _saveSettings() {
     try {
@@ -496,9 +516,16 @@ export class Menu {
   }
   _start() {
     if (this.screen !== 'course' && !(this.screen === 'select' && this.selectionKind === 'online')) return;
+    if (this.coursePicker) {
+      bus.emit('ui:confirm');
+      return this._finishCoursePicker(this.coursePicker.map);
+    }
     this._saveSettings();
     bus.emit('ui:confirm');
-    if (this.selectionKind === 'online') this.h.onOnlineStart?.(this.settings);
+    if (this.selectionKind === 'online') {
+      this._ensureCourseArt();
+      this.h.onOnlineStart?.(this.settings);
+    }
     else this.h.onStart?.(this.settings);
   }
   _gridCols() {
@@ -579,7 +606,7 @@ export class Menu {
       if (dx || dy) {
         e.preventDefault();
         const cards = this.courseCards;
-        const index = document.activeElement === this.randomCard ? 0 : cards.findIndex(card => card.dataset.map === this.map);
+        const index = document.activeElement === this.randomCard ? 0 : cards.findIndex(card => card.dataset.map === (this.coursePicker?.map ?? this.map));
         const rows = Math.ceil(cards.length / COURSE_COLUMNS);
         const row = (Math.floor(index / COURSE_COLUMNS) + dy + rows) % rows;
         const cols = Math.min(COURSE_COLUMNS, cards.length - row * COURSE_COLUMNS);
@@ -625,8 +652,9 @@ export class Menu {
       a: b(0), b: b(1), start: b(9),
     };
     const prev = this._pad.prev;
-    const inMenu = this.screen === 'title' || this.screen === 'mode' || this.screen === 'select' || this.screen === 'course' || this.screen === 'pause' || gameState === 'results';
-    const fire = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true }));
+    const dialog = this.h.onlineDialog?.();
+    const inMenu = dialog || this.screen === 'title' || this.screen === 'mode' || this.screen === 'select' || this.screen === 'course' || this.screen === 'pause' || gameState === 'results';
+    const fire = (code) => (dialog ?? window).dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true }));
     if (inMenu) {
       const dirs = [['up', 'ArrowUp'], ['down', 'ArrowDown'], ['left', 'ArrowLeft'], ['right', 'ArrowRight']];
       let held = null;

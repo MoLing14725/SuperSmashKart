@@ -13,6 +13,7 @@ try {
   });
   const result = await runtime.checkRoom(await readFile(script, "utf8"), config, account);
   console.log(`room-check passed: ${result.steps} steps, ${result.completed} completed games`);
+  for (const warning of result.warnings) console.warn("Warning: " + warning);
   if (result.account) console.log("account-check passed: " + JSON.stringify(result.account));
 } catch (error) {
   console.error(error.message);

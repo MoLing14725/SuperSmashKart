@@ -13,6 +13,13 @@ const CONTROL_EDGE_MAX_AGE = 200;
 const HOP_DURATION = 2 * RACE_RULES.hopVelocity / RACE_RULES.hopGravity;
 const PING_INTERVAL = 1000;
 const courseLabel = map => `${t(CIRCUITS[map])} · ${lapCount(courseLaps(map))}`;
+const lobbyCard = (action, title, help, map) => `
+  <button class="online-choice" type="button" data-${action} aria-label="${t(title)}" aria-describedby="${action}-hint">
+    <svg class="online-scene" viewBox="0 0 384 256" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><use href="#card-${map}"/></svg>
+    <span class="online-choice-label">${t(title)}</span>
+    <span class="online-choice-hint" id="${action}-hint">${t(help)}</span>
+    <svg class="online-arrow" viewBox="0 0 36 32" aria-hidden="true"><path d="M1 2h10l10 14-10 14H1l10-14zM16 2h10l10 14-10 14H16l10-14z"/></svg>
+  </button>`;
 const PING_TIMEOUT = 4000;
 const MATCH_ROOM_KEY = 'tkr-match-room';
 const LINEUP_FLASH_MS = 950;
@@ -68,7 +75,6 @@ export class OnlineRace {
 
   buildUI(root) {
     const overlay = document.createElement('div');
-    const mapOptions = Object.keys(CIRCUITS).map(id => `<option value="${id}">${courseLabel(id)}</option>`).join('');
     overlay.className = 'online-overlay';
     overlay.hidden = true;
     overlay.innerHTML = `<section class="online-panel" role="dialog" aria-modal="true" aria-labelledby="online-title">
@@ -76,13 +82,12 @@ export class OnlineRace {
         <h2 id="online-title">${t('online')}</h2>
         <p class="online-rules"></p>
       </header>
-      ${this.platform ? `<p class="online-platform-rules">${t('platformLobbyRules')}</p>
-        <label class="online-host-track">${t('hostCircuit')}<select name="hostMap">${mapOptions}</select></label>` : ''}
       <div class="online-actions">
-        <button class="btn primary" type="button" data-create>${t('create')}</button>
-        <button class="btn" type="button" data-quick>${t('quick')}</button>
+        ${lobbyCard('quick', 'quick', 'quickHelp', 'sky-harbor')}
+        ${lobbyCard('private', 'privateRaceRoom', 'privateHelp', 'kyoto-bloom')}
       </div>
-      <div class="online-form">
+      ${lobbyCard('create', 'create', 'createHelp', 'palm-cove')}
+      <div class="online-form" hidden>
         <label class="online-label" for="online-join-code">${t('roomInput')}</label>
         <input class="online-field" id="online-join-code" name="room" maxlength="400" autocomplete="off" autocapitalize="off" spellcheck="false">
         <button class="btn" type="button" data-join>${t('join')}</button>
@@ -96,8 +101,9 @@ export class OnlineRace {
       </div>
       <footer class="online-footer">
         <p class="online-status" role="status" aria-live="polite"></p>
-        ${this.platform && this.sdk.player.login ? `<button class="btn primary" type="button" data-sign-in hidden>${t('platformSignIn')}</button>` : ''}
         <div class="online-footer-actions">
+          ${this.platform && this.sdk.player.login ? `<button class="btn primary" type="button" data-sign-in hidden>${t('platformSignIn')}</button>` : ''}
+          <button class="btn primary" type="button" data-retry hidden>${t('retryConnection')}</button>
           <button class="btn primary" type="button" data-start-race hidden>${t('startRoomRace')}</button>
           <button class="btn primary" type="button" data-resume-race hidden>${t('resume')}</button>
           <button class="btn online-back" type="button">${t('back')}</button>
@@ -110,7 +116,7 @@ export class OnlineRace {
             return `<option value="${capacity}">${capacity}</option>`;
           }).join('')}
         </select></label>
-        <label><span>${t('roomCircuit')}</span><select name="map">${mapOptions}</select></label>
+        <div class="online-change-track"><span>${t('roomCircuit')}</span><button type="button" data-change-track></button></div>
         <label><span>${t('roomEngineClass')}</span><select name="difficulty">
           ${Object.entries(ENGINE_CLASSES).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}
         </select></label>
@@ -134,14 +140,15 @@ export class OnlineRace {
     this.title = overlay.querySelector('#online-title');
     this.status = overlay.querySelector('.online-status');
     this.rules = overlay.querySelector('.online-rules');
-    this.platformRules = overlay.querySelector('.online-platform-rules');
-    this.hostMap = overlay.querySelector('[name="hostMap"]');
+    this.retryButton = overlay.querySelector('[data-retry]');
+    this.retryButton.addEventListener('click', () => void this.checkAccount());
     this.signInButton = overlay.querySelector('[data-sign-in]');
     this.form = overlay.querySelector('.online-form');
     this.actions = overlay.querySelector('.online-actions');
     this.roomOptions = overlay.querySelector('.online-room-options');
     this.capacity = this.roomOptions.querySelector('[name="capacity"]');
-    this.roomMap = this.roomOptions.querySelector('[name="map"]');
+    this.roomMap = this.roomOptions.querySelector('[data-change-track]');
+    this.roomMap.addEventListener('click', () => this.chooseCourse(true));
     this.roomDifficulty = this.roomOptions.querySelector('[name="difficulty"]');
     this.roomOptionsError = this.roomOptions.querySelector('.online-options-error');
     this.roomOptions.addEventListener('change', () => void this.updateRoomOptions());
@@ -153,14 +160,16 @@ export class OnlineRace {
     this.resumeButton.addEventListener('click', () => this.hide());
     this.startButton = overlay.querySelector('[data-start-race]');
     this.startButton.addEventListener('click', () => void this.startHostedRace());
-    const create = overlay.querySelector('[data-create]');
-    const quick = overlay.querySelector('[data-quick]');
+    this.createButton = overlay.querySelector('[data-create]');
+    this.quickButton = overlay.querySelector('[data-quick]');
+    this.privateButton = overlay.querySelector('[data-private]');
     const join = overlay.querySelector('[data-join]');
-    this.buttons = [create, quick, join];
+    this.buttons = [this.createButton, this.quickButton, join];
     this.signInButton?.addEventListener('click', () => void this.signIn());
-    create.addEventListener('click', () => void this.enter('create'));
-    quick.addEventListener('click', () => void this.enter('queue'));
-    const joinField = this.form.querySelector('input');
+    this.privateButton.addEventListener('click', () => this.showEntry(true));
+    this.createButton.addEventListener('click', () => this.chooseCourse(false));
+    this.quickButton.addEventListener('click', () => void this.enter('queue'));
+    const joinField = this.joinField = this.form.querySelector('input');
     if (this.bridge?.room) joinField.value = this.bridge.room;
     const joinRoom = () => {
       const code = roomCodeFromInput(joinField.value);
@@ -175,19 +184,78 @@ export class OnlineRace {
       }
     });
     this.roomCode.querySelector('[data-copy]').addEventListener('click', event => void this.copyRoomCode(event.currentTarget));
-    this.back.addEventListener('click', () => void this.leave());
+    this.back.addEventListener('click', () => {
+      if (this.privateEntry && !this.roomId && !this.matchmaking) this.showEntry(false);
+      else void this.leave();
+    });
     overlay.addEventListener('keydown', event => {
       event.stopPropagation();
-      if (event.code === 'Escape' && !event.repeat) {
+      if (event.defaultPrevented || event.isComposing) return;
+      const code = event.code;
+      const typing = event.target === joinField;
+      if (code === 'Escape' || (code === 'Backspace' && !typing)) {
         event.preventDefault();
+        if (event.repeat) return;
         if (this.raceId) this.hide();
-        else void this.leave();
+        else this.back.click();
+      } else if (code === 'Enter' && event.target === overlay) {
+        if (document.activeElement === joinField) joinRoom();
+        else if (overlay.contains(document.activeElement)) document.activeElement.click();
+      } else if (code === 'Tab' || (!typing && event.target.tagName !== 'SELECT' && code.startsWith('Arrow'))) {
+        const controls = [...overlay.querySelectorAll('button:enabled, input:enabled, select:enabled')]
+          .filter(node => node.getClientRects().length);
+        if (!controls.length) return;
+        event.preventDefault();
+        const index = controls.indexOf(document.activeElement);
+        const prev = event.shiftKey || code === 'ArrowLeft' || code === 'ArrowUp';
+        controls[(index + (prev ? -1 : 1) + controls.length) % controls.length].focus();
+        bus.emit('ui:move');
       }
     });
     overlay.addEventListener('keyup', event => event.stopPropagation());
   }
 
   say(text) { this.status.textContent = text; }
+
+  showEntry(isPrivate) {
+    this.privateEntry = isPrivate;
+    bus.emit(isPrivate ? 'ui:confirm' : 'ui:back');
+    this.renderLobby();
+    if (this.identity) this.say(t('signedIn', this.identity));
+    if (isPrivate) this.focusEntry();
+    else this.privateButton.focus();
+  }
+
+  focusEntry() {
+    if (this.overlay.hidden || this.pending) return;
+    if (this.raceId) this.resumeButton.focus();
+    else if (this.roomId || this.matchmaking) this.back.focus();
+    else if (this.identity) (this.privateEntry ? this.createButton : this.quickButton).focus();
+    else if (this.signInButton && !this.signInButton.hidden) this.signInButton.focus();
+    else if (!this.retryButton.hidden) this.retryButton.focus();
+    else this.back.focus();
+  }
+
+  chooseCourse(editRoom) {
+    if (this.pending || this.choosingCourse) return;
+    const roomId = this.roomId;
+    this.choosingCourse = true;
+    this.hide();
+    this.h.chooseCourse({
+      map: resolveCircuit(this.current?.config?.map ?? this.hostedMap),
+      action: editRoom ? 'confirmTrack' : 'create',
+      summary: `${CHARACTERS[this.settings.characterIndex].name} · ${rulesLabel(this.settings)}`,
+      done: map => {
+        if (!this.choosingCourse || roomId !== this.roomId) return;
+        this.choosingCourse = false;
+        this.open();
+        if (editRoom) this.roomMap.focus();
+        if (!map) return;
+        if (editRoom) void this.updateRoomOptions(map);
+        else void this.enter('create', undefined, map);
+      },
+    });
+  }
 
   async copyRoomCode(button) {
     const code = this.roomField.value;
@@ -233,14 +301,16 @@ export class OnlineRace {
   renderLobby() {
     const waitingForMatch = this.matchmaking && (!this.raceId || !!this.lineupTimer);
     const waitingInRoom = !!this.roomId && !this.raceId && !waitingForMatch;
-    this.title.textContent = t(waitingForMatch ? 'quick' : waitingInRoom ? 'privateRaceRoom' : 'online');
-    this.panel.dataset.lobby = waitingForMatch ? 'match' : waitingInRoom ? 'private' : 'menu';
+    const entry = !this.roomId && !waitingForMatch && !this.raceId;
+    const privateEntry = entry && this.privateEntry;
+    this.title.textContent = t(waitingForMatch ? 'quick' : waitingInRoom || privateEntry ? 'privateRaceRoom' : 'online');
+    this.panel.dataset.lobby = waitingForMatch ? 'match' : waitingInRoom ? 'private' : privateEntry ? 'rooms' : entry ? 'menu' : 'race';
     this.roomOptions.hidden = !waitingInRoom || this.platform || !this.current?.canConfigure;
     if (!this.roomOptions.hidden) {
       this.roomOptions.disabled = !!this.pending;
       if (!this.pending) {
         this.capacity.value = this.current.capacity;
-        this.roomMap.value = resolveCircuit(this.current.config.map);
+        this.roomMap.textContent = courseLabel(resolveCircuit(this.current.config.map));
         this.roomDifficulty.value = this.current.config.difficulty;
         const humans = this.current.roster.filter(racer => !racer.bot).length;
         for (const option of this.capacity.options) option.disabled = Number(option.value) < humans;
@@ -253,7 +323,9 @@ export class OnlineRace {
         manageSeats: !this.roomOptions.hidden, pending: this.pending,
       });
     }
-    this.form.hidden = this.actions.hidden = !!this.roomId || waitingForMatch;
+    this.actions.hidden = !entry || privateEntry;
+    this.form.hidden = this.createButton.hidden = !privateEntry;
+    this.joinField.disabled = !!this.pending;
     this.rules.hidden = waitingForMatch;
     this.roomCode.hidden = !this.roomId || !!this.raceId || this.matchmaking;
     const code = this.roomCode.hidden ? '' : displayRoomCode(this.roomId);
@@ -269,13 +341,10 @@ export class OnlineRace {
     this.startButton.hidden = !waitingInRoom || (this.platform ? !this.canStartRoom : !this.current?.canConfigure);
     this.startButton.disabled = !!this.pending || !this.canStartRoom;
     for (const button of this.buttons) button.disabled = !!this.pending || !this.identity || !this.settings;
-    if (this.platformRules) {
-      this.platformRules.hidden = !!this.roomId || waitingForMatch;
-      this.hostMap.parentElement.hidden = this.platformRules.hidden;
-      this.hostMap.disabled = !!this.pending;
-    }
+    this.privateButton.disabled = !!this.pending;
+    this.retryButton.hidden = !entry || !this.accountError || !!this.checkingAccount;
     if (this.signInButton) {
-      this.signInButton.hidden = !this.isGuest || waitingForMatch;
+      this.signInButton.hidden = !entry || !this.isGuest || !!this.checkingAccount;
       this.signInButton.disabled = !!this.pending;
     }
     const map = this.current?.config?.map ?? this.hostedMap;
@@ -296,9 +365,9 @@ export class OnlineRace {
     return data;
   }
 
-  updateRoomOptions() {
+  updateRoomOptions(map = this.current?.config?.map) {
     return this.updateHostedRoom('room-settings', {
-      capacity: Number(this.capacity.value), map: this.roomMap.value,
+      capacity: Number(this.capacity.value), map,
       difficulty: this.roomDifficulty.value,
     });
   }
@@ -343,26 +412,37 @@ export class OnlineRace {
   }
 
   open(settings) {
-    if (settings) this.settings = onlineSettings(settings);
+    if (settings) {
+      this.settings = onlineSettings(settings);
+      this.privateEntry = !!this.bridge?.room;
+    }
     if (this.lineupTimer) this.hide();
     this.overlay.hidden = false;
     this.h.onOverlay?.();
     this.renderLobby();
     this.say(this.raceId ? t('onlineLive') : this.roomId ? this.waitingLabel() : this.matchmaking ? t('finding') :
       this.identity ? t('signedIn', this.identity) : t('checkingAccount'));
-    (this.raceId ? this.resumeButton : this.roomId || !this.identity ? this.back : this.buttons[0]).focus();
+    this.focusEntry();
     if (!this.identity) void this.checkAccount();
   }
 
   async checkAccount() {
+    if (this.checkingAccount) return;
+    this.checkingAccount = true;
+    this.accountError = this.isGuest = false;
+    this.say(t('checkingAccount'));
+    this.renderLobby();
     try {
       this.identity = await this.authenticate();
       if (!this.roomId && !this.matchmaking) this.say(t('signedIn', this.identity));
     } catch (error) {
       this.identity = null;
+      this.accountError = !this.isGuest || !this.signInButton;
       this.say(error.message);
     } finally {
+      this.checkingAccount = false;
       this.renderLobby();
+      if (!this.roomId) this.focusEntry();
     }
   }
 
@@ -378,6 +458,7 @@ export class OnlineRace {
     } finally {
       this.pending = false;
       this.renderLobby();
+      if (!this.roomId) this.focusEntry();
     }
   }
 
@@ -390,18 +471,17 @@ export class OnlineRace {
     this.h.onOverlay?.();
   }
 
-  async enter(operation, code) {
+  async enter(operation, code, map) {
     if (this.pending || !this.identity || !this.settings) return;
     this.matchmaking = operation === 'queue';
     this.pending = true;
     this.renderLobby();
     this.say(t(operation === 'queue' ? 'finding' : operation === 'create' ? 'creatingRoom' : 'joiningRoom'));
     try {
+      // Only the host sends a course. Joining and Quick Match use the server's choice.
+      this.hostedMap = operation === 'create' ? resolveCircuit(map) : null;
+      const settings = this.hostedMap ? { ...this.settings, map: this.hostedMap } : this.settings;
       if (this.platform) {
-        // ShortGame reads the host's selection when the room is initialized.
-        // Queue and guest selections must never override the host's course.
-        this.hostedMap = operation === 'create' ? this.hostMap.value : null;
-        const settings = this.hostedMap ? { ...this.settings, map: this.hostedMap } : this.settings;
         await this.sdk.account.call('select-race', { ...settings, matchmaking: this.matchmaking });
         const room = operation === 'queue' ? await this.platform.queue(platformQueue(settings))
           : operation === 'create' ? await this.platform.create() : await this.platform.join(platformRoomId(code));
@@ -410,7 +490,7 @@ export class OnlineRace {
           try { localStorage.setItem(MATCH_ROOM_KEY, room.roomId); } catch { /* Storage is optional in the iframe. */ }
         }
       } else {
-        const snapshot = await this.request(operation, { settings: this.settings, code });
+        const snapshot = await this.request(operation, { settings, code });
         this.receive(snapshot);
         this.schedulePoll();
       }
@@ -420,12 +500,14 @@ export class OnlineRace {
     } finally {
       this.pending = false;
       this.renderLobby();
-      if (this.matchmaking && !this.overlay.hidden) this.back.focus();
+      if (!this.roomId && operation === 'join') this.joinField.focus();
+      else this.focusEntry();
     }
   }
 
   async leave(rematch = false) {
     if (this.pending) return;
+    const returnToEntry = !!this.roomId && !this.raceId;
     this.pending = true;
     this.renderLobby();
     try {
@@ -436,6 +518,7 @@ export class OnlineRace {
       const racing = !!this.raceId;
       this.clear();
       if (racing) this.h.leave(rematch);
+      else if (returnToEntry && this.settings) this.open();
       else this.h.back?.();
     } catch (error) {
       this.say(error?.message || t('leaveFailed'));
@@ -443,6 +526,7 @@ export class OnlineRace {
     } finally {
       this.pending = false;
       this.renderLobby();
+      if (returnToEntry) this.focusEntry();
     }
   }
 
@@ -455,6 +539,7 @@ export class OnlineRace {
     }
     this.roomId = this.raceId = this.current = this.presentation = null;
     this.hostedMap = null;
+    this.choosingCourse = false;
     this.lastAutoStart = -Infinity;
     this.roomOptionsError.hidden = true;
     this.matchmaking = false;
@@ -575,7 +660,7 @@ export class OnlineRace {
         this.raceId = null;
         this.h.lobby?.();
       }
-      if (!alreadyOpen) this.open();
+      if (!alreadyOpen && !this.choosingCourse) this.open();
       this.renderLobby();
       const label = this.waitingLabel();
       if (this.status.textContent !== label) this.say(label);

@@ -24,6 +24,36 @@ export interface SeatEvent extends Room {
     /** Zero-based seat number. */
     seat: number;
 }
+/** All seat numbers are zero-based. Reserved players may still be connecting. */
+export type LobbySlot = {
+    seat: number;
+    kind: "player" | "bot";
+} | {
+    seat: number;
+    kind: "scheduled-bot";
+    joinAt: number;
+};
+export interface RoomLobby {
+    seatLimit: number;
+    isHost: boolean;
+    slots: LobbySlot[];
+}
+/** Delay measured from the server's acceptance. Omit for a randomized delay. */
+export type BotTiming = {
+    delayMs: number;
+    randomDelayMs?: never;
+} | {
+    delayMs?: never;
+    randomDelayMs: {
+        min: number;
+        max: number;
+    };
+};
+export interface ScheduledBot {
+    seat: number;
+    /** Scheduled arrival, as a Unix timestamp in milliseconds. */
+    joinAt: number;
+}
 export interface RoomState<T extends JSONValue = JSONValue> extends SeatEvent {
     /** Per-seat authoritative view. A room preparing setup can send null while waiting. */
     data: T;
@@ -39,6 +69,8 @@ export interface RoomState<T extends JSONValue = JSONValue> extends SeatEvent {
     ack: number;
     /** Currently connected seat numbers. */
     connections: number[];
+    /** Private lobby seats and permissions before play starts. */
+    lobby?: RoomLobby;
     /** Most recent action rejection, when present. */
     rejected?: string;
 }
@@ -131,6 +163,12 @@ export interface ShortGameSDK {
         join(id: string): Promise<Room>;
         /** Leave the current room. */
         leave(): Promise<void>;
+        /** Change a private lobby's seat limit before play starts. Host only. */
+        setSeatLimit(seats: number): Promise<void>;
+        /** Schedule a computer player in an empty private lobby seat. Host only. */
+        addBot(seat: number, timing?: BotTiming): Promise<ScheduledBot>;
+        /** Remove a player or bot, or cancel a scheduled bot, before play starts. Host only. */
+        kick(seat: number): Promise<void>;
         /** Listen for a room or queue event and return an unsubscribe function. */
         on<E extends keyof RoomEvents>(event: E, listener: (value: RoomEvents[E]) => void): () => void;
         /** Send an action during phase "playing". At most 32 actions may remain unacknowledged. */

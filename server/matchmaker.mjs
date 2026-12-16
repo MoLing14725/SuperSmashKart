@@ -2,7 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { bot, initial, onJoin, onLeave, step, view } from '../room.server.js';
 import { setup as matchSetup } from '../account.server.js';
 import roomConfig from '../room.json' with { type: 'json' };
-import { CIRCUITS, DEFAULT_CIRCUIT, MIN_PRIVATE_SEATS, ONLINE_SEATS, matchKey, onlineSettings } from '../src/online-settings.js';
+import { CIRCUITS, DEFAULT_CIRCUIT, MIN_PRIVATE_SEATS, ONLINE_SEATS, matchKey, onlineSettings, resolveCircuit } from '../src/online-settings.js';
 import { courseLaps } from '../src/race-rules.js';
 import { t } from '../src/i18n.js';
 import { independentRoomCode, PRIVATE_CODE_ALPHABET } from '../src/room-code.js';
@@ -48,7 +48,10 @@ export class Matchmaker {
       if (operation === 'queue') {
         room = [...this.rooms.values()].find(candidate => !candidate.private && candidate.phase === 'waiting' && candidate.key === key);
       }
-      if (!room) room = this.create(settings, key, operation === 'create' ? player.id : null, now);
+      if (!room) {
+        const host = operation === 'create';
+        room = this.create(settings, key, host ? player.id : null, now, host ? resolveCircuit(config.map) : DEFAULT_CIRCUIT);
+      }
     }
     const computerSeat = room.private ? -1 : room.seats.findIndex(entry => entry?.bot);
     const seat = computerSeat >= 0 ? computerSeat : room.seats.indexOf(null);
@@ -60,14 +63,14 @@ export class Matchmaker {
     return this.snapshot(room, seat, now);
   }
 
-  create(settings, key, hostId, now) {
+  create(settings, key, hostId, now, map = DEFAULT_CIRCUIT) {
     let id;
     do {
       id = Array.from(randomBytes(6), byte => PRIVATE_CODE_ALPHABET[byte & 31]).join('');
     } while (this.rooms.has(id));
     const { difficulty, driveMode } = settings;
     const room = { id, key, private: hostId !== null, hostId,
-      config: { difficulty, driveMode, map: DEFAULT_CIRCUIT, laps: courseLaps(DEFAULT_CIRCUIT) },
+      config: { difficulty, driveMode, map, laps: courseLaps(map) },
       seats: Array(ONLINE_SEATS).fill(null), phase: 'waiting', nextBotAt: hostId === null ? now + this.nextBotDelay() : null,
       settingsVersion: 0, state: null, frame: 0, nextStep: 0, ended: 0 };
     this.rooms.set(id, room);

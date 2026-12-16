@@ -151,9 +151,11 @@ const menu = new Menu(uiRoot, {
     menu.hideAll();
     online.open(settings);
   },
+  onlineDialog: () => online && !online.overlay.hidden ? online.overlay : null,
 });
 const online = sdk?.player?.get ? new OnlineRace(uiRoot, sdk, {
   onOverlay: updateTouchControls,
+  chooseCourse: picker => menu.showCourses(picker),
   portrait: character => menu.portrait(character),
   start: snapshot => startOnlineRace(snapshot),
   showSeries(snapshot, clock) {

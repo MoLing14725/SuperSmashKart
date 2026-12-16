@@ -126,6 +126,17 @@ test('quick matches group by class and steering, ignoring characters and stale l
   assert.equal(queue.rooms.size, 3);
 });
 
+test('a private room opens on the chosen course and joining racers cannot override it', () => {
+  for (const map of Object.keys(CIRCUITS)) {
+    const queue = new Matchmaker();
+    const host = queue.admit(account(1), { ...config, map, laps: 99 }, 'create', null, 0);
+    const guest = queue.admit(account(2), { ...config, map: 'sky-harbor' }, 'join', host.roomId, 1);
+    assert.equal(host.config.map, map);
+    assert.equal(host.config.laps, courseLaps(map));
+    assert.deepEqual(guest.config, host.config);
+  }
+});
+
 test('private hosts change the course, never the lap count, for all racers and the race itself', () => {
   const queue = new Matchmaker();
   const host = account(1), guest = account(2);

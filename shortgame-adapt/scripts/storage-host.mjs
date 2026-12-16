@@ -126,15 +126,20 @@ function parseStorageSnapshot(value) {
 }
 
 // ../game-sdk/dist/storage-host.js
-var loadError = "Couldn't load your saved progress. Progress from this session won't be saved.";
+var loadError = "Couldn\u2019t load saved progress.";
 var saveError = "Progress isn't being saved. Reconnecting\u2026";
 var accountError = "You're using a different account. Reload the page to load its saved progress.";
 var retryDelays = [2e3, 4e3, 8e3, 16e3, 3e4];
 async function loadStorage(url, signal) {
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(5e3)]);
-  for (let delay = 250; ; delay = Math.min(delay * 2, 1e3)) {
+  for (const [timeout, delay] of [[3e3, 250], [4e3, 500], [6e3, 0]]) {
+    if (signal.aborted)
+      throw signal.reason;
+    const attempt = new AbortController();
+    const cancel = () => attempt.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(cancel, timeout);
     try {
-      const response = await fetch(url, { cache: "no-store", signal: deadline });
+      const response = await fetch(url, { cache: "no-store", signal: attempt.signal });
       if (response.status === 404)
         return "unsupported";
       if (response.ok) {
@@ -142,23 +147,17 @@ async function loadStorage(url, signal) {
         if (result)
           return result;
       }
-    } catch (error) {
-      if (deadline.aborted)
-        throw error;
+    } catch {
+      if (signal.aborted)
+        throw signal.reason;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
     }
-    deadline.throwIfAborted();
-    await new Promise((resolve, reject) => {
-      const aborted = () => {
-        clearTimeout(timer);
-        reject(deadline.reason);
-      };
-      const timer = setTimeout(() => {
-        deadline.removeEventListener("abort", aborted);
-        resolve();
-      }, delay);
-      deadline.addEventListener("abort", aborted, { once: true });
-    });
+    if (delay)
+      await new Promise((resolve) => setTimeout(resolve, delay));
   }
+  throw new Error(loadError);
 }
 function patchFrom(changes) {
   const patch = { set: [], remove: [] };
@@ -347,8 +346,12 @@ function mountGameStorage(frame, url, onError) {
         if (disposed)
           return;
         onError(loadError);
+        return;
       }
       return JSON.stringify(storageBootstrap(token, mirror.entries()));
+    },
+    unsaved() {
+      return JSON.stringify(storageBootstrap(token));
     },
     flush,
     async beforeLogin() {

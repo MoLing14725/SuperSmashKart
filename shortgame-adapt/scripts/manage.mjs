@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
+import { parseArgs } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -76,10 +77,25 @@ async function warnIfOutdated(origin) {
     console.error(`A newer ShortGame Adapt Skill is available: ${skill.download} Update it before the next change. Continuing with this version.`);
 }
 
+export function versionNotesEdit(version, { notes, clear }) {
+  if (/^[1-9]\d*$/.test(version) && Number(version) <= 2147483647) version = Number(version);
+  else if (!uuid.test(version)) throw new Error("Choose a positive version number or the exact version UUID.");
+  if (clear ? notes !== undefined : !notes?.trim())
+    throw new Error("Provide nonempty --notes TEXT or use --clear to remove the public notes.");
+  const text = clear ? "" : notes.trim();
+  if (text.length > 1000) throw new Error("Version notes cannot exceed 1000 characters.");
+  return { version, notes: text };
+}
+
+export function parseVersionNotes([version, ...args]) {
+  const { values } = parseArgs({ args, options: { notes: { type: "string" }, clear: { type: "boolean" } } });
+  return versionNotesEdit(version, values);
+}
+
 async function main() {
   const [command, address, ...args] = process.argv.slice(2);
-  if (!["check", "login", "upload", "publish"].includes(command) || !address)
-    throw new Error("Usage: manage.mjs check <origin> | login <origin> [project-id] [--upload listing.json] | upload <origin> <listing.json> | publish <origin> <project-id> <version-id>");
+  if (!["check", "login", "upload", "publish", "versions", "version-notes"].includes(command) || !address)
+    throw new Error("Usage: manage.mjs check <origin> | login <origin> [project-id] [--upload listing.json] | upload <origin> <listing.json> | publish <origin> <project-id> <version-id> | versions <origin> <project-id> | version-notes <origin> <project-id> <number|uuid> (--notes TEXT | --clear)");
   const origin = new URL(address);
   if (origin.href !== origin.origin + "/" || (origin.protocol !== "https:" &&
     !(origin.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname))))
@@ -98,16 +114,23 @@ async function main() {
     if (args[1]) await release(origin, grant, "upload", args[1]);
     return;
   }
-  const count = command === "upload" ? 1 : 2;
-  if (args.length !== count) throw new Error(command === "upload" ? "Provide the listing JSON path." : "Provide the project ID and staged version ID.");
+  if (command === "upload" && args.length !== 1) throw new Error("Provide the listing JSON path.");
+  if (command === "publish" && args.length !== 2) throw new Error("Provide the project ID and staged version ID.");
+  if (command === "versions" && args.length !== 1) throw new Error("Use versions <origin> <project-id>.");
   const grant = await readFile(await credentialPath(origin), "utf8").then(JSON.parse, error => {
     if (error.code !== "ENOENT") throw error;
   });
   if (!grant || Date.parse(grant.expiresAt) <= Date.now())
     throw new Error("Run login from this game directory to authorize ShortGame access.");
-  if (command === "publish" && grant.projectId !== args[0])
-    throw new Error("Authorize the exact project before publishing.");
-  await release(origin, grant, command, args[count - 1]);
+  if (command !== "upload" && (!uuid.test(args[0]) || grant.projectId !== args[0]))
+    throw new Error("Authorize the exact project before continuing.");
+  if (command === "versions" || command === "version-notes") {
+    const edit = command === "version-notes" ? parseVersionNotes(args.slice(1)) : undefined;
+    const path = `/sg/agent/games/${grant.projectId}/versions` + (edit ? "/notes" : "");
+    console.log(JSON.stringify(await jsonRequest(origin, grant.token, path, edit)));
+    return;
+  }
+  await release(origin, grant, command, args.at(-1));
 }
 
 async function release(origin, { projectId: project, token }, command, input) {
@@ -256,7 +279,7 @@ async function pollStaging(api, path, stagingId) {
           error.name === "TimeoutError" || error instanceof TypeError) return { status: "processing" };
       throw error;
     });
-    if (state.status === "staged") return state;
+    if (state.status === "staged" || state.status === "needs_review") return state;
     if (state.status === "failed") throw new Error(state.error);
     if (state.status !== "processing") throw new Error("ShortGame returned an invalid staging status.");
   }
@@ -264,8 +287,11 @@ async function pollStaging(api, path, stagingId) {
 }
 
 async function uploadRelease(origin, project, token, input) {
-  const { zip, cover, video, screenshots, ...details } = JSON.parse(await readFile(input, "utf8"));
+  const { zip, cover, video, screenshots, analysis = {}, ...authored } = JSON.parse(await readFile(input, "utf8"));
+  const details = { title: "", tagline: "", description: "", devices: [], orientation: null, multiplayer: null,
+    ...authored, analysis };
   if (!zip) throw new Error("Add a zip path to listing.json.");
+  const shots = [];
   if (screenshots !== undefined) {
     if (!Array.isArray(screenshots) || screenshots.length > 6 || screenshots.some(item => typeof item !== "string" || !item)) {
       throw new Error("Provide up to 6 non-empty screenshot paths in listing.json.");
@@ -273,6 +299,8 @@ async function uploadRelease(origin, project, token, input) {
     for (const shot of screenshots) {
       const shotPath = await realpath(resolve(dirname(input), shot));
       const shotInfo = await stat(shotPath);
+      if (shotInfo.size > 16 * 1024 ** 2) throw new Error("Screenshot exceeds 16 MB.");
+      shots.push(shotPath);
       if (!shotInfo.isFile() || !shotInfo.size) throw new Error(`Choose a non-empty screenshot file: ${shot}.`);
     }
   }
@@ -289,6 +317,19 @@ async function uploadRelease(origin, project, token, input) {
   if (Buffer.byteLength(JSON.stringify({ details })) + 256 > messageLimit) throw new Error("ShortGame listing exceeds 1 MB.");
   const api = (path, data, timeout) => jsonRequest(origin, token, path, data, timeout);
   const path = `/sg/agent/games/${project}`;
+  if (screenshots !== undefined) {
+    details.screenshots = [];
+    for (const shot of shots) {
+      const response = await fetch(new URL(`/sg/games/${project}/screenshots`, origin), {
+        method: "POST", body: await openAsBlob(shot), redirect: "error", signal: AbortSignal.timeout(120_000),
+        headers: { Authorization: "Bearer " + token },
+      });
+      const image = await response.json().catch(() => null);
+      if (!response.ok || !image?.url?.startsWith(`/sg/screenshots/${project}/`))
+        throw new ApiError(response.status, image?.error ?? "Screenshot upload failed.");
+      details.screenshots.push(image.url);
+    }
+  }
   let result;
   try {
     const staging = { details };
@@ -309,13 +350,16 @@ async function uploadRelease(origin, project, token, input) {
     result = await response.json().catch(() => null);
     if (!response.ok) throw new ApiError(response.status, result?.error);
   }
+  if (result?.status === "needs_review") return result;
   await Promise.all(files.map(({ statePath }) => unlink(statePath).catch(error => {
     if (error.code !== "ENOENT") throw error;
   })));
   return result;
 }
 
-try { await main(); }
+export { progressUpload, writePrivateJson, jsonRequest };
+
+if (import.meta.main) try { await main(); }
 catch (error) {
   console.error(error.message);
   process.exitCode = 1;

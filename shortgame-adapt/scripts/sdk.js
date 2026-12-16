@@ -1102,8 +1102,11 @@
       if (typeof id !== "string")
         return;
       if (op === "stop") {
-        if (recording?.id === id && recording.recorder?.state === "recording")
-          recording.recorder.stop();
+        if (recording?.id === id) {
+          if (recording.recorder?.state === "recording")
+            recording.recorder.stop();
+          recording = void 0;
+        }
         return;
       }
       const reply = (status, blob) => send({ id, status, blob });
@@ -1173,6 +1176,8 @@
         };
         var paint = paint2, schedule = schedule2;
         const first = await captureFrame(width, height, backgroundColor);
+        if (recording?.id !== id)
+          return;
         context.drawImage(first, 0, 0);
         stream = output.captureStream(0);
         const track = stream.getVideoTracks()[0];
@@ -1284,6 +1289,12 @@
     port.addEventListener("close", revoke);
     post({ type: "confirm", key });
   }
+  window.addEventListener("keydown", (event) => {
+    if (!event.isTrusted || event.key !== "Escape" || event.repeat || document.pointerLockElement || document.fullscreenElement) return;
+    window.setTimeout(() => {
+      if (!event.defaultPrevented) post({ type: "escape" });
+    });
+  });
   window.addEventListener("message", connect);
   window.addEventListener("pagehide", revoke, { once: true });
   if (document.readyState === "complete") window.setTimeout(startHandshake);
@@ -1351,9 +1362,9 @@
         break;
       case "state": {
         if (!room) break;
-        const { phase, mode, stepMs, frame, ack, connections } = event;
+        const { phase, mode, stepMs, frame, ack, connections, lobby } = event;
         const data = "data" in event ? event.data : applyRoomDelta(latest?.data ?? null, event.changes);
-        latest = { ...room, data, phase, mode, stepMs, frame, ack, connections };
+        latest = { ...room, data, phase, mode, stepMs, frame, ack, connections, ...lobby && { lobby } };
         if (frames.at(-1) && frames.at(-1).state.frame > frame)
           frames.length = 0;
         frames.push({ at: performance.now(), state: latest });
@@ -1442,6 +1453,9 @@
       create: () => request("rooms.create"),
       join: (id) => request("rooms.join", id),
       leave: () => request("rooms.leave"),
+      setSeatLimit: (seats) => request("rooms.setSeatLimit", { seats }),
+      addBot: (seat, timing) => request("rooms.addBot", { seat, timing }),
+      kick: (seat) => request("rooms.kick", { seat }),
       on(event, listener) {
         const callbacks = listeners.get(event) ?? /* @__PURE__ */ new Set();
         listeners.set(event, callbacks);

@@ -1,4 +1,5 @@
 import { mountGameStorage } from "./storage-host.mjs";
+import { remoteRoom } from "./remote-rooms.mjs";
 
 const channel = "shortgame-sdk-v1";
 const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -12,7 +13,7 @@ let stream;
 let opening;
 let queued;
 let player;
-const tab = sessionStorage.getItem("sg-preview-tab") ?? crypto.randomUUID();
+const tab = sessionStorage.getItem("sg-preview-tab") ?? crypto.randomUUID?.() ?? key.replace(/^(........)(....)(....)(....)(.*)$/, "$1-$2-$3-$4-$5");
 sessionStorage.setItem("sg-preview-tab", tab);
 const storage = mountGameStorage(() => frame ?? null, "/storage?tab=" + encodeURIComponent(tab), message => { errorLine.textContent = message; });
 let documentReady = false;
@@ -67,6 +68,12 @@ async function adopt(result) {
   if (room?.roomId === result.roomId) return room;
   if (room) await handle("rooms.leave");
   setRoom({ roomId: result.roomId, invite: result.invite });
+  if (result.realtime) {
+    stream = remoteRoom(result, () => call("rooms.join", result.roomId), emit, text => { errorLine.textContent = text; });
+    try { await stream.ready; }
+    catch (error) { setRoom(undefined); throw error; }
+    return room;
+  }
   emit({ type: result.reconnect ? "reconnect" : "join", roomId: result.roomId, seat: result.seat });
   subscribe(result);
   return room;
@@ -98,10 +105,10 @@ async function queue(name) {
 async function enter(operation, payload) {
   if (opening) await opening;
   if (room && (operation === "rooms.quick" || operation === "rooms.join" && payload === room.roomId)) return room;
-  const pending = call(operation, payload);
+  const pending = call(operation, payload).then(adopt);
   opening = pending;
   try {
-    return await adopt(await pending);
+    return await pending;
   } finally {
     if (opening === pending) opening = undefined;
   }
@@ -135,13 +142,17 @@ async function handle(operation, payload) {
   }
   if (operation === "rooms.leave") {
     if (room) {
-      await call(operation, { room: room.roomId });
+      if (!stream?.send) await call(operation, { room: room.roomId });
       emit({ type: "leave", roomId: room.roomId });
       setRoom(undefined);
     }
     return null;
   }
   if (operation === "rooms.send") {
+    if (stream?.send) {
+      stream.send(payload);
+      return null;
+    }
     const active = room;
     const result = await call(operation, { ...payload, room: active?.roomId });
     if (room === active && result?.reject) emit({ type: "reject", reason: result.reject, seq: payload.seq });
@@ -173,6 +184,6 @@ addEventListener("message", event => {
 });
 const name = await storage.bootstrap();
 frame = placeholder.cloneNode();
-frame.name = name ?? "";
+frame.name = name ?? storage.unsaved();
 placeholder.replaceWith(frame);
 frame.src = "/game/index.html?__sg_bridge=" + key;
