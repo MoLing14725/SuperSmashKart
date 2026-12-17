@@ -253,18 +253,37 @@ export function makeBoostHaloTexture() {
 
 // Jump ramp top: blue/white stripes with yellow arrow; v along ramp.
 export function makeRampTexture() {
-  const W = 256, H = 256;
+  const W = 512, H = 384;
   const [c, ctx] = canvas(W, H);
-  for (let i = 0; i < 8; i++) {
-    ctx.fillStyle = i % 2 ? '#1e88e5' : '#e3f2fd';
-    ctx.fillRect(i * 32, 0, 32, H);
+  const base = ctx.createLinearGradient(0, 0, 0, H);
+  base.addColorStop(0, '#21acdf');
+  base.addColorStop(.55, '#235dc5');
+  base.addColorStop(1, '#162d78');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff6ad';
+  ctx.fillRect(0, 0, W, 12);
+  for (const x of [0, W-44]) {
+    ctx.fillStyle = '#112554';
+    ctx.fillRect(x, 0, 44, H);
+    ctx.fillStyle = '#ffca22';
+    ctx.fillRect(x+4, 0, 36, H);
+    ctx.fillStyle = '#fff9db';
+    for (let y=0; y<H; y+=48) ctx.fillRect(x+9, y+4, 26, 23);
   }
-  ctx.fillStyle = '#ffd21f';
-  ctx.strokeStyle = '#1a1a2e'; ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(128, 20); ctx.lineTo(210, 120); ctx.lineTo(160, 120); ctx.lineTo(160, 236);
-  ctx.lineTo(96, 236); ctx.lineTo(96, 120); ctx.lineTo(46, 120); ctx.closePath();
-  ctx.fill(); ctx.stroke();
+  ctx.lineJoin = 'round';
+  for (let j=0; j<3; j++) {
+    const y=36+96*j;
+    ctx.beginPath();
+    ctx.moveTo(68,y+58); ctx.lineTo(W/2,y); ctx.lineTo(W-68,y+58);
+    ctx.lineTo(W-68,y+110); ctx.lineTo(W/2,y+52); ctx.lineTo(68,y+110);
+    ctx.closePath();
+    ctx.strokeStyle = '#10347c';
+    ctx.lineWidth = 13;
+    ctx.stroke();
+    ctx.fillStyle = ['#ffe545','#ffffff','#77fff2'][j];
+    ctx.fill();
+  }
   return finish(c, { repeat: false });
 }
 

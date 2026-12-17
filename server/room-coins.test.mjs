@@ -78,7 +78,7 @@ test('client feedback uses room counters once, even at the cap or after skipped 
 });
 
 test('coins can be collected on every course, including glides, water and dives', () => {
-  const segments = [...maps.map(map => [map]), ['sky-harbor', 'glide'], ['coral-reef', 'water'], ['coral-reef', 'dive']];
+  const segments = [...maps.map(map => [map, map === 'rainbow-orbit' ? 'prism' : undefined]), ['sky-harbor', 'glide'], ['coral-reef', 'water'], ['coral-reef', 'dive']];
   for (const [map, kind] of segments) {
     const state = race(1, map);
     const layout = coinLayout(map);

@@ -20,6 +20,7 @@ export const CIRCUITS = Object.freeze({
   'guilin-river': 'guilin-river',
   'outback-rush': 'outback-rush',
   'marrakesh-market': 'marrakesh-market',
+  'rainbow-orbit': 'rainbow-orbit',
 });
 export const DEFAULT_CIRCUIT = 'palm-cove';
 export const ONLINE_SEATS = 8;

@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Driver portraits</title>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<style>body{background:#182247;display:grid;grid-template-columns:repeat(4,192px);gap:10px}img{border-radius:30px}</style>
+<script type="module">
+// Click a portrait to save its baked asset to assets/drivers/.
+import * as THREE from 'three';
+import { createKartModel } from '../src/models.js';
+import { CHARACTERS } from '../src/config.js';
+const renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});
+renderer.setSize(576,576);
+renderer.toneMapping=THREE.NeutralToneMapping;
+const camera=new THREE.OrthographicCamera(-1,1,1,-1,.1,10);
+const scene=new THREE.Scene();
+const key=new THREE.DirectionalLight(0xfff4dc,2.33);
+key.position.set(2.4,4,4);
+const rim=new THREE.DirectionalLight(0xffdeed,3.15);
+rim.position.set(-2,2,-3);
+scene.add(key,rim,new THREE.HemisphereLight(0xfff9ff,0xffe7ed,1.67));
+for(const character of CHARACTERS) {
+  const model=createKartModel(character);
+  const {driver,head}=model.parts;
+  driver.position.set(0,0,0);
+  scene.add(driver);
+  const box=new THREE.Box3().setFromObject(head);
+  const center=box.getCenter(new THREE.Vector3());
+  center.y-=.062;
+  const size=box.getSize(new THREE.Vector3());
+  camera.zoom=1.75/Math.max(size.x,size.y+.128);
+  camera.position.set(.72,center.y+.38,4);
+  camera.lookAt(center);
+  camera.updateProjectionMatrix();
+  renderer.render(scene,camera);
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=192;
+  const g=canvas.getContext('2d');
+  const base=new THREE.Color(character.color);
+  const grad=g.createLinearGradient(0,0,110,192);
+  grad.addColorStop(0,base.clone().multiplyScalar(.37).getStyle());
+  grad.addColorStop(.67,base.getStyle());
+  grad.addColorStop(1,base.clone().lerp(new THREE.Color(0xffffff),.46).getStyle());
+  g.fillStyle=grad;g.fillRect(0,0,192,192);
+  g.fillStyle='#ffffff18';
+  for(let j=-5;j<12;j++) {
+    g.beginPath();g.moveTo(j*33,0);g.lineTo(j*33+16,0);
+    g.lineTo(j*33-85,192);g.lineTo(j*33-101,192);g.fill();
+  }
+  g.shadowColor='#22103bb0';g.shadowOffsetY=5;g.shadowBlur=6;
+  g.imageSmoothingQuality='high';
+  g.drawImage(renderer.domElement,0,0,192,192);
+  const a=document.createElement('a');
+  a.download=character.id+'.webp';
+  a.href=canvas.toDataURL('image/webp',.95);
+  const img=document.createElement('img');
+  img.src=a.href;a.append(img);document.body.append(a);
+  scene.remove(driver);model.dispose();
+}
+renderer.dispose();
+</script>

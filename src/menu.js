@@ -6,7 +6,7 @@ import { t, language, driveLabel, lapCount } from './i18n.js';
 import { CIRCUITS, ENGINE_CLASSES, rulesLabel } from './online-settings.js';
 import { ROUTES, adventureCurve } from './adventure-layout.js';
 import { buildBranchPaths } from './branch-paths.js';
-import { bridgeSpans, courseOutline, splitCourseMap } from './course-map.js';
+import { bridgeSpans, courseOutline, rainbowBands, splitCourseMap } from './course-map.js';
 import { paintChip, paintName, paintPicker } from './paint-picker.js';
 import { EQUIPMENT, TIRES, packKit, unpackKit, PAINTS, paintPreset } from './equipment.js';
 import { garageStats, RAMP_SAMPLES, courseLaps } from './race-rules.js';
@@ -299,6 +299,7 @@ export class Menu {
             <use href="#course-shape" stroke="#425998" stroke-width="4"/>
             <use href="#course-widths" fill="#425998" stroke="#425998" stroke-width="0"/>
             <use href="#course-branches" stroke="#425998" stroke-width="2.2"/>
+            <g id="course-rainbow" stroke-width="4.5" stroke-linecap="butt"></g>
             <g stroke-linecap="butt">
               <path id="course-bridges"/>
               <use href="#course-bridges" stroke="#08142d" stroke-width="14"/>
@@ -372,6 +373,7 @@ export class Menu {
       panel.querySelector('.course-plan').setAttribute('stroke-linecap', plan.air || plan.widths ? 'butt' : 'round');
       panel.querySelector('#course-branches').setAttribute('d', plan.lanes);
       panel.querySelector('#course-air').setAttribute('d', plan.air);
+      panel.querySelector('#course-rainbow').innerHTML = plan.rainbow;
       panel.querySelector('#course-bridges').setAttribute('d', plan.bridges);
       panel.querySelector('#course-branch-bridges').setAttribute('d', plan.branchBridges);
       const marker = panel.querySelector('.course-plan circle');
@@ -786,6 +788,8 @@ function coursePlan(map, palm) {
     }).join('') ?? '',
     lanes: split ? trace(split.lanes) : '',
     air: split?.air ? trace(split.air) : '',
+    rainbow: rainbowBands(map, curve).map(band =>
+      `<path d="${trace([band.points])}" stroke="${band.color}"/>`).join(''),
     bridges: bridges ? trace(bridges.road) : '',
     branchBridges: bridges ? trace(bridges.lanes) : '',
     start: project(points[0]),

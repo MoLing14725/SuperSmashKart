@@ -129,6 +129,19 @@ export class ChaseCamera {
       const flight = mode === 'race' && kart.flightPose;
       const ramp = mode === 'race' && kart.motion?.kind === 'launch';
 
+      // The kart's planar heading also turns with the road's reference frame.
+      // Carry the existing chase pose through that rotation before damping the
+      // driver's turn. Otherwise the camera swings back even with no steering.
+      const roadTurn = kart.track?.roadYawBetween?.(this.lastTrackT, kart.trackT);
+      this.lastTrackT = kart.trackT;
+      if (roadTurn && mode === 'race' && !flight) {
+        this.yaw += roadTurn;
+        const c = Math.cos(roadTurn), s = Math.sin(roadTurn);
+        const boom = this.offset, aim = this.lookOffset;
+        boom.set(c*boom.x + s*boom.z, boom.y, c*boom.z - s*boom.x);
+        aim.set(c*aim.x + s*aim.z, aim.y, c*aim.z - s*aim.x);
+      }
+
       // --- yaw follow: lag behind the heading, swing more while drifting so the kart's angle shows
       let targetYaw = info.heading;
       const hs = info.vel ? Math.hypot(fin(info.vel.x), fin(info.vel.z)) : 0;
@@ -262,6 +275,7 @@ export class ChaseCamera {
     this.target = kart;
     const info = this._kartInfo(kart);
     this.yaw = info.heading;
+    this.lastTrackT = kart.trackT;
     this.slope = info.slope;
     this._boost = 0;
     this.lookBack = false;

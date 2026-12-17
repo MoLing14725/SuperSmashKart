@@ -63,7 +63,7 @@ test('eight room bots complete the opening lap of Palm Cove at 100cc and 150cc a
       }
     }
     assert.ok(!race.done && race.racers.every(racer => racer.lap===2 && racer.lapStarted>0), difficulty);
-    assert.ok(race.racers.every(racer => racer.wallCount === 0 && racer.jumpCount === 2), difficulty);
+    assert.ok(race.racers.every(racer => racer.wallCount === 0 && racer.jumpCount === 3 && racer.landCount === 3), difficulty);
     assert.ok(race.racers.reduce((total, racer) => total + racer.itemUseCount, 0) >= 8, difficulty);
     assert.ok(boosts.start === 8 && boosts.trick >= 14 && boosts.pad >= 8, difficulty);
     const times = race.racers.map(racer => racer.lapStarted).sort((a, b) => a - b);

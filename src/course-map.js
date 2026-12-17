@@ -1,5 +1,19 @@
 import { DECK_EDGE } from './adventure-layout.js';
-import { QUAY, RAMP_SAMPLES, flights, COURSE_ZONES, ROAD_WIDTHS, ROAD_ISLANDS, roadHalf } from './race-rules.js';
+import { RAINBOW_RUNS, QUAY, RAMP_SAMPLES, flights, COURSE_ZONES, ROAD_WIDTHS, ROAD_ISLANDS, roadHalf } from './race-rules.js';
+
+// Sample by distance so the colours span the whole power section, even
+// through tight bends where a screen-space gradient would double back.
+export function rainbowBands(map, curve) {
+  const run = RAINBOW_RUNS[map];
+  if (!run) return [];
+  const colors = ['#ff527b','#ff9648','#ffdb50','#5de389','#44d9ff','#6092ff','#c775ff'];
+  const size = (run[1]-run[0])/colors.length;
+  const steps = Math.ceil(size*RAMP_SAMPLES/6);
+  return colors.map((color,i)=>({
+    color,
+    points: Array.from({length:steps+1},(_,j)=>curve.getPointAt(run[0]+size*(i+j/steps))),
+  }));
+}
 
 // Sample the same XZ outline in both views. Only the bridge maps need Y.
 export function courseOutline(curve, overpass) {

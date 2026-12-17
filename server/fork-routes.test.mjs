@@ -269,9 +269,9 @@ test('the snowy descent changes grip, hides the closed coin trail and unlocks th
       state=next;
     }
     const r = state.racers[0];
-    assert.equal(r.jumpCount, stage === 3 ? 1 : 0);
+    assert.equal(r.jumpCount, stage >= 2 ? 1 : 0);
     assert.equal(r.landCount, r.jumpCount);
-    if (stage===3) assert.equal(r.boostKind,'trick');
+    if (stage>=2) assert.equal(r.boostKind,'trick');
   }
 });
 

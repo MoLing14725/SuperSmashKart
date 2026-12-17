@@ -932,7 +932,10 @@ export class OnlineRace {
       kart.position.set(point.x, Math.max(ground.height, ground.baseHeight + height), point.z);
       kart.heading = Math.atan2(tangent.x, tangent.z) - angle;
       kart.speed = mix(from.speed, to.speed, poseAlpha);
-      kart.velocity.copy(kart.forward).multiplyScalar(kart.speed);
+      // Drift and grip recovery can leave the nose and the direction of
+      // travel apart. Preserve the same velocity the chase view sees offline.
+      const slip = local ? pose.slip ?? 0 : mix(from.slip ?? 0, to.slip ?? 0, poseAlpha);
+      kart.velocity.copy(kart.forward).multiplyScalar(kart.speed).addScaledVector(kart.right, slip);
       kart.velocity.y = pose.airVy ?? 0;
       kart.groundHeight = ground.height;
       kart.groundNormal.copy(ground.normal);

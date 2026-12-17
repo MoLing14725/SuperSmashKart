@@ -34,6 +34,7 @@ const ONLINE_ITEM_CYCLE = ['mushroom', 'banana', 'green_shell', 'red_shell', 'co
 // Coin trails on the inside of actual turns. As for boost pads, store
 // metres biased by 128. Leave room for lap-specific gates and landing zones.
 const APEX_ROWS = {
+  'rainbow-orbit': [[.073,123],[.124,131],[.177,128],[.245,133],[.302,125],[.354,123],[.417,128],[.491,133],[.569,123],[.631,128],[.699,131],[.754,133],[.795,123],[.869,125],[.904,128]],
   'kyoto-bloom': [[.075,123],[.132,125],[.174,123],[.249,133],[.339,125],[.396,123],[.495,133],[.570,133],[.618,123],[.660,123],[.843,125],[.921,123]],
   'dutch-windmills': [[.090,133],[.264,128],[.357,128],[.411,133],[.453,133],[.516,133],[.597,123],[.657,123],[.711,133],[.753,133],[.855,128],[.903,133],[.945,131]],
   'rio-carnival': [[.069,133],[.174,123],[.216,123],[.261,125],[.303,133],[.381,133],[.546,128],[.591,125],[.633,125],[.675,123],[.723,133],[.771,133],[.816,133],[.858,133],[.924,123]],
@@ -187,18 +188,28 @@ const RACER_STATS = [
 // For each optional feature a character per stage: "-" absent, "+" active,
 // "L"/"R" active on a particular side. A missing pattern means always on.
 const WORLD_RAMPS = {
-  'kenya-safari': [[.093,3.5,1.55,null,122.5]],
-  'venice-tide': [[.225,3.5,1.25,null,133.5]],
-  'dutch-windmills': [[.732,3.5,1.4,null,122.5]],
-  'marrakesh-market': [[.404,3.5,1.65,null,122.5]],
-  'rio-carnival': [[.693,3.5,1.45,null,122.5]],
-  'palm-cove': [[.649,10,1.7],[.244,9,1.5],[.806,4.5,1.6,'-+-',122.5],[.806,4.5,1.6,'--+',133.5]],
-  'alpine-rail': [[.746, 8, 1.8, '--+']],
-  'outback-rush': [[.289, 9, 1.8, '-++'], [.332, 8, 1.55, '--+'], [.372, 7, 1.95, '--+']],
-  'guilin-river': [[.606, 7, 1.6, '-++']],
+  'palm-cove': [[.806,4.5,1.6,"-++",122.5],[.244,9,1.48],[.5415,9,1.61],[.667,9,1.74]],
+  'sky-harbor': [[.366,3.8,1.61,null,122.4],[.6135,5,1.74],[.83,3.8,1.35,null,122.4]],
+  'coral-reef': [[.247,3.8,1.61,null,122.4],[.614,5,1.74],[.894,3.8,1.35,null,122.4]],
+  'kyoto-bloom': [[.0485,3.8,1.74,null,133.6],[.2095,5,1.35],[.529,3.8,1.48,null,133.6]],
+  'dutch-windmills': [[.0715,3.8,1.74,null,133.6],[.47,5,1.35],[.7315,3.8,1.48,null,133.6]],
+  'giza-sands': [[.254,3.8,1.61,null,122.4],[.825,5,1.74],[.707,3.8,1.35,null,122.4]],
+  'rio-carnival': [[.365,3.8,1.35,null,133.6],[.548,5,1.48],[.715,3.8,1.61,null,122.4]],
+  'iceland-lights': [[.198,3.8,1.61,null,122.4],[.3685,5,1.74],[.492,3.8,1.35,null,122.4],[.913,3.8,1.48,null,133.6]],
+  'venice-tide': [[.23,3.8,1.74,null,133.6],[.5875,5,1.35],[.861,3.8,1.48,null,133.6]],
+  'mexico-fiesta': [[.2515,3.8,1.48,null,133.6],[.5275,5,1.61]],
+  'paris-glow': [[.123,3.8,1.61,null,122.4],[.6885,5,1.74],[.8235,3.8,1.35,null,122.4]],
+  'kenya-safari': [[.096,3.8,1.35,null,122.4],[.2895,5,1.48],[.493,3.8,1.61,null,133.6],[.734,3.8,1.74,null,122.4]],
+  'alpine-rail': [[.35,5,1.6,"-++"],[.0505,3.8,1.74,null,133.6],[.2905,3.8,1.35,null,122.4],[.4805,3.8,1.48,null,122.4]],
+  'guilin-river': [[.637,7,1.6,"-++"],[.113,3.8,1.35,null,133.6],[.8185,5,1.48],[.9645,3.8,1.61,null,122.4]],
+  'outback-rush': [[.289,9,1.8,"-++"],[.0475,3.8,1.35,null,122.4],[.1685,5,1.48]],
+  'marrakesh-market': [[.3075,3.8,1.35,null,122.4],[.4015,5,1.48],[.564,3.8,1.61,null,122.4],[.819,3.8,1.74,null,133.6]],
+  'rainbow-orbit': [[.118,5,1.48],[.358,3.8,1.61,"+-+",133.6],[.358,3.8,1.61,"-+-",122.4],[.45,4.6,1.74],[.562,3.8,1.35,null,122.4],[.965,5,1.48]],
 };
 function activeAt(pattern, stage = 1) { return !pattern || pattern[stage-1] !== '-'; }
 const RAMP_SAMPLES = 2000;
+const ITEM_ROW = { count:7, spacing:2.8, radius:2.35 };
+function boxLane(i) { return (i - (ITEM_ROW.count-1)*.5)*ITEM_ROW.spacing; }
 // ShortGame literal constants use unsigned offsets, biased by 128 like the pads.
 const ZONES = {
   glides: [[.294,.34],[.434,.482],[.875,.965]],
@@ -627,7 +638,19 @@ function flightHeight(map,t) {
   return null;
 }
 
+// Use the same normalized boundaries to cut the road mesh and drive the engine.
+const RAINBOW_RUNS = {
+  'rainbow-orbit': [0,1],
+  'sky-harbor': [.51,.603],
+  'iceland-lights': [.616,.699],
+  'paris-glow': [.837,.924],
+  'rio-carnival': [.259,.32],
+};
 function courseMotion(map, t, lateral = 0, elapsed = 0, stage = 1) {
+  // A continuous power rail raises the engine ceiling while preserving
+  // normal braking, coasting, drift charging and stackable item boosts.
+  const rainbow = RAINBOW_RUNS[map];
+  if (rainbow && t >= rainbow[0] && t < rainbow[1]) return {kind:'prism',speed:1.25,accel:1.55,ground:true};
   const spans = flights(map);
   if (spans) {
     for (const [start, end] of spans) {
@@ -731,21 +754,24 @@ function drivingSpeed(speed, top, accel, throttle, brake, boostAccel, spinDrag, 
   if (speed > top) speed = Math.max(top, speed - (offroad && !boostAccel ? RACE_RULES.offroadOverspeed : RACE_RULES.overspeed) * dt);
   return speed;
 }
-// On a wall or roll the steering input changes the angle relative to
-// the road. Releasing it straightens the nose, never the lateral position.
+// Horizontal turns look vertical on a wall and bend the other way upside
+// down. Use the rendered bank to project the road tangent, never the input.
 const ROAD_BANKS = {
-  'iceland-lights': [.616,.699],
-  'marrakesh-market': [.627,.755],
-  'rio-carnival': [.226,.330],
-  'outback-rush': [.618,.682],
-  'mexico-fiesta': [.601,.693],
+  'rainbow-orbit': [.787,.924,360,0,true],
+  'iceland-lights': [.616,.699,360],
+  'marrakesh-market': [.627,.755,78,0,true],
+  'rio-carnival': [.226,.330,86,.22,true],
+  'outback-rush': [.618,.682,78,.10],
+  'mexico-fiesta': [.601,.693,75,.12],
 };
-function bankDriving(map,t,speed,drift) {
-  const range = ROAD_BANKS[map];
-  return range && t >= range[0] && t < range[1] && speed > 1 && !drift;
-}
-function bankYaw(yaw,angle) {
-  return Math.max(-2.6,Math.min(2.6,yaw - angle*(yaw ? 5 : 9)));
+function roadRoll(map,t) {
+  const spec = ROAD_BANKS[map];
+  if (!spec || t<=spec[0] || t>=spec[1]) return 0;
+  const [from,to,degrees,hold=0,reverse] = spec;
+  const u = (t-from)/(to-from), radians = degrees*Math.PI/(reverse ? -180 : 180);
+  if (degrees===360) return radians*u*u*(3-2*u);
+  const phase = Math.min(1,2*Math.min(u,1-u)/(1-hold));
+  return radians*(1-Math.cos(Math.PI*phase))/2;
 }
 function steeringRate(speed, tuning) {
   return tuning.turnRate * Math.min(1, Math.abs(speed) / 9) * (1 - 0.16 * Math.min(1, Math.abs(speed) / tuning.maxSpeed));
@@ -882,4 +908,4 @@ const forkStrips = Object.fromEntries(Object.entries(FORK_PADS).map(([id,pads])=
 const RAMP_LAYOUT = WORLD_RAMPS['palm-cove'].filter(r=>!r[3]);
 const SNOW_RAMP = WORLD_RAMPS['alpine-rail'];
 const nextRailStage = (stage,racers,length) => nextCourseStage('alpine-rail',stage,racers,length);
-export { courseLaps, ROAD_WIDTHS, ROAD_ISLANDS, islandAvoid, PISTE, QUAY, GIZA_GATES, tombGate, RAMP_LAYOUT, zoneLane, SNOW_RAMP, forkRoutes as FORKS, extraRoutes as EXTRA_FORKS, forkStrips as FORK_PADS, forkLimits, forkLane, separated, closedCoin, nextRailStage, nextCourseStage, litForkPad, eventCenters, WORLD_EVENTS, SECTORS, eventState, bankEdge, bridgeRise, eventLane, eventSpeed, RACE_RULES, ROAD_BANKS, bankDriving, bankYaw, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, flightSteer, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, botKit, garageStats, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount };
+export { RAINBOW_RUNS, ITEM_ROW, boxLane, courseLaps, ROAD_WIDTHS, ROAD_ISLANDS, islandAvoid, PISTE, QUAY, GIZA_GATES, tombGate, RAMP_LAYOUT, zoneLane, SNOW_RAMP, forkRoutes as FORKS, extraRoutes as EXTRA_FORKS, forkStrips as FORK_PADS, forkLimits, forkLane, separated, closedCoin, nextRailStage, nextCourseStage, litForkPad, eventCenters, WORLD_EVENTS, SECTORS, eventState, bankEdge, bridgeRise, eventLane, eventSpeed, RACE_RULES, ROAD_BANKS, roadRoll, roadHalf, sidePush, ONLINE_ITEM_CYCLE, CLASS_SPEED, DIFFICULTY, RACER_STATS, WORLD_RAMPS, activeAt, RAMP_SAMPLES, COURSE_ZONES, LAUNCH_RUN, runUp, flights, flightHeight, leapSpeed, leapAngle, flightSteer, courseMotion, coinLayout, coinLane, nearbyCoinIds, scatterCoins, expireDrops, claimDrops, coinSpeedFactor, physicsSubsteps, rocketStart, botKit, garageStats, kartTuning, roadTopSpeed, drivingSpeed, steeringRate, canStartDrift, driftChargeFor, driftLevelFor, driftBlendFor, driftTopSpeed, driftYawFor, driftGripFor, driftPushFor, assistStrength, wallParallelKeep, kartContactAllowed, kartImpactImpulse, kartHullContact, kartHullHit, kartWallReach, kartDriftYaw, jumpVelocity, hopHeight, rampSampleCount };

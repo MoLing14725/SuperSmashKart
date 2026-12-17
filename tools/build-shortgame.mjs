@@ -36,6 +36,9 @@ const fonts = 'assets/fonts';
 for (const name of await readdir(join(project, fonts))) await copy(`${fonts}/${name}`);
 await copy('assets/unity-vfx/particle-atlas.png');
 await copy('assets/garage.webp');
+for (const name of await readdir(join(project, 'assets/drivers'))) {
+  if (name.endsWith('.webp')) await copy(`assets/drivers/${name}`);
+}
 
 const addonFiles = new Set();
 const roomSource = await readFile(join(project, 'room.server.js'), 'utf8');

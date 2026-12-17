@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { initial, onJoin, step } from '../room.server.js';
-import { RACE_RULES, physicsSubsteps } from '../src/race-rules.js';
+import { boxLane, RACE_RULES, physicsSubsteps } from '../src/race-rules.js';
 import { Matchmaker } from './matchmaker.mjs';
 
 const idle = { f: 0, b: 0, s: 0, d: false, i: false };
@@ -33,7 +33,7 @@ test('fills two slots in order, preserves a full inventory, and promotes the sec
   let state = race();
   // Three boxes in the first item row of Palm Cove Circuit.
   state.racers[0].at = 171.42;
-  state.racers[0].lat = -8;
+  state.racers[0].lat = boxLane(0);
   const pickupElapsed = state.elapsed + 50 / physicsSubsteps(50);
   state = tick(state);
   assert.equal(state.racers[0].item, null, 'The box opens before the award is usable');
@@ -43,10 +43,10 @@ test('fills two slots in order, preserves a full inventory, and promotes the sec
   assert.equal(state.racers[0].item, 'mushroom');
   assert.equal(state.racers[0].itemUseCount, 0);
   assert.equal(state.racers[0].awardCount, 1);
-  state.racers[0].lat = -4;
+  state.racers[0].lat = boxLane(1);
   state = tick(state);
   assert.equal(state.racers[0].pickupSlot, 1);
-  state.racers[0].lat = 0;
+  state.racers[0].lat = boxLane(2);
   state = tick(state);
   assert.equal(state.boxes[2], 0, 'Another box cannot replace a running draw');
   state = finishDraw(state);

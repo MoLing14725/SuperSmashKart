@@ -146,7 +146,7 @@ export function garagePreview(world, camera) {
     gear?.update(dt,elapsed);
     const portrait = menu.category === 0;
     const span = pose === 3;
-    const tall = ['crown','mushroom','bow'].includes(kart.model.character?.hat);
+    const tall = ['rabbit','bat','fox','frog','shark'].includes(kart.model.character?.id);
     const zoom = portrait ? 4.32 : span ? 6.65 : pose ? 5.55 : 5.24;
     const h = portrait ? (tall ? 1.33 : 1.22) : span && menu.parts[2] === 4 ? 1.31 : pose >= 4 ? .855 : .94;
     const k = still.matches ? 1 : 1 - Math.exp(-15*dt);

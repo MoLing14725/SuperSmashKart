@@ -1,6 +1,6 @@
 // Items: item boxes, roulette, projectiles & hazards. See ARCHITECTURE.md §3.
 import * as THREE from 'three';
-import { ONLINE_ITEM_CYCLE, RACE_RULES, kartHullHit, separated } from './race-rules.js';
+import { ITEM_ROW, ONLINE_ITEM_CYCLE, RACE_RULES, kartHullHit, separated } from './race-rules.js';
 import { PHYSICS, ITEMS, ITEM_TRAIL_DISTANCE, ITEM_TRAIL_HEIGHT, TRAILABLE_ITEMS } from './config.js';
 import { bus } from './events.js';
 import { differentSection } from './overpass.js';
@@ -19,7 +19,6 @@ try {
 // ---------------------------------------------------------------------------------------------
 const BOX_RESPAWN = 2.0;
 const BOX_SCALE_IN = 0.4;
-const BOX_PICK_RADIUS = 1.2;
 const ONLINE_BOX_PREDICTION_SECONDS = 0.28;
 const ROULETTE_PLAYER = RACE_RULES.itemDraw;
 const ROULETTE_AI_MIN = 0.45;
@@ -68,7 +67,7 @@ function rouletteDisplay(pool, seed, elapsed, duration) {
 function closeToItemBox(kart, box) {
   const dx = kart.position.x - box.base.x, dz = kart.position.z - box.base.z;
   const dy = kart.position.y + 0.6 - box.base.y;
-  return dx * dx + dz * dz < 2.35 ** 2 && Math.abs(dy) < 2.25 && !differentSection(kart.track, kart.trackT, box.t);
+  return dx * dx + dz * dz < ITEM_ROW.radius ** 2 && Math.abs(dy) < 2.25 && !differentSection(kart.track, kart.trackT, box.t);
 }
 
 function itemChassisContact(item, kart, shell) {
@@ -378,6 +377,28 @@ export class ItemSystem {
   }
 
   // ------------------------------------------------------------------ boxes
+  // Several boxes can overlap one kart. Test row centres first and resolve
+  // overlaps by distance, including during speculative online pickup.
+  _nearestBox(kart, race) {
+    const { position } = kart;
+    const middle = Math.floor(ITEM_ROW.count / 2);
+    const reach = middle * ITEM_ROW.spacing + ITEM_ROW.radius;
+    let best = ITEM_ROW.radius ** 2, found = null;
+    for (let first=0; first<this.boxes.length; first+=ITEM_ROW.count) {
+      const center = this.boxes[first+middle];
+      const dx = position.x-center.base.x, dz = position.z-center.base.z;
+      if (dx*dx+dz*dz >= reach*reach || Math.abs(position.y+.6-center.base.y)>=2.25 ||
+          differentSection(this.track, kart.trackT, center.t)) continue;
+      for (let j=0;j<ITEM_ROW.count;j++) {
+        const b = this.boxes[first+j];
+        if (race ? b===this._rejectedBox || race.boxes[b.index]>race.elapsed : !b.active || b.scaleT<.5) continue;
+        const d = (position.x-b.base.x)**2 + (position.z-b.base.z)**2;
+        if (d < best) { best=d; found=b; }
+      }
+    }
+    return found;
+  }
+
   predictOnlineBox(race, kart) {
     const racer = race?.racers?.[kart?.index];
     const eligible = racer && race.elapsed > 0 && !race.done && !kart.itemUseBlocked && !racer.reserveItem && !racer.drawUntil;
@@ -393,7 +414,7 @@ export class ItemSystem {
     }
     if (!eligible) return null;
     if (this._rejectedBox && !closeToItemBox(kart, this._rejectedBox)) this._rejectedBox = null;
-    const box = this.boxes.find(b => b !== this._rejectedBox && race.boxes[b.index] <= race.elapsed && closeToItemBox(kart, b));
+    const box = this._nearestBox(kart, race);
     if (box) this._predictedBox = { box, until: this.time + ONLINE_BOX_PREDICTION_SECONDS };
     return box;
   }
@@ -401,6 +422,7 @@ export class ItemSystem {
   _updateBoxes(dt, onlineRace, onlinePlayer) {
     const t = this.time;
     const predicted = onlinePlayer ? this.predictOnlineBox(onlineRace, onlinePlayer) : null;
+    const focus = (onlinePlayer || this.karts.find(k => k?.isPlayer))?.position;
     for (const b of this.boxes) {
       const h = b.holder;
       if (onlineRace) {
@@ -418,27 +440,25 @@ export class ItemSystem {
         else continue;
       }
       if (b.scaleT < 1) b.scaleT = Math.min(1, b.scaleT + dt / BOX_SCALE_IN);
-      const remaining = 1 - b.scaleT;
-      const s = Math.max(0.001, 1 + remaining * remaining * (1.65 - 2.65 * remaining));
-      h.scale.setScalar(s);
-      h.position.set(b.base.x, b.base.y - remaining * remaining * 0.35 + Math.sin(t * 2.4 + b.phase) * 0.17, b.base.z);
-      h.rotation.set(Math.sin(t * 1.3 + b.phase) * 0.27, t * 1.6 + b.phase, Math.cos(t * 1.1 + b.phase) * 0.19);
-
-      if (onlineRace || b.scaleT < 0.5) continue;
-      for (const k of this.karts) {
-        if (!k || !k.position) continue;
-        const r = kartRadius(k) + BOX_PICK_RADIUS;
-        const dx = k.position.x - b.base.x, dz = k.position.z - b.base.z;
-        const dy = (k.position.y + 0.6) - b.base.y;
-        if (dx * dx + dz * dz < r * r && Math.abs(dy) < 2.6 &&
-            !differentSection(this.track, k.trackT, b.t) && this._pickupBox(b, k)) break;
+      // Cull only presentation. Off-camera racers still collect boxes and start respawn timers.
+      h.visible = !focus || b.base.distanceToSquared(focus) < 270 * 270;
+      if (h.visible) {
+        const remaining = 1 - b.scaleT;
+        const s = Math.max(0.001, 1 + remaining * remaining * (1.65 - 2.65 * remaining));
+        h.scale.setScalar(s);
+        h.position.set(b.base.x, b.base.y - remaining * remaining * 0.35 + Math.sin(t * 2.4 + b.phase) * 0.17, b.base.z);
+        h.rotation.set(Math.sin(t * 1.3 + b.phase) * 0.27, t * 1.6 + b.phase, Math.cos(t * 1.1 + b.phase) * 0.19);
       }
     }
     if (onlineRace) this.onlineBoxesReady = true;
+    else for (const k of this.karts) {
+      if (!k?.position || k.itemUseBlocked || k.reserveItem != null || this.roulettes.has(k)) continue;
+      const b = this._nearestBox(k);
+      if (b) this._pickupBox(b,k);
+    }
   }
 
   _pickupBox(b, kart) {
-    if (kart.itemUseBlocked || kart.reserveItem != null || this.roulettes.has(kart)) return false;
     const slot = kart.item == null ? 0 : 1;
     const final = this._rollItem(kart);
     const duration = kart.isPlayer ? ROULETTE_PLAYER : ROULETTE_AI_MIN + Math.random() * (ROULETTE_AI_MAX - ROULETTE_AI_MIN);

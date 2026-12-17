@@ -1,6 +1,6 @@
 const COURSES = ['palm-cove', 'sky-harbor', 'coral-reef', 'kyoto-bloom', 'dutch-windmills', 'giza-sands',
     'rio-carnival', 'iceland-lights', 'venice-tide', 'mexico-fiesta', 'paris-glow', 'kenya-safari',
-    'alpine-rail', 'guilin-river', 'outback-rush', 'marrakesh-market'];
+    'alpine-rail', 'guilin-river', 'outback-rush', 'marrakesh-market', 'rainbow-orbit'];
 
 function selection(value, stored = false) {
   if (!value || !['easy', 'normal', 'hard'].includes(value.difficulty) ||

@@ -7,7 +7,7 @@ const courses = Object.keys(CIRCUITS);
 const art = map => `<svg viewBox="0 0 384 256" aria-hidden="true"><use href="#card-${map}"/></svg>`;
 const nameOf = map => t(CIRCUITS[map]);
 const ordinal = n => String(n).padStart(2, '0');
-const strides = [5, 7, 11]; // coprime with the 16 tracks
+const strides = [5, 7, 11]; // coprime with the number of available tracks
 
 export function roundLabel(data) {
   if (!data?.series) return '';

@@ -7,10 +7,11 @@ import { GAME_TITLE } from './config.js';
 import { t } from './i18n.js';
 import { bus } from './events.js';
 import * as TX from './track-textures.js';
+import { createPrismEnvironment, prismTexture, addPrismPortal } from './prism.js';
 import { createEnvironment } from './environment.js';
-import { RACE_RULES, zoneLane, RAMP_SAMPLES, WORLD_RAMPS, activeAt, COURSE_ZONES, flights, flightHeight, kartWallReach, rampSampleCount, FORKS, EXTRA_FORKS, forkLimits, roadHalf, ROAD_ISLANDS } from './race-rules.js';
+import { RACE_RULES, RAINBOW_RUNS, ITEM_ROW, boxLane, zoneLane, RAMP_SAMPLES, WORLD_RAMPS, activeAt, COURSE_ZONES, flights, flightHeight, kartWallReach, rampSampleCount, FORKS, EXTRA_FORKS, forkLimits, roadHalf, ROAD_ISLANDS } from './race-rules.js';
 import { CIRCUITS, resolveCircuit } from './online-settings.js';
-import { ROUTES, adventureCurve, DECK_EDGE } from './adventure-layout.js';
+import { PALM_ITEMS, ROUTES, adventureCurve, DECK_EDGE } from './adventure-layout.js';
 import { createAdventureEnvironment } from './adventure-scenery.js';
 import { createWorldEnvironment } from './world-scenery.js';
 import { ROAD_COLORS, worldRoad, addWorldFeatures } from './world-features.js';
@@ -20,6 +21,7 @@ import { createGliders } from './glider.js';
 import { createMedianArt } from './median-art.js';
 import { addFlowerIslands } from './flower-islands.js';
 import { createRoadFrame } from './road-frame.js';
+import { createRoadYaw } from './road-yaw.js';
 import { createFork, deckLift } from './fork.js';
 import { buildBranchPaths, projectBranch } from './branch-paths.js';
 import { SECTION_METRES, selectDeck } from './overpass.js';
@@ -86,6 +88,7 @@ function smoothCircular(arr, radius, passes = 1) {
 export function createTrack(scene, renderer, circuit) {
   const map = resolveCircuit(circuit);
   const route = ROUTES[map];
+  const prism = map === 'rainbow-orbit';
   const sky = map === 'sky-harbor';
   const reef = map === 'coral-reef';
   const country = ROAD_COLORS[map];
@@ -303,18 +306,19 @@ export function createTrack(scene, renderer, circuit) {
   const through = fork && {px,pz,rx,rz,lo:fork[0],hi:fork[1]};
   const secondThrough = extra && {px,pz,rx,rz,lo:extra[0],hi:extra[1]};
   const proj = { a: 0, b: 1, f: 0, s: 0, lat: 0, y: 0, cx: 0, cz: 0, rx: 0, rz: 0, step: ds };
-  const frame = createRoadFrame(map,length,N,kS,project,ty);
-  function project(x, z, hintT, y) {
+  // Rendering follows the exact cross sections. Keep physics projection
+  // independent of where the visual roll starts and ends.
+  const frame = createRoadFrame(map,length,N,kS,(x,z,t,y) => project(x,z,t,y,true),ty);
+  function project(x, z, hintT, y, crossSections = route?.overpass) {
     const i = nearest(x, z, hintT, y);
     const n = (i + 1) % N, p = (i - 1 + N) % N;
     const along = (x - px[i]) * tx[i] + (z - pz[i]) * tz[i];
     const a = along >= 0 ? i : p, b = along >= 0 ? n : i;
     const sx = px[b] - px[a], sz = pz[b] - pz[a];
     let f;
-    if (route?.overpass || (frame && i>=frame.first-1 && i<=frame.last+1)) {
+    if (crossSections) {
       // Recover progress between the two horizontal cross sections. The
       // outer edge of a tight turn travels farther than its centreline.
-      // On banks this also makes a lane step and its projection inverses.
       const da = (x - px[a]) * rz[a] - (z - pz[a]) * rx[a];
       const db = (x - px[b]) * rz[b] - (z - pz[b]) * rx[b];
       f = clamp(da / (da - db || 1), 0, 1);
@@ -370,9 +374,10 @@ export function createTrack(scene, renderer, circuit) {
 
   // Item box rows
   const itemBoxPositions = [];
-  const itemRowIdx = route ? route.items.map(t => Math.round(t * N)) : [1.25, 6.5, 9.2, 12.5, 16.4, 21.6].map(nearestToCP);
+  const itemRowIdx = (route?.items ?? PALM_ITEMS).map(t => Math.round(t * N));
   for (const i of itemRowIdx) {
-    for (const lat of [-8, -4, 0, 4, 8]) {
+    for (let j=0; j<ITEM_ROW.count; j++) {
+      const lat = boxLane(j);
       itemBoxPositions.push(new THREE.Vector3(px[i] + rx[i] * lat, py[i] + 1.4, pz[i] + rz[i] * lat));
     }
   }
@@ -585,8 +590,15 @@ export function createTrack(scene, renderer, circuit) {
   };
 
   // ------------------------------------------------------------------ road surface
-  const asphaltTex = country ? worldRoad(map) : route ? deckTexture(sky) : TX.makeAsphaltTexture();
-  const roadMat = mattePaint({ map: asphaltTex, vertexColors: true, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.24 });
+  const rainbowRun = RAINBOW_RUNS[map];
+  const prismRoad = () => {
+    const map = prismTexture();
+    return mattePaint({ map, vertexColors:prism, emissiveMap:map, emissive:0x7771a6, roughness:.94, envMapIntensity:.24 });
+  };
+  const roadMat = prism ? prismRoad() : mattePaint({
+    map: country ? worldRoad(map) : route ? deckTexture(sky) : TX.makeAsphaltTexture(),
+    vertexColors: true, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.24,
+  });
   // Keep the low sun off the asphalt, including when the detail maps arrive.
   const finishRoad = roadMat.onBeforeCompile;
   roadMat.onBeforeCompile = (shader) => {
@@ -594,8 +606,27 @@ export function createTrack(scene, renderer, circuit) {
     shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
       '#include <roughnessmap_fragment>\nroughnessFactor = max(roughnessFactor, 0.78);');
   };
+  const roadStrip = (a,b) => extrude(a,b,i=>[[-widths[i],0],[0,0],[widths[i],0]],
+    {across:[0,.5,1],alongScale:22});
   const paved = runs(i => !open(i));
-  const roadParts = paved.map(([a,b]) => extrude(a, b, i => [[-widths[i], 0], [0, 0], [widths[i], 0]], { across: [0, 0.5, 1], alongScale: 22 }));
+  const roadParts = [];
+  for (const [a,b] of paved) {
+    // A run spanning the finish line can be indexed beyond N. Split the
+    // actual deck at the simulation samples, never stack two road surfaces.
+    if (rainbowRun && !prism) {
+      const [start,end] = rainbowRun.map(t=>Math.round(t*N));
+      const first = start < a ? start+N : start;
+      const last = first+end-start;
+      if (first>=a && last<=b) {
+        if (a<first) roadParts.push(roadStrip(a,first));
+        addMesh(roadStrip(first,last),prismRoad(),{name:'rainbow-run'});
+        if (last<b) roadParts.push(roadStrip(last,b));
+        addPrismPortal({px,py,pz,head,frame,mat,addMesh},start,widths[start]);
+        continue;
+      }
+    }
+    roadParts.push(roadStrip(a,b));
+  }
   const road = roadParts.length === 1 ? roadParts[0] : mergeGeometries(roadParts);
   // Broad pools of sun and cool cloud shade. Sampling world XZ keeps joins
   // continuous around the lap and avoids any additional fragment textures.
@@ -631,7 +662,7 @@ export function createTrack(scene, renderer, circuit) {
   const grassMat = mat(new THREE.MeshStandardMaterial({ map: TX.makeGrassTexture(), roughness: 1, vertexColors: true }));
   grassMat.map.repeat.set(1, 1);
   const originalGrass = grassMat.map;
-  const concreteMat = mat(new THREE.MeshStandardMaterial({ map: TX.makeConcreteTexture(), roughness: 0.9 }));
+  const concreteMat = mat(new THREE.MeshStandardMaterial({ map: prism ? null : TX.makeConcreteTexture(), color: prism ? 0x463095 : 0xffffff, roughness: 0.9 }));
   const bandGeos = [], deckGeos = [];
   for (const [a, b] of runs((i) => bridge[i] < 0.5, 5)) {
     bandGeos.push(extrude(a, b, (i) => [[HALF_W - 0.2, -0.03], [wallR[i] + 0.35, -0.03]], { acrossScale: 6, alongScale: 6 }));
@@ -677,8 +708,8 @@ export function createTrack(scene, renderer, circuit) {
 
   const wallTex = TX.makeBarrierTexture();
   const wallMat = mat(satin({ map: wallTex }, .66));
-  const wallTopMat = mat(satin({ map: TX.makeRailTexture(sky ? '#ff475b' : route ? '#17d1c0' : '#ff4169') }, .88));
-  const railMat = mat(satin({ map: TX.makeRailTexture(country ? country[1] : sky ? '#ff6542' : reef ? '#08bccc' : '#309ceb') }, .76));
+  const wallTopMat = mat(satin({ map: TX.makeRailTexture(prism ? '#fbb846' : sky ? '#ff475b' : route ? '#17d1c0' : '#ff4169') }, .88));
+  const railMat = mat(satin({ map: TX.makeRailTexture(prism ? '#6545db' : country ? country[1] : sky ? '#ff6542' : reef ? '#08bccc' : '#309ceb') }, .76));
   const WALL_H = 1.25, WALL_T = 0.7, TEX_LEN = 14;
   const vMap = (y) => (y + 0.05) / (WALL_H + 0.05);
   const wallFaces = [], wallTops = [], railFaces = [];
@@ -943,16 +974,16 @@ export function createTrack(scene, renderer, circuit) {
     N, ds, length, px, py, pz, rx, rz, tx, tz, head, kS, wallL, wallR, bridge, fork, halfWidth: HALF_W,
     branches, leaps, frame,
     nearest: (x, z, noFallback = false) => { const i = nearestGrid(x, z, noFallback, true); return { i, d2: _nd2 }; },
-    map, extrude, roadMaterial: roadMat, lake: LAKE, waterLevel: route ? (sky ? -40 : 0) : WATER_LEVEL,
+    map, extrude, roadMaterial: roadMat, lake: LAKE, waterLevel: prism ? -1000 : route ? (sky ? -40 : 0) : WATER_LEVEL,
     bounds: { minX, maxX, minZ, maxZ },
     boostPads, ramps, startPositions,
   };
-  const environment = country ? createWorldEnvironment : route ? createAdventureEnvironment : createEnvironment;
+  const environment = prism ? createPrismEnvironment : country ? createWorldEnvironment : route ? createAdventureEnvironment : createEnvironment;
   const env = environment(scene, renderer, root, layout);
   frame?.trim(extrude,addMesh,mat);
   if (leaps) addLaunchDecks({ ...layout, extrude, addMesh, mat }, leaps, sky);
   const features = country ? addWorldFeatures(layout, extrude, addMesh, mat, track)
-    : route && addAdventureFeatures(layout, extrude, addMesh, mat, track);
+    : (route && !prism ? addAdventureFeatures(layout, extrude, addMesh, mat, track) : null);
   let gliders;
   const medianArt = map === 'dutch-windmills' ? addFlowerIslands(layout, addMesh, mat, islands)
     : createMedianArt(layout, addMesh, mat, islands);
@@ -962,6 +993,19 @@ export function createTrack(scene, renderer, circuit) {
   // ------------------------------------------------------------------ Track object
   Object.assign(track, {
     map, name: t(CIRCUITS[map]), frame,
+    roadYawBetween: frame && createRoadYaw(head, frame),
+    // Physics stores world headings in the flat XZ plane. Only the component
+    // of the bend along the rolled deck's right axis is a turn seen by a driver.
+    rollYawRate: frame && ((t,lat,v,dt) => {
+      const s = t*N;
+      if (s < frame.first-1 || s > frame.last+1) return 0;
+      const i = Math.floor(s), j=i+1, f=s-i;
+      const along = v.x*lerpArr(rz,i,j,f) - v.z*lerpArr(rx,i,j,f);
+      const k = lerpArr(kRaw,i,j,f);
+      // Cross the same arc at any tick rate, even at a change in curvature.
+      const progress = along / clamp(1+k*lat,.6,1.4) / length;
+      return dt > 0 ? track.roadYawBetween(t,t+progress*dt)/dt : 0;
+    }),
     attachKarts(karts) {
       features?.attachKarts?.(karts);
       gliders?.dispose();
@@ -994,7 +1038,7 @@ export function createTrack(scene, renderer, circuit) {
     },
     setShadowFocus(v) { env.setShadowFocus(v); },
     setMaterials(options = {}, assets = {}) {
-      const asphaltMaps = options.asphalt ? assets.asphalt : null;
+      const asphaltMaps = options.asphalt && !prism ? assets.asphalt : null;
       const normalMap = asphaltMaps?.normalMap ?? null;
       if (roadMat.normalMap !== normalMap) {
         roadMat.normalMap = normalMap;

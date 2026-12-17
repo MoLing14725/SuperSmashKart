@@ -3,7 +3,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { adventureCurve, ROUTES, DECK_EDGE } from '../src/adventure-layout.js';
+import { adventureCurve, PALM_ITEMS, ROUTES, DECK_EDGE } from '../src/adventure-layout.js';
 import { buildBranchPaths, projectBranch } from '../src/branch-paths.js';
 import { roomSourceForExport } from './room-source.mjs';
 import { checkOverpass } from './overpass-clearance.mjs';
@@ -65,14 +65,9 @@ if (Array.isArray(palm.pads)) {
     return pad(at,lane);
   }).join('');
 }
-if (Array.isArray(palm.boxes)) {
-  palm.boxes = palm.boxes.map(([at, lane], i) => {
-    if (lane !== 120 + i%5*4) throw Error('Unexpected Palm Cove box lane');
-    return cm(at,3);
-  }).join('');
-}
-const base = source.replace(/const COURSE = .*;/, () => 'const COURSE = ' + JSON.stringify(palm) + ';');
 const n = Number(source.match(/const RAMP_SAMPLES = (\d+)/)[1]);
+palm.boxes = PALM_ITEMS.map(t => cm(Math.round(Math.round(t*n) * palm.length/n * 100)/100,3)).join('');
+const base = source.replace(/const COURSE = .*;/, () => 'const COURSE = ' + JSON.stringify(palm) + ';');
 const round = x => Math.round(x * 100) / 100;
 
 // A fork still uses the main lap coordinate. The branch's own moving frame
@@ -172,7 +167,9 @@ const data = {};
 for (const [map, route] of Object.entries(ROUTES)) {
   const path = adventureCurve(THREE, route, flights(map));
   const length = +path.getLength().toFixed(6);
-  const ds = length / n, count = 384;
+  // Shorter circuits need fewer stations. Bound spacing by the 5 km
+  // circuits' existing 384-sample resolution, with extra detail for hairpins.
+  const ds = length / n, count = Math.min(384, Math.max(224, Math.ceil(length/10)));
   checkClearance(map, path, count);
   const heading = t => {
     const v = path.getTangentAt((t + 1) % 1);

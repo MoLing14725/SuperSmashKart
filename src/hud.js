@@ -3,7 +3,7 @@ import { pointsTable, roundLabel } from './course-draw.js';
 import { bus } from './events.js';
 import { ITEMS, CHARACTERS, PHYSICS } from './config.js';
 import { RACE_RULES } from './race-rules.js';
-import { bridgeSpans, courseOutline, splitCourseMap } from './course-map.js';
+import { bridgeSpans, courseOutline, rainbowBands, splitCourseMap } from './course-map.js';
 import { formatTime } from './race.js';
 import { t } from './i18n.js';
 
@@ -623,6 +623,12 @@ export class HUD {
         g.lineWidth = Math.max(6, rw / 2) + edge * .6;
         g.stroke(lanes);
       }
+    }
+    for (const band of rainbowBands(track.map,track.curve)) {
+      g.lineCap = 'butt';
+      g.strokeStyle = band.color;
+      g.lineWidth = rw;
+      g.stroke(trace([band.points]));
     }
     if (track.overpass) {
       const spans = bridgeSpans(points, scale, rw + 6, split);

@@ -917,7 +917,7 @@ export class Effects {
       return;
     }
     const boost = this._state(kart);
-    const active = kart.boostTimer > 0 && kart.speed > 9;
+    const active = (kart.boostTimer > 0 || kart.motion?.kind === 'prism') && kart.speed > 9;
     if (!active && !this.boostTrails.length) return;
     this._exhaust(kart, true, _leftExhaust, _jet);
     this._exhaust(kart, false, _rightExhaust);
@@ -1049,7 +1049,7 @@ export class Effects {
     const drifting = k.drifting && !airborne && !k.hopping && finite(k.hopY) <= 0.06;
     const lvl = Math.max(0, Math.min(3, finite(k.driftLevel) | 0));
     const dir = finite(k.driftDir, 1);
-    const boost = finite(k.boostTimer);
+    const boost = finite(k.boostTimer) || (k.motion?.kind === 'prism' && speed > 9 && !k.spinning ? 1 : 0);
     if (this.unityVfx.available) this._emitUnityVfx(k, st, dt, scale, fwd, drifting, boost);
     if (st.ringBurst) {
       st.ringBurst = false;

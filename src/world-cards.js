@@ -243,7 +243,22 @@ const marrakesh = () => `
   <path d="M175 119L191 106L207 119L202 138L191 147L180 138Z" fill="#ffef56" stroke="#aa5748" stroke-width="4"/>
 `;
 
+const orbit = () => `
+  ${repeat(58, i => sun((i * 53) % 385, (i*i*19+17) % 174, i%5 ? 1 : 2, '#fff5be'))}
+  <g transform="rotate(-20 285 63)">
+    ${sun(285,63,45,'#fd877b')}${sun(280,55,40,'#ffbf75')}
+    <path d="M243 51Q280 59 329 52M251 32Q293 43 313 29" stroke="#ffeb94" stroke-width="8" fill="none"/>
+    <path d="M241 54C143 57 195 85 286 79S400 53 329 54" fill="none" stroke="#98fbff" stroke-width="9"/>
+  </g>
+  ${['#fff','#fc477e','#ffa93e','#fff680','#53f6a2','#23dcff','#5479ff','#c261fa','#fff'].map((color,i)=>{
+    const ribbon = k => [24+k*33,385+k*13,294+k*11,175+k*9,58+k*5,136+k*3];
+    const [a,b,c,d,f,h]=ribbon(i), [l,m,n,o,q,r]=ribbon(i+1);
+    return `<path d="M${a} 235 C${b} 164 ${c} 115 ${d} 113 S${f} 83 ${h} 40 L${r} 40 C${q} 83 ${2*o-n} 111 ${o} 113 C${n} 115 ${m} 164 ${l} 235Z" fill="${color}"/>`;
+  }).join('')}
+  <path d="M65 124V119a73 73 0 0 1 146 0v6" stroke="#fff9bb" stroke-width="8" fill="none"/>
+  <path d="m138 28 11 21 22 4-16 17 4 23-21-11-21 11 4-23-16-17 22-4Z" fill="#ffdf3d" stroke="#fffde3" stroke-width="4"/>`;
 const cards = {
+  'rainbow-orbit': ['#120941','#ad63fc',orbit],
   'kyoto-bloom': ['#9286ed', '#ffefdb', kyoto],
   'dutch-windmills': ['#249df4', '#c6faff', dutch],
   'giza-sands': ['#fb7d46', '#ffde73', egypt],

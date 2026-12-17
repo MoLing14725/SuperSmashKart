@@ -44,7 +44,7 @@ test('uses individual character stats and the same strengths in server and local
     assert.equal(actual.speed, expected);
     return actual.speed;
   });
-  assert(opening[0] > opening[1], 'Toadly accelerates faster than Rex');
+  assert(opening[0] > opening[1], 'Skipper accelerates faster than Sprout');
   assert(kartTuning(CHARACTERS[4].stats).maxSpeed > kartTuning(CHARACTERS[3].stats).maxSpeed);
 });
 

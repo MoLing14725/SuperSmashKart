@@ -7,7 +7,7 @@ import { ROUTES } from '../src/adventure-layout.js';
 import { OnlineMotion } from '../src/online-motion.js';
 import { CIRCUITS, resolveCircuit } from '../src/online-settings.js';
 import { projectDriver } from '../src/online-driving.js';
-import { COURSE_ZONES, FORKS, LAUNCH_RUN, RACE_RULES, WORLD_EVENTS, WORLD_RAMPS, activeAt, courseMotion, courseLaps, flights, runUp } from '../src/race-rules.js';
+import { ITEM_ROW, COURSE_ZONES, FORKS, LAUNCH_RUN, RACE_RULES, WORLD_EVENTS, WORLD_RAMPS, activeAt, courseMotion, courseLaps, flights, runUp } from '../src/race-rules.js';
 import { STEP_MS } from './matchmaker.mjs';
 import { roomSourceForExport } from '../tools/room-source.mjs';
 
@@ -57,7 +57,7 @@ test('ShortGame runs both scripts and honours only the host’s circuit for priv
       assert.equal(state.map, map);
       assert.equal(state.laps, courseLaps(map));
       assert.equal(room.initial(2,3,{...setup,laps:5}).laps,state.laps);
-      assert.equal(state.boxes.length, ROUTES[map].items.length * 5);
+      assert.equal(state.boxes.length, ROUTES[map].items.length * ITEM_ROW.count);
       state = room.onJoin(state, 0, { name: 'Host' });
       state = room.onJoin(state, 1, { bot: true });
       state = room.step(state, [[{ startRace: true }], []], STEP_MS, 1);
@@ -385,9 +385,15 @@ test('eight bots race a full lap on each adventure and world circuit at platform
       // A racer can still be in flight when the 10 s deadline expires.
       const progress = k.finish === null ? k.at/state.length : 1;
       assert.equal(k.jumpCount,optional+spans.filter(([a])=>progress>a).length,map);
-      assert.equal(k.landCount,optional+spans.filter(([,b])=>progress>=b).length,map);
+      const crossingGap = spans.some(([a,b])=>progress>a && progress<b);
+      const airborneOnRamp = k.finish===null && k.airHeight>0 && !crossingGap;
+      assert.equal(k.landCount,optional-Number(airborneOnRamp)+spans.filter(([,b])=>progress>=b).length,map);
     }
     if (map === 'sky-harbor') assert.deepEqual(used, new Set(['fork','launch','glide']));
+    else if (map === 'rainbow-orbit') {
+      assert.ok(state.racers.every(k => k.wallCount === 0 && k.jumpCount >= 3), map);
+      assert.ok(state.racers.some(k => k.itemUseCount && k.coinPickups), map);
+    }
     else if (map === 'coral-reef') assert.deepEqual(used, new Set(['water', 'dive','launch']));
     else {
       assert.ok(state.racers.every(k => k.wallCount === 0), map);

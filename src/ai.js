@@ -2,7 +2,7 @@
 // lane personalities, hazard/kart avoidance, tactical item use, rubber-banding and stuck recovery.
 import * as THREE from 'three';
 import { DIFFICULTY, PHYSICS } from './config.js';
-import { RACE_RULES, coinLane, eventLane, forkLane, COURSE_ZONES, zoneLane, flightSteer } from './race-rules.js';
+import { RACE_RULES, roadRoll, coinLane, eventLane, forkLane, COURSE_ZONES, zoneLane, flightSteer } from './race-rules.js';
 import { bus } from './events.js';
 import { differentSection } from './overpass.js';
 
@@ -152,7 +152,8 @@ export class AIDriver {
     }
 
     const dx = target.x - kart.position.x, dz = target.z - kart.position.z;
-    const desired = Math.atan2(dx, dz);
+    const roadYaw = track.rollYawRate?.(t,kart.lateral,kart.velocity,dt) ?? 0;
+    const desired = Math.atan2(dx, dz) - roadYaw * look / (2 * Math.max(absSpeed, 9));
     let err = wrapAngle(desired - heading); // + = target is to the left (heading must increase)
     err += Math.sin(this.time * 1.7 + this.lanePhase) * this.noiseAmp * 0.2;
     const dErr = (err - this.prevErr) / dt;
@@ -334,7 +335,8 @@ export class AIDriver {
     const a = this._tangent(t + d0 / L);
     const b = this._tangent(t + d1 / L);
     const ha = Math.atan2(a.x, a.z), hb = Math.atan2(b.x, b.z);
-    return wrapAngle(hb - ha);
+    const roll = roadRoll(this.track.map, wrap01(t + (d0+d1)*.5/L));
+    return wrapAngle(hb - ha) * Math.cos(roll);
   }
 
   /** Lateral offset (m) to steer around hazards and karts directly ahead. */

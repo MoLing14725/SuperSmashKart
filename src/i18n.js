@@ -128,6 +128,8 @@ const messages = {
   'guilin-riverStyle': ['CHINA', '中国'],
   'outback-rush': ['Outback Rush', '红岩飞驰'],
   'outback-rushStyle': ['AUSTRALIA', '澳大利亚'],
+  'rainbow-orbit': ['Rainbow Orbit', '彩虹星轨'],
+  'rainbow-orbitStyle': ['NONSTOP BOOST', '全程加速'],
   'marrakesh-market': ['Marrakesh Market', '古城市集'],
   'marrakesh-marketStyle': ['MOROCCO', '摩洛哥'],
   grandCircuit: ['Grand Circuit', '大奖赛赛道'],
